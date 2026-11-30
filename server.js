@@ -88,7 +88,15 @@ const server = http.createServer(async (req, res) => {
     req._pathToken = decodeURIComponent(pathTokenMatch[1]);
     url.pathname = '/mcp';
   }
-  const principal = coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
+  let principal = coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
+  if (principal?.role === 'agent' && principal.target) {
+    try {
+      if (!coordination.continuityMatches(principal, ZELLIJ.authorizationTarget(principal.agent_id, state.enabledAgents))) {
+        coordination.revoke({ agentInstanceId: principal.agent_instance_id });
+        principal = null;
+      }
+    } catch { coordination.revoke({ agentInstanceId: principal.agent_instance_id }); principal = null; }
+  }
 
   // Browser-to-localhost hardening: block Private Network Access preflights,
   // DNS-rebinding Host headers, and cross-site form/fetch posts to loopback.
@@ -277,6 +285,8 @@ const server = http.createServer(async (req, res) => {
         readOnly: state.readOnly,
         disableShell: state.disableShell,
         gitCommitEnabled: state.gitCommitEnabled,
+        gitCommitSupported: state.gitCommitSupported,
+        agentTaskReportingEnabled: state.agentTaskReportingEnabled,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
@@ -294,7 +304,11 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/agent-pairing') {
       const body = JSON.parse(await readBody(req) || '{}');
       if (body.role === 'agent' && !state.enabledAgents.includes(body.agent_id)) return sendJson(res, 400, { success: false, error: 'Agent must be enabled in the TUI before pairing' });
-      try { return sendJson(res, 200, { success: true, ...coordination.createPairing({ role: body.role, agentId: body.agent_id, projectRoot: body.project_root || state.projectRoot, scopes: body.scopes, mode: body.mode || 'terminal_only', clientFamily: body.client_family }) }); } catch (err) { return sendJson(res, 400, { success: false, error: err.message }); }
+      if (body.project_root && realpathOrAncestor(body.project_root) !== realpathOrAncestor(state.projectRoot)) return sendJson(res, 400, { success: false, error: 'Pairing project must be the active project' });
+      try {
+        const target = body.role === 'agent' ? ZELLIJ.authorizationTarget(body.agent_id, state.enabledAgents) : null;
+        return sendJson(res, 200, { success: true, ...coordination.createPairing({ role: body.role, agentId: body.agent_id, projectRoot: state.projectRoot, scopes: body.scopes, mode: body.mode || 'terminal_only', clientFamily: body.client_family, target }) });
+      } catch (err) { return sendJson(res, 400, { success: false, error: err.message }); }
     }
 
     if (req.method === 'POST' && url.pathname === '/api/agent-revoke') {
@@ -332,6 +346,8 @@ const server = http.createServer(async (req, res) => {
         readOnly: state.readOnly,
         disableShell: state.disableShell,
         gitCommitEnabled: state.gitCommitEnabled,
+        gitCommitSupported: state.gitCommitSupported,
+        agentTaskReportingEnabled: state.agentTaskReportingEnabled,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
@@ -339,7 +355,7 @@ const server = http.createServer(async (req, res) => {
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),
         agentOnboarding: { policy: state.agentOnboardingPolicy, registrations: coordination.listRegistrations() },
-        tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) }))
+        tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) && !(tool.requiresGitCommit && state.gitCommitSupported === false) && !(tool.requiresAgentTaskReporting && state.agentTaskReportingEnabled === false), unavailable_reason: tool.requiresGitCommit && state.gitCommitSupported === false ? 'git_commit_transaction_unavailable' : tool.requiresAgentTaskReporting && state.agentTaskReportingEnabled === false ? 'agent_task_reporting_unavailable' : null }))
       });
     }
 
