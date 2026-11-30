@@ -169,6 +169,25 @@ closed; active or uncertain records are not evicted to make room. Older task
 registries are read for authorized records while existing in-flight result
 paths are preserved.
 
+On upgrade, stop the old server before starting the new one. The first new
+startup reads server-owned records from `/tmp/easy-mcp-agent-tasks/registry.json`
+and the old `~/.easy-mcp/agent-deliveries.json`, validates task UUID/result-path
+binding, and merges them into the private storage root without allowing a stale
+legacy record to overwrite a newer record. Authorized in-flight tasks may
+continue writing their exact bound legacy result path. A result path with a
+wrong UUID, symlink, malformed content, missing file, or untrusted provenance
+remains unavailable rather than being reinterpreted. If historical delivery
+metadata is absent, task status explicitly reports transport as unknown; the
+server does not fabricate or replay it.
+
+The metadata lock records its owner and can recover a lock left by a dead
+process. Registry and delivery updates use a locked read-modify-write with
+atomic replacement and fsync. Active and uncertain records are retained when
+bounded retention is reached; new work is refused if capacity cannot be
+reclaimed safely. `EASY_MCP_LEGACY_TASK_ROOT` and
+`EASY_MCP_LEGACY_DELIVERY_FILE` are test-isolation overrides for the historical
+locations and should not normally be set in production.
+
 `agent_task` and `send_agent_message` accept an optional project/agent-scoped
 `correlation_key`. The key is bound to the payload and target before terminal
 side effects. Repeating the same key with the same payload returns the durable
