@@ -72,6 +72,25 @@ signing, external diff/textconv, fsmonitor, and uncertain repository states.
 An ambiguous operation is reconciled with `git_commit_status`; it is never
 retried automatically.
 
+Corrective review guarantees: commit previews and operations are stored in the
+bounded, private, atomically locked persistent store and are scoped to the
+canonical project, repository identity, and authenticated principal.
+Executable hooks, filters, normalization settings, and other uncertain Git
+integrations are refused without exposing raw configuration lines. The
+approved tree is independently checked for an exact parent/delta/content match
+before the ref CAS, and selected ordinary-index entries are reconciled without
+resetting or overwriting unrelated worktree changes. A pending or lost
+operation is reported for reconciliation and is never automatically retried.
+
+Agent registration identities are server-issued and credentials bind the
+principal, role, project, registration instance, session, and approved terminal
+target. Disabling an agent or losing target continuity revokes the registration
+and pending pairing. Agent reports are limited to the assigned task/session;
+task terminal reports are recorded once in the durable lifecycle record,
+run-only completions are separate `run_finished` evidence, conflicting terminal
+outcomes require explicit resolution, and observer feeds redact both payload
+and top-level display evidence.
+
 ## Agent identity and observation
 
 An `agent_id` is `tab:<zellij-tab-id>/pane:<zellij-pane-id>`. It identifies a

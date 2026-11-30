@@ -21,7 +21,8 @@ test('pairing, registration, scoped reports, replay, observer filtering, and rev
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-project-'));
   const agentId = 'tab:21/pane:22';
   const pairing = coordination.createPairing({ role: 'agent', agentId, projectRoot: project, clientFamily: 'fixture' });
-  const registration = coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project, clientFamily: 'fixture', clientVersion: '0.0-test', capabilities: { progress: true }, protocolVersion: '1' });
+  const registration = coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project, instanceId: 'caller-chosen-instance', clientFamily: 'fixture', clientVersion: '0.0-test', capabilities: { progress: true }, protocolVersion: '1' });
+  assert.notEqual(registration.agent_instance_id, 'caller-chosen-instance');
   const principal = coordination.authenticate(registration.token, 'different-master');
   assert.equal(principal.role, 'agent');
   assert.equal(principal.agent_instance_id, registration.agent_instance_id);
@@ -58,6 +59,7 @@ test('pairing, registration, scoped reports, replay, observer filtering, and rev
   const completionTool = tools.find(tool => tool.name === 'agent_report_completion');
   const completion = JSON.parse(await completionTool.run({ run_id: 'run-1', outcome: 'completed', summary: 'shown to human', display_evidence: 'fixture display', idempotency_key: 'completion-1' }, principal));
   assert.ok(completion.cursor > firstProgress.cursor);
+  assert.equal(events.list({ role: 'supervisor' }, { project_root: project, include_summary: true }).events.find(event => event.event_id === completion.event_id).type, 'run_finished');
   assert.throws(() => events.append(principal, 'completion', { run_id: 'run-1', outcome: 'completed', idempotency_key: 'completion-1', summary: 'different' }), /conflicts/);
 
   const observerPairing = coordination.createPairing({ role: 'observer', projectRoot: project, scopes: { agent_instance_id: registration.agent_instance_id } });

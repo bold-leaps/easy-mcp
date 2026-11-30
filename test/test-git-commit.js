@@ -49,6 +49,7 @@ test('safe local commit is exact-path, shell-independent, and reconciles by oper
   assert.match(result.commit_hash, /^[0-9a-f]{40}$/);
   assert.deepEqual(git(root, ['show', '--format=', '--name-only', result.commit_hash]).split('\n').sort(), ['delete-me.txt', 'new file.txt', 'tracked.txt']);
   assert.equal(fs.readFileSync(path.join(root, 'unrelated.txt'), 'utf8'), 'leave me\n');
+  assert.equal(git(root, ['status', '--porcelain']), '?? unrelated.txt');
   const reconciled = await call(tools, 'git_commit_status', { operation_id: result.operation_id }, s);
   assert.equal(reconciled.state, 'committed');
   assert.equal(reconciled.commit_hash, result.commit_hash);
@@ -73,6 +74,11 @@ test('permission, read-only, role, staged, and unsupported-config gates fail clo
   git(root, ['config', 'filter.bad.clean', 'sh -c "touch marker"']);
   assert.equal((await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'filter' }, s)).error_code, 'unsupported_git_configuration');
   assert.equal(fs.existsSync(path.join(root, 'marker')), false);
+  git(root, ['config', '--unset', 'filter.bad.clean']);
+  const hook = path.join(root, '.git', 'hooks', 'update');
+  fs.writeFileSync(hook, '#!/bin/sh\ntouch marker-hook\n', { mode: 0o700 });
+  assert.equal((await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'hook' }, s)).error_code, 'unsupported_git_configuration');
+  assert.equal(fs.existsSync(path.join(root, 'marker-hook')), false);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
