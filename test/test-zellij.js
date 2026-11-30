@@ -100,7 +100,7 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.match(listTool.description, /Zellij terminal panes/);
   assert.match(listTool.description, /No panes are enabled by default/);
   assert.match(sendTool.description, /temporary file/);
-  assert.match(sendTool.description, /does not wait|not that the agent read/);
+  assert.match(sendTool.description, /never that the agent read/);
   assert.match(readTool.description, /full retained scrollback/);
   assert.match(statusTool.description, /confidence/);
   assert.match(statusTool.description, /accepts_input/);
@@ -155,6 +155,8 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
   assert.strictEqual(promptAfterHistory.status, 'waiting_for_input');
   const codexWorkingWithPrompt = statusResult(pane, '• Working (2m 25s • esc to interrupt)\n› Ask Codex to do anything', null, 1100);
   assert.strictEqual(codexWorkingWithPrompt.status, 'working');
+  assert.strictEqual(codexWorkingWithPrompt.input_readiness, 'ready');
+  assert.deepStrictEqual(codexWorkingWithPrompt.submission_modes, ['auto', 'steer']);
   assert.ok(codexWorkingWithPrompt.signals.includes('active_work_footer'));
 
   const work = statusResult(pane, 'Working...\nEsc to interrupt', {
@@ -194,6 +196,55 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
   assert.strictEqual(pigFinished.detector, 'pig');
   assert.notStrictEqual(pigFinished.status, 'working');
   assert.strictEqual(statusResult({ ...pane, command: 'pig', title: 'pig', tabName: 'Pig' }, 'old output\n\n⠙ Working', null, 1000).status, 'working');
+});
+
+test('zellij: Pi/PiG structural editor fixtures separate idle readiness, drafts, and work', () => {
+  const jinIdle = [
+    '────────────────────────────────────────────────────────────────────────',
+    '────────────────────────────────────────────────────────────────────────',
+    '~/repos/ai/bos (main)',
+    '↑1.1M ↓297k R158M CH99.9% 46.1%/1.0M (auto) (alibaba) qwen3.8-flash • medium'
+  ].join('\n');
+  const idle = statusResult({ command: 'bash', title: 'pig - bos', tabName: 'Jin', exited: false, held: false }, jinIdle, null, 1000);
+  assert.strictEqual(idle.detector, 'pig');
+  assert.strictEqual(idle.status, 'idle');
+  assert.strictEqual(idle.accepts_input, true);
+  assert.strictEqual(idle.input_readiness, 'ready');
+  assert.deepStrictEqual(idle.submission_modes, ['auto']);
+  assert.strictEqual(idle.draft_present, false);
+
+  const draft = statusResult({ command: 'bash', title: 'pig - bos', tabName: 'Jin', exited: false, held: false }, [
+    '────────────────────────────────────────────────────────────────────────',
+    'review this draft before sending',
+    '────────────────────────────────────────────────────────────────────────',
+    '~/repos/ai/bos (main)',
+    '↑1k ↓2k R3M CH99% (auto) qwen • medium'
+  ].join('\n'), null, 1000);
+  assert.strictEqual(draft.status, 'idle');
+  assert.strictEqual(draft.input_readiness, 'draft_present');
+  assert.strictEqual(draft.accepts_input, false);
+  assert.deepStrictEqual(draft.submission_modes, []);
+
+  const aliceWorking = statusResult({ command: 'bash', title: 'pig - bos', tabName: 'Alice', exited: false, held: false }, [
+    '... (10 earlier lines, ctrl+o to expand)',
+    '────────────────────────────────────────────────────────────────────────',
+    '────────────────────────────────────────────────────────────────────────',
+    '~/repos/ai/bos (main)',
+    '↑504k ↓320k R68M CH99.8% 26.6%/262k (auto) (llm-strata) qwen3 • medium',
+    '⠧ Working'
+  ].join('\n'), null, 1000);
+  assert.strictEqual(aliceWorking.status, 'working');
+  assert.strictEqual(aliceWorking.input_readiness, 'unknown');
+  assert.deepStrictEqual(aliceWorking.submission_modes, []);
+  assert.ok(aliceWorking.signals.includes('progress_text'));
+
+  const piIdle = statusResult({ command: 'pi', title: 'pi', tabName: 'Pi', exited: false, held: false }, jinIdle, null, 1000);
+  assert.strictEqual(piIdle.detector, 'pi');
+  assert.strictEqual(piIdle.input_readiness, 'ready');
+  const stableFirst = statusResult({ command: 'pi', title: 'pi', tabName: 'Pi', exited: false, held: false }, 'stable output', null, 1000);
+  const stale = statusResult({ command: 'pi', title: 'pi', tabName: 'Pi', exited: false, held: false }, 'stable output', stableFirst, 5000);
+  assert.strictEqual(stale.status, 'idle');
+  assert.strictEqual(stale.input_readiness, 'unknown');
 });
 
 test('zellij: statusSnapshot returns structured live status', async () => {
@@ -240,6 +291,25 @@ test('zellij: safe delivery lifecycle refuses busy panes and detects replacement
     panes = paneJson.replace('{"id":1,', '{"id":9,').replace('"title":"Codex"', '"title":"replacement"');
     const replaced = controller.getDeliveryStatus(sent.request_id);
     assert.strictEqual(replaced.delivery_state, 'target_replaced');
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('zellij: Codex working editor accepts non-interrupting auto steering', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-codex-steer-test-'));
+  const controller = createZellijController({
+    env: { ZELLIJ: '1' },
+    tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"codex"'),
+    exec: async (file, args) => args.includes('dump-screen')
+      ? { stdout: '• Working (2m 25s • esc to interrupt)\n› Ask Codex to do anything', stderr: '' }
+      : { stdout: '', stderr: '' }
+  });
+  try {
+    const sent = await controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'guide the current work');
+    assert.strictEqual(sent.submission_mode, 'auto');
+    assert.strictEqual(sent.submission_semantics, 'steer');
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }

@@ -57,6 +57,8 @@ test('tools: basic read, list, and mcp toolList work', async () => {
   assert.ok((await callTool(tools, 'get_capabilities', {}, state)).includes('folder_jail_enabled'));
   assert.ok((await callTool(tools, 'git_log', { limit: 1 }, state)).length > 0);
   assert.ok((await callTool(tools, 'list_projects', {}, state)).includes('projects'));
+  const capabilityTool = list.find(t => t.name === 'get_capabilities');
+  assert.ok(capabilityTool.outputSchema);
   const readOnly = { ...state, readOnly: true, disableShell: false };
   await assert.rejects(() => callTool(tools, 'execute_command', { command: 'echo unsafe' }, readOnly), /read-only/);
 });
@@ -84,6 +86,10 @@ test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
 
   const listRes = await handleRpc({ id: 3, method: 'tools/list' }, { tools, state });
   assert.ok(listRes.result.tools.length > 5);
+  assert.ok(listRes.result.tools.find(tool => tool.name === 'get_capabilities').outputSchema);
+  const structuredRes = await handleRpc({ id: 4, method: 'tools/call', params: { name: 'get_capabilities', arguments: {} } }, { tools, state });
+  assert.ok(structuredRes.result.structuredContent);
+  assert.ok(structuredRes.result.content[0].text.includes('callable_tools'));
 });
 
 const net = require('node:net');

@@ -115,6 +115,9 @@ MCP clients that support dynamic catalogs receive `notifications/tools/list_chan
 
 ### Structured agent tasks
 
+The complete agent status, delivery, task, verification, schema, and harness
+limitation contract is in [`docs/agent-protocol.md`](docs/agent-protocol.md).
+
 `agent_task` delivers imperative instructions to an enabled Zellij pane and
 returns a durable `task_id`. The agent writes a bounded JSON result to the
 private task directory in `/tmp`; the lifecycle is monotonic:

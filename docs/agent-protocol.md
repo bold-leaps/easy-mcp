@@ -1,0 +1,145 @@
+# Easy MCP agent protocol
+
+This document defines the values exposed by `agent_status`, `list_agents`,
+`send_agent_message`, `agent_message_status`, and the structured task tools.
+The same definitions are included in the MCP tool descriptions and output
+schemas so a client does not need to read this file. The text result remains
+available for older MCP clients; newer clients may use `structuredContent`.
+
+## Version and compatibility
+
+The `get_capabilities.version` value is the Easy MCP application version, not
+an agent protocol version. Additive fields, enum values, and output schemas
+may be introduced in later versions. Consumers must preserve unknown fields
+and treat an unknown enum as `unknown` rather than guessing. Always refresh
+`tools/list` after reconnecting or after `notifications/tools/list_changed`.
+Clients that do not understand `outputSchema` or `structuredContent` can use
+the legacy text block and the definitions in tool descriptions.
+
+## Agent identity and observation
+
+An `agent_id` is `tab:<zellij-tab-id>/pane:<zellij-pane-id>`. It identifies a
+currently enabled pane, not a process, title, tab name, or child-agent
+session. Pane replacement invalidates the old identity. `list_agents` is
+inventory only; use `agent_status` for runtime observations.
+
+`observed_at` is the local capture time in ISO-8601 UTC. `signals` are named
+heuristic evidence such as `pi_structured_editor`, `pi_empty_editor`,
+`active_work_footer`, `user_draft_present`, or `explicit_compaction_text`;
+they are not guarantees. `confidence` is a bounded heuristic-strength score
+from 0 to 1, not a statistical probability and not a success probability.
+The screen is a finite visible viewport; historical scrollback is not treated
+as current execution state.
+
+## `agent_status` values
+
+| Field/value | Meaning and consumer action |
+| --- | --- |
+| `status=working` | Current viewport shows generation, tool work, progress, or a changing active UI. Work status does not by itself mean input is impossible. |
+| `status=waiting_for_input` | A recognized prompt is visible and no conflicting active/background evidence was found. |
+| `status=compacting_context` | Explicit compaction/summarization evidence is visible. Do not submit. |
+| `status=idle` | A recognized adapter UI is stable. It is not a blanket readiness claim; inspect `input_readiness`. |
+| `status=exited` | Zellij reports the pane exited/held. Do not submit. |
+| `status=unavailable` | The pane cannot be observed or screen capture failed. Do not submit without an explicit override. |
+| `status=unknown` | Evidence is insufficient or generic. Do not guess. |
+| `input_readiness=ready` | The adapter sees an empty safe prompt/editor. Submission may be possible only for a listed `submission_modes` value. |
+| `input_readiness=draft_present` | User text is visible in the editor. Easy MCP refuses to overwrite it, including with `allow_interrupt`. |
+| `input_readiness=not_ready` | The UI is compacting or otherwise not accepting a safe submission. |
+| `input_readiness=unknown` | The terminal may accept bytes, but the application semantics are not established. |
+| `input_safety=safe_to_prompt` | A listed non-disruptive mode may be used, subject to target/concurrency/permission checks. |
+| `input_safety=defer_background_work` | A prompt may coexist with background work. Defer unless the human explicitly authorizes the legacy override. |
+| `input_safety=requires_explicit_interrupt` | The only evidence is an interruptible active UI; ordinary automatic delivery is refused. |
+| `input_safety=unknown` | No safe action is established. |
+| `accepts_input` | Nullable compatibility summary. `true` means the terminal/editor appears able to receive input; it does not mean Enter will queue, steer, or execute it. |
+| `foreground_input_ready` | Nullable compatibility summary for a visible foreground editor/prompt. It is not proof of an application-level queue. |
+| `background_working` | Nullable/boolean evidence that background terminals/jobs are active. |
+| `draft_present` | Boolean guard. If true, delivery is refused to avoid destroying user text. |
+
+Pi/PiG has no conventional `›`/`❯` prompt in the observed UI. The adapter
+recognizes the structural pair of horizontal separator rows, the editor
+region, a project branch footer, and a model/usage footer. An empty editor can
+therefore be `idle` plus `input_readiness=ready`; a nonempty editor is
+`draft_present`. This does not make every generic idle screen ready.
+
+## Submission modes
+
+`submission_modes` is the authoritative per-observation allowlist:
+
+| Mode | Meaning |
+| --- | --- |
+| `auto` | Choose the adapter’s verified non-disruptive start/steer action. This is the default. It never secretly sends an interrupt key. |
+| `steer` | Send guidance to a supported active editor without treating it as a new structured task. Currently advertised only for Codex when working input is visible. |
+| `queue` | Intended for an application-specific queue action. Not advertised: the current harness has no verified mapping from Zellij actions to this semantic. |
+| `interrupt` | Intended for an explicit interrupt-and-submit action. Not advertised: the current harness does not implement or verify that key sequence. |
+
+The harness performs two distinct terminal actions: paste/type the temporary
+file instruction, then write Enter (`13`). A submitted transport proves only
+that these actions completed. It does not prove that the agent read the file,
+queued, steered, interrupted, or completed anything. The installed Codex CLI
+has a `queue` command, but this server does not invoke that command against a
+pane and therefore does not advertise `queue`.
+
+`allow_interrupt` remains a backward-compatible explicit legacy override. It
+can permit the old send path while evidence is active/uncertain, but it is not
+inferred, does not send Ctrl-C, and is never a reason to overwrite a visible
+draft. Prefer a mode returned by `agent_status`.
+
+## Delivery states
+
+`send_agent_message` returns a request ID, selected mode, semantic label, and
+`delivery_state=submitted` only after Zellij accepts paste and Enter. The
+read-only status tool may report:
+
+| State | Meaning |
+| --- | --- |
+| `submitted` | Transport actions completed; no agent-consumption claim. |
+| `acknowledged` | Reserved compatibility value; this transport does not currently establish it. |
+| `unknown` | Transport happened but consumption cannot be proven. |
+| `target_unavailable` | The enabled pane is gone or no longer accessible. |
+| `target_replaced` | The same logical location now has a different tab/pane identity. |
+
+The temporary file is private, unique, retained for up to one hour, and
+cleaned as stale files are encountered. Delivery is serialized per agent and
+failed sends are not automatically retried.
+
+## Structured task lifecycle
+
+`agent_task` is separate work attribution, not a generic continuation of an
+existing conversation. It gives the agent a task ID and requires a result
+file. The monotonic lifecycle is:
+
+```text
+submitted -> acknowledged -> running -> completed
+                                      -> failed
+                                      -> cancelled
+```
+
+Intermediate states may be skipped. A terminal state is immutable. Missing,
+malformed, oversized, unsafe, replayed, regressed, or future-dated result
+files do not complete a task; they are reported as `unknown` or preserve the
+last accepted snapshot. `agent_task_result` returns only an explicit terminal
+agent result. Agent summaries, errors, timestamps, and artifact paths are
+untrusted; artifacts are sanitized project-relative paths.
+
+The registry is private, atomically replaced and fsynced, bounded to recent
+tasks, and recovered from corruption. Tasks are bound to the canonical project
+root and original Zellij target identity. Project switching, disabled targets,
+and pane replacement block access. The server and agents commonly share one
+Unix account, so this is application-level binding rather than OS privilege
+isolation.
+
+`agent_task_verify` is independent supervisor evidence. Its outcome is only
+`verified` or `rejected`, and it records evidence, timestamp, scope, canonical
+project root, and target signature. An agent result cannot set verification;
+verification never changes the agent lifecycle.
+
+## Capability and permission semantics
+
+`get_capabilities` distinguishes `discoverable_tools` (shown by `tools/list`)
+from `callable_tools` (expected to pass current gates). Reasons are:
+`disabled_by_user`, `hidden_by_folder_jail`, `read_only`, `shell_disabled`,
+`zellij_unavailable`, and `no_enabled_agents`. A capability report is a
+snapshot, not a reservation; settings or pane identity can change before a
+call. Read-only mode blocks writes and shell-like tools, shell-disabled blocks
+shell tools, and the folder jail constrains paths but is not an OS sandbox.
+The MCP server and agent panes retain the server Unix user’s permissions.
