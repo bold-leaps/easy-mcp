@@ -6,8 +6,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { EventEmitter } = require('node:events');
 
-const { renderTuiView, TuiClient, stringWidth, stripAnsi } = require('../lib/tui');
+const { renderTuiView, TuiClient, startTui, stringWidth, stripAnsi } = require('../lib/tui');
 
 test('tui: renderTuiView renders all dashboard fields correctly', () => {
   const mockData = {
@@ -173,4 +174,224 @@ test('tui: TuiClient integrates with server API', async () => {
     srv.kill('SIGKILL');
     fs.rmSync(testHome, { recursive: true, force: true });
   }
+});
+
+test('tui: failed refresh retains last verified dashboard and never overlaps polls', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const writes = [];
+  const stdout = new EventEmitter();
+  stdout.columns = 100;
+  stdout.rows = 30;
+  stdout.write = value => { writes.push(String(value)); return true; };
+  let calls = 0;
+  let active = 0;
+  let maxActive = 0;
+  const client = {
+    request: async () => {
+      calls++;
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise(resolve => setTimeout(resolve, calls === 1 ? 2 : 8));
+      active--;
+      if (calls > 1) throw Object.assign(new Error('fixture timeout'), { code: 'ETIMEDOUT' });
+      return { status: 200, data: {
+        status: 'online', project: '/verified/project', mcpUrl: 'https://stable.example/mcp/token',
+        dashboardUrl: 'http://127.0.0.1:9494/', serverGeneration: 'fixture-1', readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false,
+        toolsCount: 1, tools: [{ name: 'read_file', description: 'Read files', enabled: true }],
+        jobs: [], recentCalls: [], totalCalls: 1, totalErrors: 0, uptimeSec: 1, sseSessions: 0
+      } };
+    }
+  };
+  let exited = false;
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 5, onExit: () => { exited = true; } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.strictEqual(maxActive, 1);
+  assert.strictEqual(tui.getData().project, '/verified/project');
+  assert.ok(writes.some(value => value.includes('/verified/project')));
+  assert.ok(!writes.slice(1).some(value => value.includes('(none)')));
+  tui.stop();
+  assert.strictEqual(exited, true);
+});
+
+test('tui: HTTP and schema failures are rejected instead of reported as success', async () => {
+  const server = require('node:http').createServer((req, res) => {
+    if (req.url === '/slow') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"partial":');
+      setTimeout(() => res.end('true}'), 250);
+      return;
+    }
+    res.writeHead(req.url === '/error' ? 500 : 200, { 'Content-Type': 'application/json' });
+    res.end(req.url === '/error' ? JSON.stringify({ error: 'nope' }) : JSON.stringify({ partial: true }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = server.address().port;
+    const client = new TuiClient({ port });
+    await assert.rejects(() => client.request('/error'), error => error.code === 'HTTP_ERROR' && error.status === 500);
+    await assert.rejects(() => client.getDashboard(), error => error.code === 'SCHEMA_ERROR');
+    await assert.rejects(() => client.request('/slow', 'GET', null, { timeoutMs: 100 }), error => error.code === 'ETIMEDOUT');
+  } finally {
+    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('tui: stale snapshots refuse consequential actions and normal frames avoid full clears', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const writes = [];
+  const stdout = new EventEmitter();
+  stdout.columns = 100;
+  stdout.rows = 30;
+  stdout.write = value => { writes.push(String(value)); return true; };
+  let dashboardCalls = 0;
+  let settingsCalls = 0;
+  const snapshot = {
+    status: 'online', project: '/verified/project', mcpUrl: 'https://stable.example/mcp/token', dashboardUrl: 'http://127.0.0.1:9494/',
+    serverGeneration: 'fixture-1', readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false, toolsCount: 1, totalCalls: 0, totalErrors: 0,
+    tools: [{ name: 'read_file', description: 'Read files', enabled: true }], recentCalls: [], jobs: [], sseSessions: 0
+  };
+  const client = {
+    request: async () => {
+      dashboardCalls++;
+      if (dashboardCalls > 1) throw Object.assign(new Error('fixture offline'), { code: 'ETIMEDOUT' });
+      return { status: 200, data: snapshot };
+    },
+    setSettings: async () => { settingsCalls++; return { success: true }; },
+    getAgentStatuses: async () => ({ agents: [] })
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 5, onExit: () => {} });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  stdin.emit('data', 'r');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.strictEqual(settingsCalls, 0);
+  const initialFrame = writes.findIndex(frame => frame.includes('\u001b[2J\u001b[H'));
+  assert.ok(initialFrame >= 0);
+  assert.ok(writes.slice(initialFrame + 1).every(frame => !frame.includes('\u001b[2J')));
+  tui.stop();
+});
+
+test('tui: agent selection follows stable identity across reorder and refuses removed panes', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const stdout = new EventEmitter();
+  stdout.columns = 100;
+  stdout.rows = 30;
+  stdout.write = () => true;
+  let dashboardCalls = 0;
+  const settings = [];
+  const pane = (agentId, enabled = false) => ({ agentId, label: agentId, title: agentId, enabled });
+  const snapshot = panes => ({
+    status: 'online', project: '/verified/project', serverGeneration: 'fixture-1', mcpUrl: 'https://stable.example/mcp/token', dashboardUrl: 'http://127.0.0.1:9494/',
+    readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false, toolsCount: 0, totalCalls: 0, totalErrors: 0, tools: [], recentCalls: [], jobs: [], sseSessions: 0,
+    zellij: { available: true, panes, inventory: { state: 'complete', complete: true, ageMs: 0, generation: dashboardCalls } }
+  });
+  const client = {
+    request: async () => {
+      dashboardCalls++;
+      return { status: 200, data: dashboardCalls === 1 ? snapshot([pane('A'), pane('B')]) : dashboardCalls === 2 ? snapshot([pane('B'), pane('A')]) : snapshot([pane('B')]) };
+    },
+    getAgentStatuses: async () => ({ agents: [] }),
+    setSettings: async body => { settings.push(body); return { success: true }; }
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 1000, onExit: () => {} });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  stdin.emit('data', 'a');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  stdin.emit('data', ' ');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  stdin.emit('data', ' ');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepStrictEqual(settings, [{ enabledAgents: ['A'] }]);
+  tui.stop();
+});
+
+test('tui: aged complete inventory is treated as stale for agent mutations', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const stdout = new EventEmitter();
+  stdout.columns = 100;
+  stdout.rows = 30;
+  stdout.write = () => true;
+  let settingsCalls = 0;
+  const client = {
+    request: async () => ({ status: 200, data: {
+      status: 'online', project: '/verified/project', serverGeneration: 'fixture-1', mcpUrl: 'https://stable.example/mcp/token', dashboardUrl: 'http://127.0.0.1:9494/',
+      readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false, toolsCount: 0, totalCalls: 0, totalErrors: 0, tools: [], recentCalls: [], jobs: [], sseSessions: 0,
+      zellij: { available: true, panes: [{ agentId: 'A', label: 'A', enabled: false }], inventory: { state: 'stale', complete: true, ageMs: 5000, generation: 1 } }
+    } }),
+    getAgentStatuses: async () => ({ agents: [] }),
+    setSettings: async () => { settingsCalls++; return { success: true }; }
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 1000, maxInventoryAgeMs: 1000, onExit: () => {} });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  stdin.emit('data', 'a');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  stdin.emit('data', ' ');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.strictEqual(settingsCalls, 0);
+  tui.stop();
+});
+
+test('tui: stop removes signal listeners and drains the latest backpressured frame', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const stdout = new EventEmitter();
+  stdout.columns = 100;
+  stdout.rows = 30;
+  let writes = 0;
+  stdout.write = () => { writes++; return writes > 1; };
+  const snapshot = {
+    status: 'online', project: '/verified/project', serverGeneration: 'fixture-1', mcpUrl: 'https://stable.example/mcp/token', dashboardUrl: 'http://127.0.0.1:9494/',
+    readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false, toolsCount: 0, totalCalls: 0, totalErrors: 0, tools: [], recentCalls: [], jobs: [], sseSessions: 0
+  };
+  const client = { request: async () => ({ status: 200, data: snapshot }) };
+  const before = [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGWINCH')];
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 1000, onExit: () => {} });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  tui.render();
+  stdout.emit('drain');
+  await new Promise(resolve => setImmediate(resolve));
+  tui.stop();
+  assert.ok(writes >= 2);
+  assert.deepStrictEqual([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGWINCH')], before);
+});
+
+test('tui: mutation invalidates and waits for an older in-flight poll before reconciliation', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const stdout = new EventEmitter();
+  stdout.columns = 100;
+  stdout.rows = 30;
+  stdout.write = () => true;
+  const make = project => ({
+    status: 'online', project, serverGeneration: 'fixture-1', mcpUrl: 'https://stable.example/mcp/token', dashboardUrl: 'http://127.0.0.1:9494/',
+      readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false, toolsCount: 0, totalCalls: 0, totalErrors: 0, tools: [], recentCalls: [], jobs: [], sseSessions: 0
+  });
+  let calls = 0;
+  let resolveOld;
+  const settings = [];
+  const client = {
+    request: async () => {
+      calls++;
+      if (calls === 2) return new Promise(resolve => { resolveOld = () => resolve({ status: 200, data: make('/old') }); });
+      return { status: 200, data: make(calls >= 3 ? '/new' : '/initial') };
+    },
+    setSettings: async body => { settings.push(body); return { success: true }; }
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 1000, onExit: () => {} });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const oldPoll = tui.poll();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  stdin.emit('data', 'r');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepStrictEqual(settings, []);
+  resolveOld();
+  await oldPoll;
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.deepStrictEqual(settings, [{ readOnly: true }]);
+  assert.strictEqual(tui.getData().project, '/new');
+  tui.stop();
 });

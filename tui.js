@@ -31,12 +31,24 @@ const configuredProject = argValue('--project', projectArg || process.env.EASY_M
 
 function checkServer(port) {
   return new Promise((resolve) => {
-    const req = http.get(`http://127.0.0.1:${port}/api/status`, { timeout: 800 }, (res) => {
-      // Any 2xx, 3xx, or 4xx response (including 401 Unauthorized) confirms Easy MCP server is listening
-      resolve(res.statusCode >= 200 && res.statusCode < 500);
+    const req = http.get(`http://127.0.0.1:${port}/api/status`, { timeout: 1200, headers: { Accept: 'application/json' } }, (res) => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { raw += chunk; });
+      res.on('end', () => {
+        let body = null;
+        try { body = JSON.parse(raw); } catch {}
+        if (res.statusCode >= 200 && res.statusCode < 300 && body?.status === 'online' && typeof body.project === 'string') {
+          resolve({ ok: true, reason: 'healthy' });
+        } else if (res.statusCode === 401 || res.statusCode === 403) {
+          resolve({ ok: false, uncertain: true, reason: 'unauthorized_listener' });
+        } else {
+          resolve({ ok: false, uncertain: true, reason: 'wrong_or_incompatible_service' });
+        }
+      });
     });
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.on('error', error => resolve({ ok: false, uncertain: error.code !== 'ECONNREFUSED', reason: error.code === 'ECONNREFUSED' ? 'refused' : 'probe_error' }));
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false, uncertain: true, reason: 'probe_timeout' }); });
   });
 }
 
@@ -59,8 +71,9 @@ async function main() {
   if (!port) port = 9494;
 
   let spawnedServer = null;
-  const running = await checkServer(port);
-  if (!running && !args.includes('--no-auto-start')) {
+  const probe = await checkServer(port);
+  const running = probe.ok;
+  if (!running && !probe.uncertain && !args.includes('--no-auto-start')) {
     // Auto-start server in background
     const serverArgs = [path.join(__dirname, 'server.js'), '--port', String(port)];
     const publicUrl = argValue('--public-url', process.env.EASY_MCP_PUBLIC_URL || '');
@@ -89,7 +102,7 @@ async function main() {
     // Wait for server to come up
     for (let i = 0; i < 30; i++) {
       await new Promise(r => setTimeout(r, 100));
-      if (await checkServer(port)) break;
+      if ((await checkServer(port)).ok) break;
     }
 
     // Reload credentials written by server
