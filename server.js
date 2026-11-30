@@ -43,6 +43,7 @@ const { write: logEvent } = require('./lib/logger');
 const { jobs, killJob } = require('./lib/jobs');
 const { createTools, callTool, toolList } = require('./lib/tools');
 const { createZellijController } = require('./lib/zellij');
+const { normalizePolicy, POLICIES } = require('./lib/codex-model-prompt');
 const { pickFolderNative } = require('./lib/picker');
 const { startTunnel, setTunnel } = require('./lib/tunnel');
 const {
@@ -227,6 +228,38 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, await ZELLIJ.statusSnapshot(state.enabledAgents, agentId));
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/codex-model-prompt') {
+      if (state.readOnly) return sendJson(res, 403, { success: false, error: 'server_read_only' });
+      const body = JSON.parse(await readBody(req) || '{}');
+      const policy = state.codexModelPromptPolicy;
+      if (!['1', '2', '3'].includes(policy)) {
+        return sendJson(res, 403, { success: false, error: 'model_prompt_policy_does_not_authorize_selection' });
+      }
+      if (body.confirm_visible_prompt !== true || body.agent_id == null) {
+        return sendJson(res, 400, { success: false, error: 'explicit_visible_prompt_confirmation_required' });
+      }
+      if (typeof body.expected_occurrence !== 'string' || typeof body.expected_model !== 'string') {
+        return sendJson(res, 400, { success: false, error: 'confirmed_prompt_identity_required' });
+      }
+      try {
+        const result = await ZELLIJ.resolveCodexModelPrompt(
+          body.agent_id,
+          state.enabledAgents,
+          policy,
+          {
+            confirmVisiblePrompt: true,
+            expectedOccurrence: body.expected_occurrence,
+            expectedModel: body.expected_model,
+            projectRoot: () => state.projectRoot,
+            isAuthorized: () => !state.readOnly && state.enabledAgents.includes(body.agent_id)
+          }
+        );
+        return sendJson(res, 200, { success: true, result });
+      } catch (error) {
+        return sendJson(res, 409, { success: false, error: error.message });
+      }
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/set-project') {
       const { path: p } = JSON.parse(await readBody(req) || '{}');
       try {
@@ -295,6 +328,7 @@ const server = http.createServer(async (req, res) => {
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
+        codexModelPromptPolicy: state.codexModelPromptPolicy,
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),
         agentOnboarding: { policy: state.agentOnboardingPolicy, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, registrations: state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] }
@@ -331,6 +365,16 @@ const server = http.createServer(async (req, res) => {
         saveConfig({ gitCommitEnabled: state.gitCommitEnabled });
       }
       if (typeof body.skipJail === 'boolean') state.skipJail = body.skipJail;
+      if (body.codexModelPromptPolicy != null) {
+        if (!POLICIES.has(String(body.codexModelPromptPolicy))) {
+          return sendJson(res, 400, { success: false, error: 'invalid_codex_model_prompt_policy' });
+        }
+        const nextPolicy = normalizePolicy(body.codexModelPromptPolicy);
+        if (!saveConfig({ codexModelPromptPolicy: nextPolicy })) {
+          return sendJson(res, 500, { success: false, error: 'codex_model_prompt_policy_persistence_failed' });
+        }
+        state.codexModelPromptPolicy = nextPolicy;
+      }
       if (Array.isArray(body.disabledTools)) {
         const names = new Set(TOOLS.filter(tool => !tool.agentTool).map(tool => tool.name));
         state.disabledTools = [...new Set(body.disabledTools.filter(name => typeof name === 'string' && names.has(name)))];
@@ -361,6 +405,7 @@ const server = http.createServer(async (req, res) => {
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
+        codexModelPromptPolicy: state.codexModelPromptPolicy,
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),
         agentOnboarding: { policy: state.agentOnboardingPolicy, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, registrations: state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] },

@@ -79,6 +79,23 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   assert.ok(agentsClean.includes('accepts input'));
   assert.ok(agentsClean.includes('[Space]/[Enter] toggle'));
 
+  const promptOutput = stripAnsi(renderTuiView({
+    codexModelPromptPolicy: '3',
+    zellij: {
+      available: true,
+      panes: [{
+        agentId: 'tab:2/pane:6', label: 'Agents', title: 'Codex',
+        command: 'codex', cwd: '/tmp', enabled: true,
+        status: 'interactive_prompt', accepts_input: false,
+        codex_model_prompt: { state: 'recognized_candidate', selected_option: 1 },
+        codex_model_prompt_action: { state: 'uncertain', selected_option: '3', error_code: 'action_uncertain' }
+      }]
+    }
+  }, 100, 30, '', '', false, false, 0, true, 0));
+  assert.ok(promptOutput.includes('policy 3'));
+  assert.ok(promptOutput.includes('Option 1 highlighted'));
+  assert.ok(promptOutput.includes('Last selection: uncertain, option 3'));
+
   // Test small terminal size handling
   const smallOutput = renderTuiView(mockData, 35, 10);
   assert.ok(stripAnsi(smallOutput).includes('Terminal window too small'));
@@ -333,6 +350,68 @@ test('tui: aged complete inventory is treated as stale for agent mutations', asy
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.strictEqual(settingsCalls, 0);
   tui.stop();
+});
+
+test('tui: model selection requires a separate exact human confirmation', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const output = [];
+  const stdout = new EventEmitter();
+  stdout.columns = 120;
+  stdout.rows = 36;
+  stdout.write = value => { output.push(String(value)); return true; };
+  const fingerprint = 'a'.repeat(64);
+  let actionCalls = 0;
+  let agentStatusCalls = 0;
+  const snapshot = {
+    status: 'online', project: '/repo', serverGeneration: 'model-prompt-tui',
+    mcpUrl: 'http://127.0.0.1:9494/mcp/token', dashboardUrl: 'http://127.0.0.1:9494/',
+    readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false,
+    codexModelPromptPolicy: '2', toolsCount: 0, totalCalls: 0, totalErrors: 0,
+    tools: [], recentCalls: [], jobs: [], sseSessions: 0,
+    zellij: {
+      available: true,
+      inventory: { state: 'complete', complete: true, ageMs: 0, generation: 1 },
+      panes: [{
+        agentId: 'tab:1/pane:1', label: 'Codex', title: 'Codex', command: 'codex',
+        cwd: '/repo', enabled: true, status: 'interactive_prompt', accepts_input: false
+      }]
+    }
+  };
+  const client = {
+    request: async () => ({ status: 200, data: snapshot }),
+    getAgentStatuses: async () => { agentStatusCalls += 1; return ({ agents: [{
+      agent_id: 'tab:1/pane:1', status: 'interactive_prompt',
+      codex_model_prompt: {
+        state: 'recognized_candidate', model: 'gpt-6-luna', selected_option: 1,
+        occurrence_fingerprint: fingerprint
+      }
+    }] }); },
+    resolveCodexModelPrompt: async (agentId, occurrence, model) => {
+      actionCalls += 1;
+      assert.equal(agentId, 'tab:1/pane:1');
+      assert.equal(occurrence, fingerprint);
+      assert.equal(model, 'gpt-6-luna');
+      return { success: true, result: { state: 'accepted' } };
+    }
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 1000, onExit: () => {} });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 25));
+    stdin.emit('data', 'a');
+    await new Promise(resolve => setTimeout(resolve, 25));
+    stdin.emit('data', 'm');
+    await new Promise(resolve => setTimeout(resolve, 250));
+    assert.equal(actionCalls, 0);
+    assert.ok(agentStatusCalls >= 2, `status reads=${agentStatusCalls}`);
+    assert.equal(tui.isInputMode(), true, output.join(''));
+    assert.ok(output.join('').includes('Verify Codex UI; type YES to select option 2 for gpt-6-luna'), output.join(''));
+    stdin.emit('data', 'YES\r');
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(actionCalls, 1);
+  } finally {
+    tui.stop();
+  }
 });
 
 test('tui: stop removes signal listeners and drains the latest backpressured frame', async () => {

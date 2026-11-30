@@ -522,6 +522,214 @@ test('zellij: Codex working editor accepts non-interrupting auto steering', asyn
   }
 });
 
+test('zellij: explicit model prompt action verifies navigation and removes menu', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-model-menu-'));
+  const attemptRoot = path.join(tempRoot, 'attempts');
+  const calls = [];
+  let selected = 1;
+  let menuVisible = true;
+  const modelMenu = () => menuVisible
+    ? `Approaching rate limits\nSwitch to gpt-6-luna for lower credit usage?\n${selected === 1 ? '› ' : '  '}1. Switch to gpt-6-luna Fast and affordable model for easier tasks.\n${selected === 2 ? '› ' : '  '}2. Keep current model\n${selected === 3 ? '› ' : '  '}3. Keep current model (never show again) Hide future rate limit reminders about switching models\n\nenter select · esc back`
+    : '› Ask Codex to do anything';
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'prompt-test' },
+    promptAttemptRoot: attemptRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"Codex","pane_command":"codex"'),
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('dump-screen')) return { stdout: modelMenu(), stderr: '' };
+      if (args[0] === 'action' && args[1] === 'write') {
+        if (args.at(-1) === '66') selected += 1;
+        else if (args.at(-1) === '65') selected -= 1;
+        else if (args.at(-1) === '13') menuVisible = false;
+      }
+      return { stdout: '', stderr: '' };
+    }
+  });
+
+  try {
+    const result = await controller.resolveCodexModelPrompt(
+      'tab:1/pane:1', ['tab:1/pane:1'], '3',
+      { confirmVisiblePrompt: true, projectRoot: '/repo' }
+    );
+    assert.equal(result.state, 'accepted');
+    assert.equal(result.selected_option, '3');
+    assert.equal(result.menu_removed, true);
+    assert.equal(result.task_readiness, 'ready');
+    assert.equal(result.model_change_verified, false);
+    const writes = calls.filter(args => args[0] === 'action' && args[1] === 'write');
+    assert.deepEqual(writes.map(args => args.slice(-3)), [
+      ['27', '91', '66'], ['27', '91', '66'], ['--pane-id', 'terminal_1', '13']
+    ]);
+    await assert.rejects(() => controller.resolveCodexModelPrompt(
+      'tab:1/pane:1', ['tab:1/pane:1'], '3',
+      { confirmVisiblePrompt: true, projectRoot: '/repo' }
+    ));
+    assert.equal(writes.length, 3);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('zellij: status polling reports a candidate without sending terminal input', async () => {
+  const prompt = `Approaching rate limits\nSwitch to gpt-6-luna for lower credit usage?\n› 1. Switch to gpt-6-luna Fast and affordable model for easier tasks.\n  2. Keep current model\n  3. Keep current model (never show again) Hide future rate limit reminders about switching models\n\nenter select · esc back`;
+  const writes = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'prompt-status' },
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"Codex","pane_command":"codex"'),
+    exec: async (file, args) => {
+      writes.push(args);
+      return { stdout: prompt, stderr: '' };
+    }
+  });
+  const status = await controller.statusForAgent('tab:1/pane:1', ['tab:1/pane:1'], { fresh: true });
+  assert.equal(status.status, 'interactive_prompt');
+  assert.equal(status.codex_model_prompt.state, 'recognized_candidate');
+  assert.equal(writes.length, 1);
+  assert.ok(writes[0].includes('dump-screen'));
+  assert.ok(!writes.some(args => args[1] === 'write' || args[1] === 'paste'));
+});
+
+test('zellij: model prompt action refuses absent confirmation, wrong project, and read-only input', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-model-refusal-'));
+  let writeCount = 0;
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'prompt-refusal' },
+    promptAttemptRoot: path.join(tempRoot, 'attempts'),
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"Codex","pane_command":"codex"'),
+    exec: async (file, args) => {
+      if (args.includes('dump-screen')) return { stdout: 'Ordinary command output', stderr: '' };
+      if (args[1] === 'write') writeCount += 1;
+      return { stdout: '', stderr: '' };
+    }
+  });
+  try {
+    const options = { projectRoot: '/repo' };
+    await assert.rejects(() => controller.resolveCodexModelPrompt(
+      'tab:1/pane:1', ['tab:1/pane:1'], '2', options
+    ), /explicit human confirmation/);
+    await assert.rejects(() => controller.resolveCodexModelPrompt(
+      'tab:1/pane:1', ['tab:1/pane:1'], '2',
+      { ...options, confirmVisiblePrompt: true }
+    ), /no complete active/);
+    await assert.rejects(() => controller.resolveCodexModelPrompt(
+      'tab:1/pane:1', ['tab:1/pane:1'], '2',
+      { ...options, confirmVisiblePrompt: true, isAuthorized: () => false }
+    ), /revoked/);
+    assert.equal(writeCount, 0);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('zellij: concurrent model prompt actions serialize to one menu selection', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-model-concurrent-'));
+  let selected = 1;
+  let visible = true;
+  let enterCount = 0;
+  const screen = () => visible
+    ? `Approaching rate limits\nSwitch to gpt-6-luna for lower credit usage?\n${selected === 1 ? '› ' : '  '}1. Switch to gpt-6-luna Fast and affordable model for easier tasks.\n${selected === 2 ? '› ' : '  '}2. Keep current model\n${selected === 3 ? '› ' : '  '}3. Keep current model (never show again) Hide future rate limit reminders about switching models\n\nenter select · esc back`
+    : '› Ask Codex to do anything';
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'prompt-concurrent' },
+    promptAttemptRoot: path.join(tempRoot, 'attempts'),
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"Codex","pane_command":"codex"'),
+    exec: async (file, args) => {
+      if (args.includes('dump-screen')) return { stdout: screen(), stderr: '' };
+      if (args[1] === 'write') {
+        if (args.at(-1) === '66') selected += 1;
+        if (args.at(-1) === '13') { enterCount += 1; visible = false; }
+      }
+      return { stdout: '', stderr: '' };
+    }
+  });
+  try {
+    const request = {
+      confirmVisiblePrompt: true,
+      projectRoot: '/repo'
+    };
+    const results = await Promise.allSettled([
+      controller.resolveCodexModelPrompt('tab:1/pane:1', ['tab:1/pane:1'], '2', request),
+      controller.resolveCodexModelPrompt('tab:1/pane:1', ['tab:1/pane:1'], '2', request)
+    ]);
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(enterCount, 1);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('zellij: uncertain model action is recorded and never replayed after restart', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-model-restart-'));
+  const attemptRoot = path.join(tempRoot, 'attempts');
+  let writeCalls = 0;
+  const screen = `Approaching rate limits\nSwitch to gpt-6-luna for lower credit usage?\n› 1. Switch to gpt-6-luna Fast and affordable model for easier tasks.\n  2. Keep current model\n  3. Keep current model (never show again) Hide future rate limit reminders about switching models\n\nenter select · esc back`;
+  const makeController = () => createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'prompt-restart' },
+    promptAttemptRoot: attemptRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"Codex","pane_command":"codex"'),
+    exec: async (file, args) => {
+      if (args.includes('dump-screen')) return { stdout: screen, stderr: '' };
+      if (args[1] === 'write') {
+        writeCalls += 1;
+        if (args.at(-1) === '66') throw new Error('injected navigation timeout');
+      }
+      return { stdout: '', stderr: '' };
+    }
+  });
+
+  try {
+    const request = {
+      confirmVisiblePrompt: true,
+      projectRoot: '/repo'
+    };
+    const first = makeController();
+    await assert.rejects(() => first.resolveCodexModelPrompt(
+      'tab:1/pane:1', ['tab:1/pane:1'], '3', request
+    ), /will not be retried/);
+    assert.equal(writeCalls, 1);
+
+    const restarted = makeController();
+    await assert.rejects(() => restarted.resolveCodexModelPrompt(
+      'tab:1/pane:1', ['tab:1/pane:1'], '3', request
+    ));
+    assert.equal(writeCalls, 1);
+    const status = await restarted.statusForAgent('tab:1/pane:1', ['tab:1/pane:1'], { fresh: true });
+    assert.equal(status.codex_model_prompt_action.state, 'uncertain');
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('zellij: a replaced pane stops model navigation before Enter', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-model-replaced-'));
+  let panes = paneJson.replace('"title":"Codex"', '"title":"Codex","pane_command":"codex"');
+  let writes = 0;
+  const screen = `Approaching rate limits\nSwitch to gpt-6-luna for lower credit usage?\n› 1. Switch to gpt-6-luna Fast and affordable model for easier tasks.\n  2. Keep current model\n  3. Keep current model (never show again) Hide future rate limit reminders about switching models\n\nenter select · esc back`;
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'prompt-replaced' },
+    promptAttemptRoot: path.join(tempRoot, 'attempts'),
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : panes,
+    exec: async (file, args) => {
+      if (args.includes('dump-screen')) return { stdout: screen, stderr: '' };
+      if (args[1] === 'write') {
+        writes += 1;
+        panes = panes.replace('"title":"Codex"', '"title":"replacement"');
+      }
+      return { stdout: '', stderr: '' };
+    }
+  });
+  try {
+    await assert.rejects(() => controller.resolveCodexModelPrompt(
+      'tab:1/pane:1', ['tab:1/pane:1'], '2',
+      { confirmVisiblePrompt: true, projectRoot: '/repo' }
+    ), /will not be retried/);
+    assert.equal(writes, 1);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('zellij: per-agent send lock recovers after concurrent success and failure', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-lock-test-'));
   let pasteCount = 0;
