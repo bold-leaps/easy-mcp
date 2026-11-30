@@ -1,0 +1,91 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-git-commit-storage-'));
+process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
+const { createTools, callTool } = require('../lib/tools');
+
+function git(cwd, args, extra = {}) {
+  return execFileSync('git', args, { cwd, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', ...extra }, encoding: 'utf8' }).trim();
+}
+function repo() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-git-commit-repo-'));
+  git(root, ['init', '-q']);
+  git(root, ['config', 'user.name', 'Test Human']);
+  git(root, ['config', 'user.email', 'test@example.invalid']);
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'one\n');
+  fs.writeFileSync(path.join(root, 'delete-me.txt'), 'delete\n');
+  git(root, ['add', '--', 'tracked.txt', 'delete-me.txt']);
+  git(root, ['commit', '-qm', 'initial']);
+  return root;
+}
+function state(projectRoot, extra = {}) {
+  return { projectRoot, skipJail: false, readOnly: false, disableShell: true, disabledTools: [], enabledAgents: [], gitCommitEnabled: true, role: 'supervisor', ...extra };
+}
+function toolsFor(s) { return createTools(s, () => {}, null); }
+async function call(tools, name, args, s) { return JSON.parse(await callTool(tools, name, args, s)); }
+
+test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
+
+test('safe local commit is exact-path, shell-independent, and reconciles by operation id', async () => {
+  const root = repo();
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'two\n');
+  fs.writeFileSync(path.join(root, 'new file.txt'), 'new\n');
+  fs.writeFileSync(path.join(root, 'unrelated.txt'), 'leave me\n');
+  fs.unlinkSync(path.join(root, 'delete-me.txt'));
+  const s = state(root);
+  const tools = toolsFor(s);
+  const preview = await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt', 'new file.txt', 'delete-me.txt'], message: 'reviewed exact files' }, s);
+  assert.ok(preview.preview_id);
+  assert.equal(preview.effective_permission, 'enabled');
+  const result = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'lost-response-1' }, s);
+  assert.equal(result.state, 'committed');
+  assert.match(result.commit_hash, /^[0-9a-f]{40}$/);
+  assert.deepEqual(git(root, ['show', '--format=', '--name-only', result.commit_hash]).split('\n').sort(), ['delete-me.txt', 'new file.txt', 'tracked.txt']);
+  assert.equal(fs.readFileSync(path.join(root, 'unrelated.txt'), 'utf8'), 'leave me\n');
+  const reconciled = await call(tools, 'git_commit_status', { operation_id: result.operation_id }, s);
+  assert.equal(reconciled.state, 'committed');
+  assert.equal(reconciled.commit_hash, result.commit_hash);
+  assert.equal(s.disableShell, true);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('permission, read-only, role, staged, and unsupported-config gates fail closed', async () => {
+  const root = repo();
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'changed\n');
+  let s = state(root, { gitCommitEnabled: false });
+  let tools = toolsFor(s);
+  assert.equal((await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'nope' }, s)).error_code, 'git_commit_disabled');
+  s = state(root, { readOnly: true }); tools = toolsFor(s);
+  await assert.rejects(() => callTool(tools, 'git_commit', { preview_id: 'missing' }, s), /read-only/);
+  s = state(root, { role: 'agent' }); tools = toolsFor(s);
+  await assert.rejects(() => callTool(tools, 'git_commit', { preview_id: 'missing' }, s), /Supervisor role/);
+  s = state(root); tools = toolsFor(s);
+  git(root, ['add', '--', 'tracked.txt']);
+  assert.equal((await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'staged' }, s)).error_code, 'preexisting_staged_changes');
+  git(root, ['reset', '-q']);
+  git(root, ['config', 'filter.bad.clean', 'sh -c "touch marker"']);
+  assert.equal((await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'filter' }, s)).error_code, 'unsupported_git_configuration');
+  assert.equal(fs.existsSync(path.join(root, 'marker')), false);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('nested repository and literal hyphen filename are explicitly bound', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-git-nested-root-'));
+  const nested = path.join(root, 'nested'); fs.mkdirSync(nested); git(nested, ['init', '-q']);
+  git(nested, ['config', 'user.name', 'Nested Human']); git(nested, ['config', 'user.email', 'nested@example.invalid']);
+  fs.writeFileSync(path.join(nested, '-literal.txt'), 'literal\n'); git(nested, ['add', '--', '-literal.txt']); git(nested, ['commit', '-qm', 'initial']);
+  fs.writeFileSync(path.join(nested, '-literal.txt'), 'changed\n');
+  const s = state(root); const tools = toolsFor(s);
+  const preview = await call(tools, 'git_commit_preview', { repository: 'nested', paths: ['-literal.txt'], message: 'literal path' }, s);
+  assert.equal(preview.repository, fs.realpathSync(nested));
+  const result = await call(tools, 'git_commit', { preview_id: preview.preview_id }, s);
+  assert.equal(result.state, 'committed');
+  fs.rmSync(root, { recursive: true, force: true });
+});

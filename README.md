@@ -81,9 +81,21 @@ The dashboard is the control panel:
 
 ## Tools the AI gets
 
-`read_file`, `read_files`, `write_file`, `write_files`, `edit_file`, `list_directory`, `search_files`, `get_file_info`, `execute_command`, `start_job`, `job_status`, `stop_job`, `list_jobs`, `git_status`, `git_diff`, `fetch_url`, `get_current_project`, `set_project`.
+`read_file`, `read_files`, `write_file`, `write_files`, `edit_file`, `list_directory`, `search_files`, `get_file_info`, `execute_command`, `start_job`, `job_status`, `stop_job`, `list_jobs`, `git_status`, `git_diff`, `git_commit_preview`, `git_commit`, `git_commit_status`, `fetch_url`, `get_current_project`, `set_project`.
 
 All file access is jailed to the project folder. Shell tools (`execute_command`, `start_job`) only work while Shell is enabled in the dashboard.
+
+Safe local Git commits are separately disabled by default. A human may enable
+the `Allow Safe Local Git Commits` setting while leaving Shell disabled. The
+workflow is preview → explicit commit → optional status reconciliation, with a
+required repository, exact file list, short-lived preview, isolated temporary
+index, and compare-and-swap branch update. It never pushes, runs arbitrary Git
+commands, stages unrelated changes, or modifies the ordinary index. Repositories
+with executable hooks, filters, signing, external diff/textconv, fsmonitor, or
+other unsupported configuration fail closed. Ambiguous operations are
+reconciled with `git_commit_status`; the commit side effect is never retried
+automatically. A supplied non-supervisor role is refused, leaving future role
+authorization independent from agent onboarding.
 
 ## Options
 

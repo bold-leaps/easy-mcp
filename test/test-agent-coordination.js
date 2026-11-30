@@ -1,0 +1,87 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-coordination-'));
+process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
+const coordination = require('../lib/agent-coordination');
+const events = require('../lib/agent-events');
+const adapters = require('../lib/agent-adapters');
+const { createTools, toolList } = require('../lib/tools');
+const { handleRpc } = require('../lib/mcp');
+
+test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
+
+test('pairing, registration, scoped reports, replay, observer filtering, and revocation', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-project-'));
+  const agentId = 'tab:21/pane:22';
+  const pairing = coordination.createPairing({ role: 'agent', agentId, projectRoot: project, clientFamily: 'fixture' });
+  const registration = coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project, clientFamily: 'fixture', clientVersion: '0.0-test', capabilities: { progress: true }, protocolVersion: '1' });
+  const principal = coordination.authenticate(registration.token, 'different-master');
+  assert.equal(principal.role, 'agent');
+  assert.equal(principal.agent_instance_id, registration.agent_instance_id);
+  assert.throws(() => coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project }), /invalid|expired|revoked|used/);
+  const session = coordination.registerSession(principal, { agent_instance_id: registration.agent_instance_id, session_id: registration.session_id, capabilities: { completion: true } });
+  assert.equal(session.session_generation, 1);
+  const heartbeat = coordination.heartbeat(principal, 1, 'working');
+  assert.equal(heartbeat.accepted, true);
+  assert.throws(() => coordination.heartbeat(principal, 0), /positive/);
+
+  const state = { projectRoot: project, enabledAgents: [agentId], disabledTools: [], skipJail: false, readOnly: false, disableShell: true };
+  const tools = createTools(state, () => {}, null);
+  const agentNames = toolList(tools, false, state, 'agent').map(tool => tool.name);
+  const observerNames = toolList(tools, false, state, 'observer').map(tool => tool.name);
+  const supervisorNames = toolList(tools, false, state, 'supervisor').map(tool => tool.name);
+  assert.ok(agentNames.includes('agent_report_progress'));
+  assert.ok(agentNames.includes('agent_report_completion'));
+  assert.ok(!agentNames.includes('read_file'));
+  assert.ok(!observerNames.includes('agent_report_completion'));
+  assert.ok(observerNames.includes('observer_event_feed'));
+  assert.ok(supervisorNames.includes('read_file'));
+  assert.ok(supervisorNames.includes('agent_adapter_manifest'));
+  const agentList = await handleRpc({ id: 1, method: 'tools/list', params: {} }, { tools, state, role: 'agent', principal });
+  assert.ok(agentList.result.tools.some(tool => tool.name === 'agent_report_progress'));
+  assert.equal(agentList.result.tools.some(tool => tool.name === 'read_file'), false);
+  const denied = await handleRpc({ id: 2, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'secret' } } }, { tools, state, role: 'agent', principal });
+  assert.equal(denied.result.isError, true);
+
+  const progressTool = tools.find(tool => tool.name === 'agent_report_progress');
+  const firstProgress = JSON.parse(await progressTool.run({ run_id: 'run-1', progress: 0.5, summary: 'half done', idempotency_key: 'progress-1' }, principal));
+  const duplicateProgress = JSON.parse(await progressTool.run({ run_id: 'run-1', progress: 0.5, summary: 'half done', idempotency_key: 'progress-1' }, principal));
+  assert.equal(duplicateProgress.event_id, firstProgress.event_id);
+  assert.equal(duplicateProgress.duplicate, true);
+  const completionTool = tools.find(tool => tool.name === 'agent_report_completion');
+  const completion = JSON.parse(await completionTool.run({ run_id: 'run-1', outcome: 'completed', summary: 'shown to human', display_evidence: 'fixture display', idempotency_key: 'completion-1' }, principal));
+  assert.ok(completion.cursor > firstProgress.cursor);
+  assert.throws(() => events.append(principal, 'completion', { run_id: 'run-1', outcome: 'completed', idempotency_key: 'completion-1', summary: 'different' }), /conflicts/);
+
+  const observerPairing = coordination.createPairing({ role: 'observer', projectRoot: project, scopes: { agent_instance_id: registration.agent_instance_id } });
+  const observerRegistration = coordination.registerWithPairing({ pairingCode: observerPairing.pairing_code, projectRoot: project });
+  const observer = coordination.authenticate(observerRegistration.token, 'different-master');
+  const feed = events.list(observer, { cursor: 0, include_summary: false });
+  assert.ok(feed.events.some(event => event.event_id === completion.event_id));
+  assert.equal(Object.prototype.hasOwnProperty.call(feed.events.find(event => event.event_id === completion.event_id).payload, 'summary'), false);
+
+  const journalPath = path.join(__dirname, '..', 'lib', 'agent-events.js');
+  const child = spawnSync(process.execPath, ['-e', 'const c=require(' + JSON.stringify(path.join(__dirname, '..', 'lib', 'agent-coordination.js')) + '); const e=require(' + JSON.stringify(journalPath) + '); const p=c.authenticate(process.env.TEST_TOKEN, \"different-master\"); process.stdout.write(JSON.stringify(e.list(p, {cursor:0})));'], { env: { ...process.env, TEST_TOKEN: observerRegistration.token }, encoding: 'utf8' });
+  assert.equal(child.status, 0, child.stderr);
+  assert.ok(JSON.parse(child.stdout).events.length >= 1);
+
+  assert.equal(coordination.revoke({ agentInstanceId: registration.agent_instance_id }).revoked, 1);
+  assert.equal(coordination.authenticate(registration.token, 'different-master'), null);
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('adapter manifests stay explicitly unverified and provide manual fallback', () => {
+  const manifest = adapters.getManifest('codex');
+  assert.equal(manifest.verified, false);
+  assert.equal(manifest.registration_hook, 'agent_register');
+  const fallback = adapters.manualFallback('unknown-family');
+  assert.equal(fallback.verified, false);
+  assert.ok(fallback.instructions.some(line => line.includes('does not install') || line.includes('client family')));
+});

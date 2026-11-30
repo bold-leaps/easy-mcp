@@ -33,13 +33,14 @@ const {
   authorized,
   isLoopbackHost,
   isLocalAdminRequest,
-  hostAllowed
+  hostAllowed,
+  bearerOf
 } = require('./lib/security');
 const { sendJson, readBody } = require('./lib/http-helpers');
 const { getStats } = require('./lib/stats');
 const { write: logEvent } = require('./lib/logger');
 const { jobs, killJob } = require('./lib/jobs');
-const { createTools, callTool } = require('./lib/tools');
+const { createTools, callTool, toolList } = require('./lib/tools');
 const { createZellijController } = require('./lib/zellij');
 const { pickFolderNative } = require('./lib/picker');
 const { startTunnel, setTunnel } = require('./lib/tunnel');
@@ -60,6 +61,7 @@ const {
   CATALOG_REVISION
 } = require('./lib/mcp');
 const { renderDashboardHtml, dashboardData } = require('./lib/dashboard');
+const coordination = require('./lib/agent-coordination');
 
 let VERSION = '2.3.1';
 try {
@@ -86,6 +88,7 @@ const server = http.createServer(async (req, res) => {
     req._pathToken = decodeURIComponent(pathTokenMatch[1]);
     url.pathname = '/mcp';
   }
+  const principal = coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
 
   // Browser-to-localhost hardening: block Private Network Access preflights,
   // DNS-rebinding Host headers, and cross-site form/fetch posts to loopback.
@@ -128,7 +131,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname.startsWith('/api/') && !safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET)) {
         return sendJson(res, 401, { error: 'Unauthorized' });
       }
-    } else if (!isPublicPath(url.pathname) && !authorized(req, url, TOKEN, sseSessionTokens, oauthTokens)) {
+    } else if (!isPublicPath(url.pathname) && !principal && !authorized(req, url, TOKEN, sseSessionTokens, oauthTokens)) {
       if (url.pathname === '/mcp') {
         const base = state.publicUrl || `http://${req.headers.host || '127.0.0.1:' + PORT}`;
         res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"`);
@@ -163,6 +166,16 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/oauth/token' && req.method === 'POST') {
       return handleOAuthToken(req, res, TOKEN);
+    }
+
+    if (url.pathname === '/agent/register' && req.method === 'POST') {
+      try {
+        const body = JSON.parse(await readBody(req, 256 * 1024) || '{}');
+        const result = coordination.registerWithPairing(body);
+        return sendJson(res, 200, result);
+      } catch (err) {
+        return sendJson(res, 400, { success: false, error: err.message });
+      }
     }
 
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/dashboard')) {
@@ -272,26 +285,47 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         readOnly: state.readOnly,
         disableShell: state.disableShell,
+        gitCommitEnabled: state.gitCommitEnabled,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
         enablementRestore: state.enablementRestore,
-        zellij: ZELLIJ.snapshot(state.enabledAgents)
+        zellij: ZELLIJ.snapshot(state.enabledAgents),
+        agentOnboarding: { policy: state.agentOnboardingPolicy, registrations: coordination.listRegistrations() }
       });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/agent-onboarding') {
+      return sendJson(res, 200, { policy: state.agentOnboardingPolicy, default: 'terminal_only', manual_configuration: 'Pairing is explicit and scoped. Easy MCP does not install packages, edit persistent client configuration, or enable outbound network access automatically.', registrations: coordination.listRegistrations() });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/agent-pairing') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      if (body.role === 'agent' && !state.enabledAgents.includes(body.agent_id)) return sendJson(res, 400, { success: false, error: 'Agent must be enabled in the TUI before pairing' });
+      try { return sendJson(res, 200, { success: true, ...coordination.createPairing({ role: body.role, agentId: body.agent_id, projectRoot: body.project_root || state.projectRoot, scopes: body.scopes, mode: body.mode || 'terminal_only', clientFamily: body.client_family }) }); } catch (err) { return sendJson(res, 400, { success: false, error: err.message }); }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/agent-revoke') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      return sendJson(res, 200, { success: true, ...coordination.revoke({ agentInstanceId: body.agent_instance_id, agentId: body.agent_id }) });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/settings') {
       const body = JSON.parse(await readBody(req) || '{}');
       if (typeof body.readOnly === 'boolean') state.readOnly = body.readOnly;
       if (typeof body.disableShell === 'boolean') state.disableShell = body.disableShell;
+      if (typeof body.gitCommitEnabled === 'boolean') {
+        state.gitCommitEnabled = body.gitCommitEnabled;
+        saveConfig({ gitCommitEnabled: state.gitCommitEnabled });
+      }
       if (typeof body.skipJail === 'boolean') state.skipJail = body.skipJail;
       if (Array.isArray(body.disabledTools)) {
         const names = new Set(TOOLS.filter(tool => !tool.agentTool).map(tool => tool.name));
         state.disabledTools = [...new Set(body.disabledTools.filter(name => typeof name === 'string' && names.has(name)))];
       }
       if (Array.isArray(body.enabledAgents)) {
-        state.enabledAgents = ZELLIJ.validEnabledAgents(body.enabledAgents);
+        state.enabledAgents = body.enabledAgents.length ? ZELLIJ.validEnabledAgents(body.enabledAgents) : [];
       }
       if (typeof body.rememberEnabledAgents === 'boolean') state.rememberEnabledAgents = body.rememberEnabledAgents;
       if (state.rememberEnabledAgents) {
@@ -306,12 +340,14 @@ const server = http.createServer(async (req, res) => {
         success: true,
         readOnly: state.readOnly,
         disableShell: state.disableShell,
+        gitCommitEnabled: state.gitCommitEnabled,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot(state.enabledAgents),
+        agentOnboarding: { policy: state.agentOnboardingPolicy, registrations: coordination.listRegistrations() },
         tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) }))
       });
     }
@@ -329,7 +365,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/call') {
       const { name, arguments: toolArgs } = JSON.parse(await readBody(req) || '{}');
       try {
-        return sendJson(res, 200, { success: true, result: await callTool(TOOLS, name, toolArgs, state) });
+        return sendJson(res, 200, { success: true, result: await callTool(TOOLS, name, toolArgs, state, principal?.role || 'supervisor', principal) });
       } catch (err) {
         return sendJson(res, 400, { success: false, error: err.message });
       }
@@ -353,7 +389,7 @@ const server = http.createServer(async (req, res) => {
       const outs = [];
       for (const m of messages) {
         logEvent('info', 'mcp_request', { method: m?.method || 'unknown', tool: m?.method === 'tools/call' ? m?.params?.name : undefined, transport: 'streamable_http' });
-        const out = await handleRpc(m, { tools: TOOLS, state, version: VERSION, catalogRevision: CATALOG_REVISION });
+        const out = await handleRpc(m, { tools: TOOLS, state, role: principal?.role || 'supervisor', principal, version: VERSION, catalogRevision: CATALOG_REVISION });
         if (out) outs.push(out);
       }
       if (!outs.length) {
@@ -383,7 +419,7 @@ const server = http.createServer(async (req, res) => {
           protocolVersion: '2025-03-26',
           catalogRevision: CATALOG_REVISION,
           toolsCount: TOOLS.length,
-          tools: TOOLS.map(t => t.name)
+          tools: toolList(TOOLS, state.skipJail, state, principal?.role || 'supervisor').map(t => t.name)
         });
       }
       // Legacy SSE transport: pad to flush proxy buffers, then send the endpoint event.
@@ -448,7 +484,7 @@ const server = http.createServer(async (req, res) => {
       const sse = sseSessions.get(sessionId);
       const msg = JSON.parse(await readBody(req) || '{}');
       logEvent('info', 'mcp_request', { method: msg?.method || 'unknown', tool: msg?.method === 'tools/call' ? msg?.params?.name : undefined, transport: 'sse' });
-      const out = await handleRpc(msg, { tools: TOOLS, state, version: VERSION, catalogRevision: CATALOG_REVISION });
+      const out = await handleRpc(msg, { tools: TOOLS, state, role: principal?.role || 'supervisor', principal, version: VERSION, catalogRevision: CATALOG_REVISION });
       if (out && sse) sse.write(`event: message\ndata: ${JSON.stringify(out)}\n\n`);
       res.writeHead(202);
       return res.end();
