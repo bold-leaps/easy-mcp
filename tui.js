@@ -6,10 +6,15 @@
  * the Easy MCP server without needing a web browser.
  *
  * Usage:
- *   node tui.js [--port 9494] [--token <token>] [--admin-secret <secret>]
+ *   node tui.js [project-folder] [--port 9494] [--token <token>] [--admin-secret <secret>]
  */
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const http = require('http');
+const { spawn } = require('child_process');
 const { startTui } = require('./lib/tui');
 
 const args = process.argv.slice(2);
@@ -18,8 +23,91 @@ function argValue(name, fallback) {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 }
 
-const port = Number(process.env.EASY_MCP_PORT || argValue('--port', '9494'));
-const token = argValue('--token', process.env.EASY_MCP_TOKEN || '');
-const adminSecret = argValue('--admin-secret', process.env.EASY_MCP_ADMIN_SECRET || '');
+const projectArg = args.find(a => !a.startsWith('--') && a !== argValue('--port', '') && a !== argValue('--token', '') && a !== argValue('--admin-secret', ''));
 
-startTui({ port, adminSecret, token });
+function checkServer(port) {
+  return new Promise((resolve) => {
+    const req = http.get(`http://127.0.0.1:${port}/api/status`, { timeout: 800 }, (res) => {
+      // Any 2xx, 3xx, or 4xx response (including 401 Unauthorized) confirms Easy MCP server is listening
+      resolve(res.statusCode >= 200 && res.statusCode < 500);
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+  });
+}
+
+async function main() {
+  const easyMcpHome = path.join(os.homedir(), '.easy-mcp');
+  const serverMetaFile = path.join(easyMcpHome, 'server.json');
+
+  let port = Number(process.env.EASY_MCP_PORT || argValue('--port', '0'));
+  let token = argValue('--token', process.env.EASY_MCP_TOKEN || '');
+  let adminSecret = argValue('--admin-secret', process.env.EASY_MCP_ADMIN_SECRET || '');
+
+  if (!port) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(serverMetaFile, 'utf8'));
+      if (meta.port) port = meta.port;
+      if (meta.adminSecret && !adminSecret) adminSecret = meta.adminSecret;
+      if (meta.token && !token) token = meta.token;
+    } catch {}
+  }
+  if (!port) port = 9494;
+
+  let spawnedServer = null;
+  const running = await checkServer(port);
+  if (!running && !args.includes('--no-auto-start')) {
+    // Auto-start server in background
+    const serverArgs = [path.join(__dirname, 'server.js'), '--port', String(port)];
+    if (projectArg) serverArgs.push(projectArg);
+    if (args.includes('--read-only')) serverArgs.push('--read-only');
+    if (args.includes('--enable-shell')) serverArgs.push('--enable-shell');
+    if (args.includes('--dangerously-skip-jail')) serverArgs.push('--dangerously-skip-jail');
+
+    spawnedServer = spawn(process.execPath, serverArgs, {
+      env: {
+        ...process.env,
+        EASY_MCP_PORT: String(port),
+        ...(projectArg ? { EASY_MCP_PROJECT: path.resolve(projectArg) } : {})
+      },
+      stdio: 'ignore'
+    });
+
+    // Wait for server to come up
+    for (let i = 0; i < 30; i++) {
+      await new Promise(r => setTimeout(r, 100));
+      if (await checkServer(port)) break;
+    }
+
+    // Reload credentials written by server
+    try {
+      const meta = JSON.parse(fs.readFileSync(serverMetaFile, 'utf8'));
+      if (meta.adminSecret) adminSecret = meta.adminSecret;
+      if (meta.token) token = meta.token;
+    } catch {}
+  }
+
+  const handle = startTui({
+    port,
+    adminSecret,
+    token,
+    onExit: () => {
+      if (spawnedServer) {
+        try { spawnedServer.kill(); } catch {}
+      }
+      process.exit(0);
+    }
+  });
+
+  // If user provided a projectArg on CLI and server was already running, switch to it
+  if (projectArg && running) {
+    setTimeout(() => {
+      handle.client.setProject(path.resolve(projectArg)).catch(() => {});
+    }, 200);
+  }
+}
+
+main().catch(err => {
+  console.error('TUI failed to start:', err.message);
+  process.exit(1);
+});

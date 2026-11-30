@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
-const { renderTuiView, TuiClient } = require('../lib/tui');
+const { renderTuiView, TuiClient, stringWidth, stripAnsi } = require('../lib/tui');
 
 test('tui: renderTuiView renders all dashboard fields correctly', () => {
   const mockData = {
@@ -32,7 +32,7 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   };
 
   const output = renderTuiView(mockData, 80, 24, 'Settings updated', '');
-  const clean = output.replace(/\x1b\[[0-9;]*m/g, '');
+  const clean = stripAnsi(output);
   assert.ok(clean.includes('Easy MCP v2.3.1'));
   assert.ok(clean.includes('Online'));
   assert.ok(clean.includes('/root/test-project'));
@@ -46,6 +46,21 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   assert.ok(clean.includes('job-1'));
   assert.ok(clean.includes('read_file'));
   assert.ok(clean.includes('Settings updated'));
+
+  // Test help overlay view
+  const helpOutput = renderTuiView(mockData, 80, 24, '', '', true);
+  const helpClean = stripAnsi(helpOutput);
+  assert.ok(helpClean.includes('Keyboard Shortcuts & Help'));
+  assert.ok(helpClean.includes('Navigation & Workspace'));
+  assert.ok(helpClean.includes('Security & Controls'));
+
+  // Test small terminal size handling
+  const smallOutput = renderTuiView(mockData, 35, 10);
+  assert.ok(stripAnsi(smallOutput).includes('Terminal window too small'));
+
+  // Test string display width
+  assert.strictEqual(stringWidth('hello'), 5);
+  assert.strictEqual(stringWidth('中文'), 4);
 });
 
 test('tui: TuiClient integrates with server API', async () => {
@@ -97,6 +112,14 @@ test('tui: TuiClient integrates with server API', async () => {
     const updatedData = await client.getDashboard();
     assert.strictEqual(updatedData.readOnly, true);
     assert.strictEqual(updatedData.disableShell, false);
+
+    // 5. Test setProject() to /root/repos/ai/bos
+    const projectRes = await client.setProject('/root/repos/ai/bos');
+    assert.strictEqual(projectRes.success, true);
+    assert.strictEqual(projectRes.project, '/root/repos/ai/bos');
+
+    const projectData = await client.getDashboard();
+    assert.strictEqual(projectData.project, '/root/repos/ai/bos');
 
   } finally {
     srv.kill('SIGKILL');

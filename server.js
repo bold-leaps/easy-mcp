@@ -399,6 +399,14 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+const serverMetaFile = path.join(require('os').homedir(), '.easy-mcp', 'server.json');
+const cleanupMeta = () => {
+  try { fs.unlinkSync(serverMetaFile); } catch {}
+};
+process.on('SIGINT', cleanupMeta);
+process.on('SIGTERM', cleanupMeta);
+process.on('exit', cleanupMeta);
+
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
     console.error(`Port ${PORT} is already in use — Easy MCP may already be running. Stop the old instance or use --port <n>.`);
@@ -408,6 +416,17 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
+  try {
+    fs.mkdirSync(path.dirname(serverMetaFile), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(serverMetaFile, JSON.stringify({
+      port: PORT,
+      pid: process.pid,
+      token: TOKEN,
+      adminSecret: ADMIN_SECRET,
+      project: state.projectRoot,
+      startedAt: state.startedAt
+    }, null, 2) + '\n', { mode: 0o600 });
+  } catch {}
   console.log(`Easy MCP server on http://127.0.0.1:${PORT} — project: ${state.projectRoot}`);
   startTunnel(state.tunnelMode, PORT, TOKEN, state).catch(err => { state.tunnelError = err.message; });
   if (state.skipJail) console.log('WARNING: --dangerously-skip-jail is ON. The AI can access the whole machine.');

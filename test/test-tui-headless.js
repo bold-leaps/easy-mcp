@@ -204,7 +204,19 @@ await waitFor(163, () => {
       return msg.includes('Stopped job');
     });
 
-    // 9. Test quit ('q')
+    // 9. Test help screen toggle ('?')
+    fakeStdin.write('?');
+    await waitFor('Help overlay open', () => tuiHandle.isHelpMode());
+    await waitFor('Help overlay text', () => getTerminalText(term).includes('Keyboard Shortcuts & Help'));
+    assert.ok(getTerminalText(term).includes('Navigation & Workspace'));
+    assert.ok(getTerminalText(term).includes('Security & Controls'));
+
+    // Close help screen with '?'
+    fakeStdin.write('?');
+    await waitFor('Help overlay closed', () => !tuiHandle.isHelpMode());
+    await waitFor('Dashboard restored', () => getTerminalText(term).includes('Configuration & Toggles'));
+
+    // 10. Test quit ('q')
     fakeStdin.write('q');
     await waitFor(201, () => exited === true);
     assert.strictEqual(exited, true);
