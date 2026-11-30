@@ -126,6 +126,22 @@ Audit logs are written as one process file per start. The default is `playground
 
 Agent readiness decisions are debug-level, privacy-safe records containing the agent identity, detector, status/readiness/safety, supported submission modes, unique evidence labels, observation time, and a bounded refusal category. Terminal output and draft text are never logged. Git protection blocks actual `.git` metadata components and the root `.gitmodules` file; ordinary files inside nested repositories and worktrees remain available under the selected project root.
 
+### Next-generation browser delivery (mock-only)
+
+The isolated `liv/browser-delivery-next` worktree also contains a durable,
+versioned delivery coordinator in
+[`integrations/browser/src/delivery.js`](integrations/browser/src/delivery.js).
+It adds immutable profile/server/workspace/conversation/tab/document identity,
+revisioned queue edits, one lease per conversation, sequential or frozen batch
+claims, bounded history/backpressure, global and emergency pause, and explicit
+`uncertain` recovery after restart. The bundled `MockComposer` verifies stable
+idle/empty-draft conditions but its `send()` method always fails closed.
+
+This next-generation coordinator is not wired to real ChatGPT insertion or
+automatic submission. The current manual notification flow remains the safe
+production fallback. Its acceptance gates and reproducible checks are in
+[`integrations/browser/docs/delivery-next-acceptance.md`](integrations/browser/docs/delivery-next-acceptance.md).
+
 MCP clients that support dynamic catalogs receive `notifications/tools/list_changed` on the legacy SSE stream when human settings change. Streamable HTTP sessions do not have a server-push channel here, so clients must refresh `tools/list` after a settings response, reconnect, or a disabled-tool error. `initialize.serverInfo.catalog_revision`, `tools/list._meta.easy_mcp_catalog_revision`, and `get_capabilities.catalog_revision` identify the catalog/schema revision; these do not invalidate a connector's cached catalog by themselves. Read-only mode blocks file writes, shell commands, job starts/stops, deletes, and agent task delivery; the folder jail is path enforcement rather than an OS sandbox, and shell/agents retain the server user's permissions.
 
 ### Structured agent tasks
