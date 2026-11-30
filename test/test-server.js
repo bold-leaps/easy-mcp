@@ -177,6 +177,17 @@ test('mcp: structured outputs and bounded binary file round trip', async () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('execution gates cannot be bypassed through MCP role filtering', async () => {
+  const state = { projectRoot: path.resolve(__dirname, '..'), recentProjects: [], readOnly: false, disableShell: true, skipJail: false, disabledTools: [], enabledAgents: ['tab:1/pane:1'], gitCommitEnabled: true, gitCommitSupported: false, agentTaskReportingEnabled: false, startedAt: Date.now() };
+  const tools = createTools(state, () => {});
+  const supervisorList = await handleRpc({ id: 1, method: 'tools/list', params: {} }, { tools, state, role: 'supervisor' });
+  assert.equal(supervisorList.result.tools.some(tool => tool.name === 'git_commit_preview'), false);
+  const agentList = await handleRpc({ id: 2, method: 'tools/list', params: {} }, { tools, state, role: 'agent' });
+  assert.equal(agentList.result.tools.some(tool => tool.name === 'agent_report_completion'), false);
+  await assert.rejects(() => callTool(tools, 'git_commit_preview', { repository: '.', paths: ['package.json'], message: 'blocked' }, state, 'supervisor'), /transaction recovery/);
+  await assert.rejects(() => callTool(tools, 'agent_report_completion', { run_id: 'run', outcome: 'completed', summary: 'blocked' }, state, 'agent'), /lifecycle authority/);
+});
+
 const net = require('node:net');
 
 function getFreePort() {
@@ -192,6 +203,7 @@ function getFreePort() {
 test('server: full HTTP server integration', async () => {
   const TEST_PORT = await getFreePort();
   const TEST_TOKEN = 'testtoken1234567890abcdef12345678';
+  const TEST_ADMIN = 'test-admin-secret';
   const serverPath = path.join(__dirname, '..', 'server.js');
 
   const srv = spawn(process.execPath, [serverPath, '--no-tunnel'], {
@@ -199,6 +211,7 @@ test('server: full HTTP server integration', async () => {
       ...process.env,
       EASY_MCP_PORT: String(TEST_PORT),
       EASY_MCP_TOKEN: TEST_TOKEN,
+      EASY_MCP_ADMIN_SECRET: TEST_ADMIN,
       EASY_MCP_PROJECT: path.resolve(__dirname, '..'),
       EASY_MCP_TUNNEL: 'none'
     },
@@ -226,6 +239,19 @@ test('server: full HTTP server integration', async () => {
     });
     assert.strictEqual(dashRes.status, 200);
     assert.ok(dashRes.body.includes('Easy MCP'));
+
+    const postJson = (route, body, headers = {}) => new Promise((resolve, reject) => {
+      const req = http.request(`http://127.0.0.1:${TEST_PORT}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers } }, res => {
+        let text = ''; res.on('data', chunk => { text += chunk; }); res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text) }));
+      });
+      req.on('error', reject); req.end(JSON.stringify(body));
+    });
+    const nativeRegistration = await postJson('/agent/register', { pairingCode: 'blocked', agentId: 'tab:1/pane:1', projectRoot: path.resolve(__dirname, '..') }, { Authorization: `Bearer ${TEST_TOKEN}` });
+    assert.strictEqual(nativeRegistration.status, 503);
+    assert.strictEqual(nativeRegistration.body.error, 'native_agent_interfaces_unavailable');
+    const nativePairing = await postJson('/api/agent-pairing', { role: 'observer' }, { 'X-Easy-Mcp-Admin': TEST_ADMIN });
+    assert.strictEqual(nativePairing.status, 503);
+    assert.strictEqual(nativePairing.body.error, 'native_agent_interfaces_unavailable');
 
     // 2. Test GET /.well-known/oauth-authorization-server
     const wellKnownRes = await new Promise((resolve, reject) => {

@@ -328,6 +328,15 @@ call. Read-only mode blocks writes and shell-like tools, shell-disabled blocks
 shell tools, and the folder jail constrains paths but is not an OS sandbox.
 The MCP server and agent panes retain the server Unix user’s permissions.
 
+Native agent/observer pairing, registration, role-scoped credential
+authentication, reporting, and event-feed interfaces are currently hard-disabled
+at the HTTP and MCP dispatch boundaries. `native_agent_interfaces_supported`
+must be exactly `true` before those interfaces can appear in the catalog or
+execute; a missing or false value is unavailable and is reported as
+`native_agent_interfaces_unavailable`. Legacy supervisor/master/OAuth access
+and legacy terminal delivery tools remain separate and available under their
+existing gates.
+
 Two corrective-review gates are intentionally unavailable in production.
 `git_commit_transaction_unavailable` keeps local Git mutation off until
 recovery is proven for concurrent ref and ordinary-index changes; preview and

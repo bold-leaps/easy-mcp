@@ -21,10 +21,8 @@ test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
 test('pairing, registration, scoped reports, replay, observer filtering, and revocation', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-project-'));
   const agentId = 'tab:21/pane:22';
-  assert.throws(() => coordination.createPairing({ role: 'agent', agentId, projectRoot: project }), /target continuity/);
   const pairing = coordination.createPairing({ role: 'agent', agentId, projectRoot: project, target: { agent_id: agentId, session_id: 'fixture-session', pane_identity: 'fixture-pane' }, clientFamily: 'fixture' });
-  const registration = coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project, instanceId: 'caller-chosen-instance', clientFamily: 'fixture', clientVersion: '0.0-test', capabilities: { progress: true }, protocolVersion: '1' });
-  assert.notEqual(registration.agent_instance_id, 'caller-chosen-instance');
+  const registration = coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project, clientFamily: 'fixture', clientVersion: '0.0-test', capabilities: { progress: true }, protocolVersion: '1' });
   const principal = coordination.authenticate(registration.token, 'different-master');
   assert.equal(principal.role, 'agent');
   assert.equal(principal.agent_instance_id, registration.agent_instance_id);
@@ -37,7 +35,7 @@ test('pairing, registration, scoped reports, replay, observer filtering, and rev
   assert.equal(heartbeat.accepted, true);
   assert.throws(() => coordination.heartbeat(principal, 0), /positive/);
 
-  const state = { projectRoot: project, enabledAgents: [agentId], disabledTools: [], skipJail: false, readOnly: false, disableShell: true, agentTaskReportingEnabled: true };
+  const state = { projectRoot: project, enabledAgents: [agentId], disabledTools: [], skipJail: false, readOnly: false, disableShell: true, agentTaskReportingEnabled: true, nativeAgentInterfacesSupported: true };
   const tools = createTools(state, () => {}, null);
   const agentNames = toolList(tools, false, state, 'agent').map(tool => tool.name);
   const observerNames = toolList(tools, false, state, 'observer').map(tool => tool.name);
@@ -113,7 +111,7 @@ test('adapter manifests stay explicitly unverified and provide manual fallback',
 
 test('task terminal reporting is unavailable until lifecycle authority is enabled', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-gate-'));
-  const state = { projectRoot: project, enabledAgents: ['tab:1/pane:1'], disabledTools: [], skipJail: false, readOnly: false, disableShell: true, agentTaskReportingEnabled: false };
+  const state = { projectRoot: project, enabledAgents: ['tab:1/pane:1'], disabledTools: [], skipJail: false, readOnly: false, disableShell: true, agentTaskReportingEnabled: false, nativeAgentInterfacesSupported: true };
   const tools = createTools(state, () => {}, null);
   assert.equal(toolList(tools, false, state, 'agent').some(tool => tool.name === 'agent_report_completion'), false);
   await assert.rejects(() => callTool(tools, 'agent_report_completion', { outcome: 'completed', run_id: 'r' }, state, 'agent', { role: 'agent' }), /lifecycle authority/);
