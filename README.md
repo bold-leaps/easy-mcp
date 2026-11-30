@@ -88,7 +88,7 @@ All file access is jailed to the project folder. Shell tools (`execute_command`,
 ## Options
 
 ```
-node easy-mcp.js [folder] [--port 9494] [--no-tunnel] [--no-open]
+node easy-mcp.js [folder] [--port 9494] [--public-url URL] [--no-tunnel] [--no-open]
                           [--read-only] [--enable-shell] [--token <token>]
 ```
 
@@ -96,7 +96,12 @@ node easy-mcp.js [folder] [--port 9494] [--no-tunnel] [--no-open]
 - `--enable-shell` — start with shell enabled (it is off by default; `--disable-shell` is accepted for compatibility).
 - `--dangerously-skip-jail` — **no folder jail**: the AI can read, write and run commands anywhere on the machine (defaults the project to the drive root). Anyone with the MCP link + token gets the same access. The dashboard shows a red warning while it is on.
 - `--no-tunnel` — local only, no public link.
+- `--public-url URL` — use an existing public MCP URL and do not start a new tunnel. The same setting can be provided as `EASY_MCP_PUBLIC_URL` in the environment or `.env`; the CLI option takes precedence. Full URLs such as `https://host.example/mcp/<token>` are supported.
 - `--no-open` — don't open the browser.
+
+Supported environment variables are listed in [`.env.example`](.env.example). A local `.env` is loaded automatically and ignored by Git.
+
+MCP clients that support dynamic catalogs receive `notifications/tools/list_changed` when human settings change. Other clients should refresh `tools/list` after reconnecting or when a tool reports that it is disabled. Read-only mode blocks file writes, shell commands, job starts/stops, deletes, and agent task delivery; the folder jail is path enforcement rather than an OS sandbox, and shell/agents retain the server user's permissions.
 
 ## Security model
 

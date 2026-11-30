@@ -20,7 +20,7 @@ test('security: resolveInProject jails properly', () => {
 test('security: git internals blocked when shell disabled', () => {
   const root = path.resolve(__dirname, '..');
   assert.throws(() => assertNotGitInternal(path.join(root, '.git/config'), root, true), /Writing git internals is blocked/);
-  assert.doesNotThrow(() => assertNotGitInternal(path.join(root, '.git/config'), root, false));
+  assert.throws(() => assertNotGitInternal(path.join(root, '.git/config'), root, false), /Writing git internals/);
 });
 
 test('security: isPrivateHost detects local and private IP addresses', () => {
@@ -28,6 +28,8 @@ test('security: isPrivateHost detects local and private IP addresses', () => {
   assert.strictEqual(isPrivateHost('127.0.0.1'), true);
   assert.strictEqual(isPrivateHost('10.0.0.1'), true);
   assert.strictEqual(isPrivateHost('192.168.1.1'), true);
+  assert.strictEqual(isPrivateHost('::ffff:127.0.0.1'), true);
+  assert.strictEqual(isPrivateHost('fc00::1'), true);
   assert.strictEqual(isPrivateHost('example.com'), false);
 });
 
@@ -50,6 +52,13 @@ test('tools: basic read, list, and mcp toolList work', async () => {
 
   const result = await callTool(tools, 'read_file', { path: 'package.json' }, state);
   assert.ok(result.includes('easy-mcp'));
+  const bounded = await callTool(tools, 'read_file', { path: 'package.json', start_line: 1, end_line: 1 }, state);
+  assert.match(bounded, /File: package\.json/);
+  assert.ok((await callTool(tools, 'get_capabilities', {}, state)).includes('folder_jail_enabled'));
+  assert.ok((await callTool(tools, 'git_log', { limit: 1 }, state)).length > 0);
+  assert.ok((await callTool(tools, 'list_projects', {}, state)).includes('projects'));
+  const readOnly = { ...state, readOnly: true, disableShell: false };
+  await assert.rejects(() => callTool(tools, 'execute_command', { command: 'echo unsafe' }, readOnly), /read-only/);
 });
 
 test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
@@ -68,6 +77,7 @@ test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
 
   const initRes = await handleRpc({ id: 1, method: 'initialize', params: {} }, { tools, state, version: '2.3.1' });
   assert.strictEqual(initRes.result.serverInfo.name, 'Easy MCP');
+  assert.strictEqual(initRes.result.capabilities.tools.listChanged, true);
 
   const pingRes = await handleRpc({ id: 2, method: 'ping' }, { tools, state });
   assert.deepStrictEqual(pingRes.result, {});

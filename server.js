@@ -54,7 +54,8 @@ const {
   handleRpc,
   sseSessions,
   sseSessionTokens,
-  mcpSessions
+  mcpSessions,
+  notifyToolsChanged
 } = require('./lib/mcp');
 const { renderDashboardHtml, dashboardData } = require('./lib/dashboard');
 
@@ -243,7 +244,15 @@ const server = http.createServer(async (req, res) => {
       const { url: u } = JSON.parse(await readBody(req) || '{}');
       const clean = String(u || '').trim().replace(/\/+$/, '');
       if (!/^https:\/\//.test(clean)) return sendJson(res, 400, { success: false, error: 'url must be https://...' });
-      state.publicUrl = clean;
+      state.publicMcpUrl = '';
+      try {
+        const parsed = new URL(clean);
+        if (parsed.pathname === '/mcp' || parsed.pathname.startsWith('/mcp/')) {
+          state.publicMcpUrl = clean;
+          state.publicUrl = parsed.origin;
+        } else state.publicUrl = clean;
+      } catch { state.publicUrl = clean; }
+      state.tunnelMode = 'custom';
       return sendJson(res, 200, { success: true, publicUrl: state.publicUrl });
     }
 
@@ -270,6 +279,7 @@ const server = http.createServer(async (req, res) => {
       if (Array.isArray(body.enabledAgents)) {
         state.enabledAgents = ZELLIJ.validEnabledAgents(body.enabledAgents);
       }
+      notifyToolsChanged();
       return sendJson(res, 200, {
         success: true,
         readOnly: state.readOnly,
@@ -283,6 +293,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && url.pathname === '/api/stop-job') {
+      if (state.readOnly) return sendJson(res, 403, { success: false, error: 'Server is read-only' });
       const { id } = JSON.parse(await readBody(req) || '{}');
       const job = jobs.get(id);
       if (!job) return sendJson(res, 404, { success: false, error: 'Unknown job' });

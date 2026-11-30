@@ -16,6 +16,9 @@ const os = require('os');
 const http = require('http');
 const { spawn } = require('child_process');
 const { startTui } = require('./lib/tui');
+const { loadDotEnv } = require('./lib/env');
+
+loadDotEnv();
 
 const args = process.argv.slice(2);
 function argValue(name, fallback) {
@@ -23,7 +26,7 @@ function argValue(name, fallback) {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 }
 
-const projectArg = args.find(a => !a.startsWith('--') && a !== argValue('--port', '') && a !== argValue('--token', '') && a !== argValue('--admin-secret', ''));
+const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--admin-secret', ''), argValue('--public-url', '')].includes(a));
 
 function checkServer(port) {
   return new Promise((resolve) => {
@@ -59,6 +62,8 @@ async function main() {
   if (!running && !args.includes('--no-auto-start')) {
     // Auto-start server in background
     const serverArgs = [path.join(__dirname, 'server.js'), '--port', String(port)];
+    const publicUrl = argValue('--public-url', process.env.EASY_MCP_PUBLIC_URL || '');
+    if (publicUrl) serverArgs.push('--public-url', publicUrl);
     if (projectArg) serverArgs.push(projectArg);
     if (args.includes('--read-only')) serverArgs.push('--read-only');
     if (args.includes('--enable-shell')) serverArgs.push('--enable-shell');

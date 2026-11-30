@@ -6,7 +6,7 @@
  * web dashboard in your browser or a terminal UI (TUI).
  *
  * Usage:
- *   node easy-mcp.js [project-folder] [--port 9494] [--funnel] [--no-tunnel] [--no-open]
+ *   node easy-mcp.js [project-folder] [--port 9494] [--public-url URL] [--funnel] [--no-tunnel] [--no-open]
  *                    [--tui] [--read-only] [--enable-shell] [--token <token>]
  *                    [--dangerously-skip-jail]  (no folder jail: whole machine)
  */
@@ -17,6 +17,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { loadDotEnv } = require('./lib/env');
+
+loadDotEnv();
 
 const {
   checkForUpdate,
@@ -40,7 +43,12 @@ function argValue(name, fallback) {
 let PORT = Number(argValue('--port', '9494'));
 
 function loadToken() {
-  const fromArg = argValue('--token', process.env.EASY_MCP_TOKEN || '');
+  let endpointToken = '';
+  try {
+    const configured = new URL(argValue('--public-url', process.env.EASY_MCP_PUBLIC_URL || ''));
+    if (configured.pathname.startsWith('/mcp/')) endpointToken = decodeURIComponent(configured.pathname.slice('/mcp/'.length));
+  } catch {}
+  const fromArg = argValue('--token', process.env.EASY_MCP_TOKEN || endpointToken);
   if (fromArg) return fromArg;
   const tokenFile = path.join(os.homedir(), '.easy-mcp', 'token');
   if (!args.includes('--rotate-token')) {
@@ -59,10 +67,11 @@ function loadToken() {
 
 const TOKEN = loadToken();
 const NO_TUNNEL = args.includes('--no-tunnel');
+const PUBLIC_URL = argValue('--public-url', process.env.EASY_MCP_PUBLIC_URL || '').replace(/\/+$/, '');
 const TUNNEL_MODE = NO_TUNNEL ? 'none' : args.includes('--funnel') ? 'funnel' : args.includes('--cloudflare') ? 'cloudflare' : '';
 const USE_TUI = args.includes('--tui');
 const NO_OPEN = args.includes('--no-open') || USE_TUI;
-const projectArg = args.find(a => !a.startsWith('--') && a !== argValue('--port', '') && a !== argValue('--token', ''));
+const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--public-url', '')].includes(a));
 const SKIP_JAIL = args.includes('--dangerously-skip-jail');
 const projectDir = path.resolve(projectArg || (SKIP_JAIL ? path.parse(process.cwd()).root : process.cwd()));
 
@@ -86,6 +95,7 @@ async function main() {
       EASY_MCP_PORT: String(PORT),
       EASY_MCP_TOKEN: TOKEN,
       EASY_MCP_PROJECT: projectDir,
+      ...(PUBLIC_URL ? { EASY_MCP_PUBLIC_URL: PUBLIC_URL } : {}),
       ...(TUNNEL_MODE ? { EASY_MCP_TUNNEL: TUNNEL_MODE } : {})
     },
     stdio: USE_TUI ? ['ignore', 'ignore', 'pipe'] : ['ignore', 'pipe', 'pipe']

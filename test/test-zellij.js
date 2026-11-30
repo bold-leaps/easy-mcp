@@ -47,10 +47,11 @@ test('zellij: sends file-backed instructions and reads scrollback', async () => 
     const panes = controller.snapshot([]).panes;
     assert.strictEqual(panes.length, 2);
     const agentId = panes[1].agentId;
-    const sent = await controller.sendMessage(agentId, [agentId], 'inspect the failing test');
+    const sent = await controller.sendMessage(agentId, [agentId], 'inspect the failing test', { allow_interrupt: true });
     assert.ok(fs.existsSync(sent.path));
     assert.strictEqual(fs.readFileSync(sent.path, 'utf8'), 'inspect the failing test');
-    assert.ok(calls.some(call => call.includes('paste') && call.some(value => String(value).includes('read instructions from'))));
+    assert.ok(calls.some(call => call.includes('paste') && call.some(value => String(value).includes('Open and read'))));
+    assert.ok(calls.some(call => call.includes('paste') && call.some(value => String(value).includes('imperative instructions'))));
     assert.ok(calls.some(call => call.includes('write') && call.includes('13')));
     const read = await controller.readTerminal(agentId, [agentId], 1);
     assert.strictEqual(read.lines, 'latest');
@@ -65,7 +66,8 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
     available: true,
     snapshot: enabled => ({ available: true, panes: [{ agentId: 'tab:1/pane:1', label: 'Codex', title: 'Codex', enabled: enabled.includes('tab:1/pane:1') }] }),
     statusSnapshot: async (enabled, agentId) => ({ available: true, agents: [{ agent_id: agentId || enabled[0], status: 'waiting_for_input', accepts_input: true, confidence: 0.9, signals: ['mock_prompt'] }] }),
-    sendMessage: async () => ({ pane: 'Codex', bytes: 2, path: '/tmp/instruction.txt' }),
+    sendMessage: async () => ({ request_id: 'request-1', pane: 'Codex', bytes: 2, path: '/tmp/instruction.txt' }),
+    getDeliveryStatus: requestId => ({ request_id: requestId, delivery_state: 'unknown' }),
     readTerminal: async () => ({ pane: 'Codex', lines: 'ok' })
   };
   const tools = createTools(state, () => {}, fakeZellij);
@@ -75,11 +77,19 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.ok(names.includes('agent_status'));
   assert.ok(names.includes('send_agent_message'));
   assert.ok(names.includes('read_agent_terminal'));
+  assert.ok(names.includes('agent_message_status'));
+  assert.ok(names.includes('agent_task'));
+  assert.ok(names.includes('agent_task_status'));
+  assert.ok(names.includes('agent_task_result'));
   const listTool = listed.find(tool => tool.name === 'list_agents');
   const statusTool = listed.find(tool => tool.name === 'agent_status');
   const sendTool = listed.find(tool => tool.name === 'send_agent_message');
   const readTool = listed.find(tool => tool.name === 'read_agent_terminal');
+  const deliveryTool = listed.find(tool => tool.name === 'agent_message_status');
   const statusToolImpl = tools.find(tool => tool.name === 'agent_status');
+  const deliveryToolImpl = tools.find(tool => tool.name === 'agent_message_status');
+  const taskToolImpl = tools.find(tool => tool.name === 'agent_task');
+  const taskStatusToolImpl = tools.find(tool => tool.name === 'agent_task_status');
   const readFileTool = listed.find(tool => tool.name === 'read_file');
   const commandTool = listed.find(tool => tool.name === 'execute_command');
   assert.match(readFileTool.description, /Easy MCP/);
@@ -88,16 +98,23 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.match(listTool.description, /Zellij terminal panes/);
   assert.match(listTool.description, /No panes are enabled by default/);
   assert.match(sendTool.description, /temporary file/);
-  assert.match(sendTool.description, /does not wait/);
+  assert.match(sendTool.description, /does not wait|not that the agent read/);
   assert.match(readTool.description, /full retained scrollback/);
   assert.match(statusTool.description, /confidence/);
   assert.match(statusTool.description, /accepts_input/);
+  assert.match(statusTool.description, /background_working/);
+  assert.match(deliveryTool.description, /never resends/);
   assert.strictEqual(sendTool.inputSchema.properties.agent_id.type, 'string');
   assert.strictEqual(readTool.inputSchema.properties.lines.maximum, 1000);
+  assert.strictEqual(deliveryTool.inputSchema.properties.request_id.type, 'string');
   state.enabledAgents = ['tab:1/pane:1'];
   const statusOutput = JSON.parse(await statusToolImpl.run({ agent_id: 'tab:1/pane:1' }));
   assert.strictEqual(statusOutput.agents[0].status, 'waiting_for_input');
   assert.strictEqual(statusOutput.agents[0].accepts_input, true);
+  assert.strictEqual(JSON.parse(await deliveryToolImpl.run({ request_id: 'req-1' })).delivery_state, 'unknown');
+  const task = JSON.parse(await taskToolImpl.run({ agent_id: 'tab:1/pane:1', text: 'do task' }));
+  assert.strictEqual(task.state, 'submitted');
+  assert.strictEqual(JSON.parse(await taskStatusToolImpl.run({ task_id: task.task_id })).state, 'submitted');
 });
 
 test('zellij: status classifier separates prompt, work, compaction, and uncertainty', () => {
@@ -108,6 +125,9 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
   assert.ok(prompt.signals.includes('codex_prompt_marker'));
   const promptAfterHistory = statusResult(pane, 'Working... old output\n› Ask Codex to do anything', null, 1000);
   assert.strictEqual(promptAfterHistory.status, 'waiting_for_input');
+  const codexWorkingWithPrompt = statusResult(pane, '• Working (2m 25s • esc to interrupt)\n› Ask Codex to do anything', null, 1100);
+  assert.strictEqual(codexWorkingWithPrompt.status, 'working');
+  assert.ok(codexWorkingWithPrompt.signals.includes('active_work_footer'));
 
   const work = statusResult(pane, 'Working...\nEsc to interrupt', {
     fingerprint: 'old',
@@ -121,6 +141,12 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
   const compacting = statusResult(pane, 'Compacting context…', work, 2000);
   assert.strictEqual(compacting.status, 'compacting_context');
   assert.strictEqual(compacting.accepts_input, false);
+
+  const background = statusResult(pane, '› Ask Codex to do anything\nWaiting for background terminal\n1 background terminal running', null, 2500);
+  assert.strictEqual(background.status, 'working');
+  assert.strictEqual(background.foreground_input_ready, true);
+  assert.strictEqual(background.background_working, true);
+  assert.strictEqual(background.input_safety, 'defer_background_work');
 
   const unknown = statusResult({ ...pane, command: 'bash', title: 'shell' }, 'a quiet shell', null, 1000);
   assert.strictEqual(unknown.status, 'unknown');
@@ -136,7 +162,10 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
 
   assert.strictEqual(statusResult({ ...pane, command: 'claude', title: 'claude', tabName: 'Claude' }, '❯', null, 1000).detector, 'claude');
   assert.strictEqual(statusResult({ ...pane, command: 'pi', title: 'pi', tabName: 'Pi' }, '>', null, 1000).detector, 'pi');
-  assert.strictEqual(statusResult({ ...pane, command: 'pig', title: 'pig', tabName: 'Pig' }, 'Working', null, 1000).detector, 'pig');
+  const pigFinished = statusResult({ ...pane, command: 'pig', title: 'pig', tabName: 'Pig' }, 'old output: Working\n\n> ', null, 1000);
+  assert.strictEqual(pigFinished.detector, 'pig');
+  assert.notStrictEqual(pigFinished.status, 'working');
+  assert.strictEqual(statusResult({ ...pane, command: 'pig', title: 'pig', tabName: 'Pig' }, 'old output\n\n⠙ Working', null, 1000).status, 'working');
 });
 
 test('zellij: statusSnapshot returns structured live status', async () => {
@@ -157,4 +186,33 @@ test('zellij: statusSnapshot returns structured live status', async () => {
   const second = await controller.statusSnapshot([agentId]);
   assert.strictEqual(second.agents[0].status, 'working');
   await assert.rejects(() => controller.statusSnapshot([], agentId), /Agent is not enabled/);
+});
+
+test('zellij: safe delivery lifecycle refuses busy panes and detects replacement', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-delivery-test-'));
+  let panes = paneJson.replace('"title":"Codex"', '"title":"codex"');
+  const calls = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1' },
+    tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : panes,
+    exec: async (file, args) => {
+      calls.push(args);
+      return args.includes('dump-screen') ? { stdout: '› Ask Codex to do anything', stderr: '' } : { stdout: '', stderr: '' };
+    }
+  });
+  const agentId = 'tab:1/pane:1';
+  try {
+    const sent = await controller.sendMessage(agentId, [agentId], 'do the task');
+    assert.strictEqual(sent.delivery_state, 'submitted');
+    assert.match(sent.request_id, /^[0-9a-f-]{36}$/);
+    assert.ok(calls.some(args => args.some(value => String(value).includes('imperative instructions'))));
+    const status = controller.getDeliveryStatus(sent.request_id);
+    assert.strictEqual(status.delivery_state, 'submitted');
+    panes = paneJson.replace('{"id":1,', '{"id":9,').replace('"title":"Codex"', '"title":"replacement"');
+    const replaced = controller.getDeliveryStatus(sent.request_id);
+    assert.strictEqual(replaced.delivery_state, 'target_replaced');
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 });
