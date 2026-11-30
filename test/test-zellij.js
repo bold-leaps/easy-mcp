@@ -283,6 +283,40 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
   assert.strictEqual(statusResult({ ...pane, command: 'pig', title: 'pig', tabName: 'Pig' }, 'old output\n\n⠙ Working', null, 1000).status, 'working');
 });
 
+test('zellij: generic recent screen change does not promote readiness', () => {
+  const pane = { id: 8, tabId: 7, tabName: 'Mystery', label: 'Mystery', title: 'shell', command: 'bash', cwd: '/tmp', exited: false, held: false };
+  const first = statusResult(pane, 'ordinary shell output', null, 1000);
+  const second = statusResult(pane, 'ordinary shell output changed', first, 1100);
+  assert.notStrictEqual(second.status, 'working');
+  assert.strictEqual(second.input_readiness, 'unknown');
+  assert.ok(!second.signals.includes('recent_screen_change'));
+});
+
+test('zellij: failed recapture preserves same-pane adapter identity but never readiness', async () => {
+  let captures = 0;
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'adapter-fixture' },
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"Codex"'),
+    exec: async (file, args) => {
+      if (args.includes('dump-screen')) {
+        captures++;
+        if (captures > 1) throw Object.assign(new Error('delayed capture'), { code: 'ETIMEDOUT' });
+        return { stdout: '› Ask Codex to do anything', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    }
+  });
+  const agentId = 'tab:1/pane:1';
+  const first = await controller.statusForAgent(agentId, [agentId], { fresh: true });
+  assert.strictEqual(first.detector, 'codex');
+  const failed = await controller.statusForAgent(agentId, [agentId], { fresh: true });
+  assert.strictEqual(failed.status, 'unavailable');
+  assert.strictEqual(failed.detector, 'codex');
+  assert.strictEqual(failed.input_readiness, 'unknown');
+  assert.deepStrictEqual(failed.submission_modes, []);
+  assert.ok(failed.signals.some(signal => signal.startsWith('screen_capture_failed:')));
+});
+
 test('zellij: Codex composer classification is bottom-anchored and conservative', () => {
   const pane = { command: 'codex', title: 'codex', tabName: 'Bob', exited: false, held: false };
   const footer = 'GPT-6-Luna low · ~/repos/ai/bos · for agents · ? for shortcuts';

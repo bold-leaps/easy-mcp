@@ -358,3 +358,40 @@ test('tui: stop removes signal listeners and drains the latest backpressured fra
   assert.ok(writes >= 2);
   assert.deepStrictEqual([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGWINCH')], before);
 });
+
+test('tui: mutation invalidates and waits for an older in-flight poll before reconciliation', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const stdout = new EventEmitter();
+  stdout.columns = 100;
+  stdout.rows = 30;
+  stdout.write = () => true;
+  const make = project => ({
+    status: 'online', project, serverGeneration: 'fixture-1', mcpUrl: 'https://stable.example/mcp/token', dashboardUrl: 'http://127.0.0.1:9494/',
+    readOnly: false, disableShell: true, skipJail: false, toolsCount: 0, totalCalls: 0, totalErrors: 0, tools: [], recentCalls: [], jobs: [], sseSessions: 0
+  });
+  let calls = 0;
+  let resolveOld;
+  const settings = [];
+  const client = {
+    request: async () => {
+      calls++;
+      if (calls === 2) return new Promise(resolve => { resolveOld = () => resolve({ status: 200, data: make('/old') }); });
+      return { status: 200, data: make(calls >= 3 ? '/new' : '/initial') };
+    },
+    setSettings: async body => { settings.push(body); return { success: true }; }
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 1000, onExit: () => {} });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const oldPoll = tui.poll();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  stdin.emit('data', 'r');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepStrictEqual(settings, []);
+  resolveOld();
+  await oldPoll;
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.deepStrictEqual(settings, [{ readOnly: true }]);
+  assert.strictEqual(tui.getData().project, '/new');
+  tui.stop();
+});
