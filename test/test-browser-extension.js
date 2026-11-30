@@ -2,6 +2,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
 const http = require('node:http');
 const { MemoryStore, CompletionCoordinator, validateFeed, conversationKey, serverKey, fixedNotification, allowedObserverOrigin, fetchCompletionPage } = require('../integrations/browser/src/core');
 const fixture = require('../integrations/browser/contract-v1.json');
@@ -73,6 +76,40 @@ test('observer origin and transport are fail-closed and keep bearer out of retur
 test('mock HTTP transport feeds the durable queue and scoped snapshot', async () => {
   const server = http.createServer((request, response) => { assert.equal(request.headers.authorization, 'Bearer mock-token'); assert.match(request.url, /after_cursor=0/); response.setHeader('content-type', 'application/json'); response.end(JSON.stringify(fixture)); }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try { const port = server.address().port; const origin = `http://127.0.0.1:${port}`; const store = new MemoryStore(); const coordinator = new CompletionCoordinator(store); const destination = { ...binding(), server_key: serverKey({ serverId: 'server-demo', origin }) }; await coordinator.addBinding(destination); const feed = await fetchCompletionPage({ origin, token: 'mock-token', afterCursor: 0 }); await coordinator.ingest(destination.binding_id, feed); const snapshot = await coordinator.snapshot(destination.conversation_key); assert.equal(snapshot.queue.length, 1); assert.equal(snapshot.queue[0].origin, 'completion_event'); assert.equal(snapshot.events['binding-1:event-1'].event_kind, 'completion'); assert.ok(!JSON.stringify(snapshot).includes('mock-token')); } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('integrated local server response feeds the browser contract and queue', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-integrated-project-'));
+  const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-integrated-storage-'));
+  const port = 21000 + Math.floor(Math.random() * 500);
+  const taskId = '423e4567-e89b-42d3-a456-426614174111';
+  const root = fs.realpathSync(project);
+  const workspaceId = `workspace-${require('node:crypto').createHash('sha256').update(root).digest('hex').slice(0, 32)}`;
+  const taskRoot = path.join(storage, 'tasks'); fs.mkdirSync(taskRoot, { recursive: true });
+  const resultPath = path.join(taskRoot, `${taskId}.json`);
+  const accepted = { result_contract_version: 2, task_id: taskId, state: 'completed', summary: 'integration fixture', artifacts: [] };
+  fs.writeFileSync(resultPath, JSON.stringify(accepted));
+  fs.writeFileSync(path.join(taskRoot, 'registry.json'), JSON.stringify([{ task_id: taskId, request_id: 'integration-request', agent_id: 'tab:2/pane:6', project_root: root, result_path: resultPath, created_ms: Date.now(), state: 'completed', accepted, snapshots: [], verification: null }]));
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env: { ...process.env, EASY_MCP_PORT: String(port), EASY_MCP_TOKEN: 'integration-master', EASY_MCP_ADMIN_SECRET: 'integration-admin', EASY_MCP_PROJECT: project, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: storage, EASY_MCP_ENABLE_BROWSER_COMPLETION_FEED: '1', EASY_MCP_BROWSER_SERVER_ID: 'integration-server' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('integration server start timeout')), 5000); child.stdout.on('data', data => { if (data.toString().includes('Easy MCP server on')) { clearTimeout(timer); resolve(); } }); child.on('error', reject); });
+    const scope = { server_id: 'integration-server', workspace_id: workspaceId, project_root: root, task_ids: [taskId] };
+    const provisionResponse = await fetch(`http://127.0.0.1:${port}/api/browser-observer/provision`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Easy-Mcp-Admin': 'integration-admin' }, body: JSON.stringify({ scope }) });
+    assert.equal(provisionResponse.status, 200);
+    const provision = await provisionResponse.json();
+    const feed = await fetchCompletionPage({ origin: `http://127.0.0.1:${port}`, token: provision.observer_token, afterCursor: 0 });
+    assert.equal(validateFeed(feed).protocol_version, 1);
+    assert.equal(feed.events.length, 1);
+    const store = new MemoryStore(); const coordinator = new CompletionCoordinator(store);
+    const destination = { binding_id: 'integration-binding', server_id: feed.server_id, workspace_id: feed.workspace_id, subscription_id: feed.subscription_id, conversation_key: conversationKey({ origin: 'https://chatgpt.com', id: 'integration-conversation' }), server_key: serverKey({ serverId: feed.server_id, origin: `http://127.0.0.1:${port}` }), workspace_key: `${feed.server_id}/${feed.workspace_id}`, delivery_mode: 'badge_only' };
+    await coordinator.addBinding(destination); await coordinator.ingest(destination.binding_id, feed);
+    const snapshot = await coordinator.snapshot(destination.conversation_key);
+    assert.equal(snapshot.queue.length, 1); assert.equal(snapshot.queue[0].task_id, taskId);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise(resolve => { const timer = setTimeout(resolve, 3000); child.once('exit', () => { clearTimeout(timer); resolve(); }); });
+    fs.rmSync(project, { recursive: true, force: true }); fs.rmSync(storage, { recursive: true, force: true });
+  }
 });
 test('concurrent queue writes serialize and browser builds retain split background compatibility', async () => {
   const store = new MemoryStore(); const coordinator = new CompletionCoordinator(store); await coordinator.addBinding(binding()); await Promise.all(Array.from({ length: 10 }, (_, i) => coordinator.addManual('binding-1', `manual-${i}`))); assert.equal((await coordinator.snapshot()).queue.length, 10);

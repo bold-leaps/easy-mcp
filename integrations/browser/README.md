@@ -22,6 +22,15 @@ The optional host permissions are placeholders for a future exact origin grant a
 
 The Control Center requests the exact Easy MCP origin permission from its Save-binding user gesture; the background verifies that permission before accepting the binding. Binding records in the coordinator state are authoritative. A destination or subscription cannot be changed in place; create a new binding so its cursor and queue identity cannot be reused. Chrome and Firefox builds include the packaged notification SVG used by the badge notification path.
 
+## Local server provisioning
+
+1. Start Easy MCP locally with the browser completion feed explicitly enabled and a stable `EASY_MCP_BROWSER_SERVER_ID`; the feed remains disabled by default.
+2. Open the local Easy MCP dashboard, select either exact retained task IDs or fresh verified enabled-agent targets, and provision an observer. The dashboard returns the server ID, workspace ID, subscription ID, and one-time observer token; keep the token only in the extension background configuration.
+3. In the extension Control Center, enter the approved local HTTPS/loopback origin, those IDs, the one-time token, and an exact verified ChatGPT conversation ID. Save the binding, then use badge/manual-copy delivery.
+4. Revoke from the local dashboard when access should end; reprovisioning creates a new subscription and token.
+
+Provisioning is local-admin-only and no live credential or automatic browser provisioning is included in this candidate. Exact task scopes and future target bindings are mutually exclusive. Global feed retention/capacity is shared across workspaces, and target monitoring ends when server-owned session/pane continuity is missing or replaced. Browser draft insertion, automatic Send, real ChatGPT smoke testing, and production origin approval remain disabled.
+
 ## Safety and limitations
 
 - Only a verified visible ChatGPT URL conversation ID is routable; new chats, unsupported routes, navigation changes, and non-ChatGPT pages are unbound.
@@ -29,7 +38,7 @@ The Control Center requests the exact Easy MCP origin permission from its Save-b
 - Busy, non-empty, disabled, changed, or unknown composers fail closed.
 - Browser alarms are best-effort wakeups and do not survive restart; cursor, bindings, events, and queue state are stored before a future transport acknowledges progress.
 - Queue edits use revisions, cancellation leaves event tombstones, and batching is bounded by item count and UTF-8 bytes.
-- Real ChatGPT UI smoke testing, live credentials, automatic submission, private APIs, and server integration are deferred pending review.
+- Real ChatGPT UI smoke testing, live credentials, automatic submission, private APIs, and production origin approval remain deferred pending review. The candidate's server-to-extension contract is covered by a local fixture test using an actual HTTP server response.
 
 Browser API references checked on 2026-11-30:
 
