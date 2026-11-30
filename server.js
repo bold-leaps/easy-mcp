@@ -63,6 +63,7 @@ const {
 } = require('./lib/mcp');
 const { renderDashboardHtml, dashboardData } = require('./lib/dashboard');
 const coordination = require('./lib/agent-coordination');
+const browserFeed = require('./lib/browser-completion-feed');
 
 let VERSION = '2.3.1';
 try {
@@ -89,7 +90,9 @@ const server = http.createServer(async (req, res) => {
     req._pathToken = decodeURIComponent(pathTokenMatch[1]);
     url.pathname = '/mcp';
   }
-  let principal = coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
+  const browserToken = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '';
+  const browserPrincipal = browserFeed.authenticate(browserToken, state);
+  let principal = browserPrincipal || coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
   if (principal && ['agent', 'observer'].includes(principal.role) && state.nativeAgentInterfacesSupported !== true) principal = null;
   if (principal?.role === 'agent' && principal.target) {
     try {
@@ -133,6 +136,12 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (url.pathname === '/browser/completions' && req.method === 'GET') {
+      if (!browserPrincipal) return sendJson(res, 401, { error: 'browser_observer_unauthorized' });
+      const feed = browserFeed.poll({ state, principal: browserPrincipal, projectRoot: state.projectRoot, afterCursor: Number(url.searchParams.get('after_cursor') || 0), limit: Number(url.searchParams.get('limit') || 50) });
+      return sendJson(res, 200, feed);
+    }
+
     const isAdminRoute = url.pathname === '/' || url.pathname === '/dashboard' || url.pathname.startsWith('/api/');
     if (isAdminRoute) {
       // Dashboard control plane: local browser only — never through the
@@ -303,6 +312,20 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/api/agent-onboarding') {
       return sendJson(res, 200, { policy: state.agentOnboardingPolicy, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, default: 'terminal_only', manual_configuration: state.nativeAgentInterfacesSupported === true ? 'Pairing is explicit and scoped. Easy MCP does not install packages or edit persistent client configuration automatically.' : 'Native pairing, registration, credentials, reporting, and observer feeds are unavailable pending authorization continuity review.', registrations: state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/browser-observer/provision') {
+      try {
+        const body = JSON.parse(await readBody(req) || '{}');
+        return sendJson(res, 200, browserFeed.provision({ state, projectRoot: state.projectRoot, scope: body.scope || {} }));
+      } catch (err) { return sendJson(res, err.message === 'browser_completion_feed_unavailable' ? 503 : 400, { success: false, error: err.message }); }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/browser-observer/revoke') {
+      try {
+        const body = JSON.parse(await readBody(req) || '{}');
+        return sendJson(res, 200, browserFeed.revoke({ state, subscriptionId: body.subscription_id }));
+      } catch (err) { return sendJson(res, err.message === 'browser_completion_feed_unavailable' ? 503 : 400, { success: false, error: err.message }); }
     }
 
     if (req.method === 'POST' && url.pathname === '/api/agent-pairing') {
