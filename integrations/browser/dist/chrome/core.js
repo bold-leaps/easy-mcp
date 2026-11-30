@@ -9,6 +9,7 @@ const MAX_BATCH_ITEMS = 20;
 const MAX_BATCH_BYTES = 8 * 1024;
 const OUTCOMES = new Set(['completed', 'failed', 'cancelled']);
 const DELIVERY_STATES = new Set(['queued', 'paused', 'waiting_for_idle', 'waiting_for_empty_draft', 'waiting_for_target', 'preparing', 'prepared', 'cancelled', 'failed', 'expired', 'uncertain', 'submitted']);
+const RECLAIMABLE_STATES = new Set(['handled', 'archived', 'cancelled', 'failed', 'expired']);
 
 function utf8Bytes(value) {
   const text = String(value);
@@ -121,6 +122,8 @@ function makeQueueItem(event, binding) {
     paused: false,
     delivery_state: 'queued',
     delivery_mode: binding.delivery_mode || 'prepare_draft',
+    user_edited: false,
+    source_revision: event.revision,
     outcome_evidence: { event_id: event.event_id, outcome: event.outcome, verification_status: event.verification_status }
   };
 }
@@ -129,6 +132,18 @@ class MemoryStore {
   constructor(seed = {}) { this.state = { version: 1, cursorByBinding: {}, events: {}, tombstones: {}, healthByBinding: {}, gapByBinding: {}, queue: [], bindings: [], settings: {}, ...seed }; }
   async read() { return JSON.parse(JSON.stringify(this.state)); }
   async write(next) { this.state = JSON.parse(JSON.stringify(next)); return this.read(); }
+}
+
+function reclaimTerminalState(state, needed = 1) {
+  let reclaimed = 0;
+  for (let index = 0; index < state.queue.length && reclaimed < needed;) {
+    const item = state.queue[index];
+    if (!RECLAIMABLE_STATES.has(item.delivery_state)) { index++; continue; }
+    for (const eventId of item.event_ids || []) state.tombstones[eventId] = { reclaimed_at: new Date().toISOString(), queue_id: item.queue_id };
+    state.queue.splice(index, 1); reclaimed++;
+  }
+  const tombstones = Object.keys(state.tombstones); for (const key of tombstones.slice(0, Math.max(0, tombstones.length - MAX_QUEUE_ITEMS))) delete state.tombstones[key];
+  return reclaimed;
 }
 
 class CompletionCoordinator {
@@ -146,12 +161,13 @@ class CompletionCoordinator {
     });
   }
   async setHealth(bindingId, health) { return this._update(state => { state.healthByBinding[bindingId] = { state: ['online', 'replay_gap', 'disconnected', 'authorization_rejected'].includes(health.state) ? health.state : 'disconnected', last_success: health.last_success || state.healthByBinding[bindingId]?.last_success || null, last_error: health.last_error || null }; return state.healthByBinding[bindingId]; }); }
+  async acknowledgeGap(bindingId) { return this._update(state => { const gap = state.gapByBinding[bindingId]; if (!gap || !gap.active) return gap || null; gap.active = false; gap.acknowledged_at = new Date().toISOString(); return gap; }); }
   async revokeBinding(bindingId) { return this._update(state => { const binding = state.bindings.find(item => item.binding_id === bindingId); if (!binding) throw new Error('Binding not found'); binding.paused = true; binding.status = 'revoked'; binding.revision++; for (const item of state.queue.filter(entry => entry.binding_id === bindingId && !['cancelled', 'failed'].includes(entry.delivery_state))) { item.paused = true; item.delivery_state = 'waiting_for_target'; item.revision++; } return binding; }); }
   async ingest(bindingId, feed) {
     return this._update(state => {
       const binding = state.bindings.find(item => item.binding_id === bindingId);
       const valid = validateFeed(feed, binding || {});
-      if (!binding || !valid) throw new Error('Unavailable or invalid completion feed');
+      if (!binding || binding.status === 'revoked' || !valid) throw new Error('Unavailable or invalid completion feed');
       const previousCursor = state.cursorByBinding[bindingId];
       if (previousCursor !== undefined && valid.next_cursor < previousCursor) throw new Error('Completion cursor moved backwards');
       const newItems = [];
@@ -159,15 +175,16 @@ class CompletionCoordinator {
         const eventKey = `${bindingId}:${event.event_id}`;
         if (state.events[eventKey]) continue;
         state.events[eventKey] = { ...event, binding_id: bindingId, received_at: new Date().toISOString() };
-        if (event.event_kind === 'verification_update') continue;
-        const taskAlreadyQueued = state.queue.some(item => item.binding_id === bindingId && item.task_id === event.task_id && item.origin === 'completion_event' && item.delivery_state !== 'cancelled');
-        if (taskAlreadyQueued && event.event_kind === 'correction') continue;
-        if (state.queue.length >= MAX_QUEUE_ITEMS) throw new Error('Queue capacity reached; event retained but not silently evicted');
+        const existingItem = state.queue.find(item => item.binding_id === bindingId && item.task_id === event.task_id && item.origin === 'completion_event' && item.delivery_state !== 'archived');
+        if (event.event_kind === 'verification_update') { if (existingItem) existingItem.outcome_evidence = { ...existingItem.outcome_evidence, verification_status: event.verification_status, verification_event_id: event.event_id }; continue; }
+        if (existingItem && event.event_kind === 'correction') { existingItem.outcome_evidence = { event_id: event.event_id, outcome: event.outcome, verification_status: event.verification_status, correction: true }; existingItem.correction_pending = true; existingItem.source_revision = event.revision; if (!existingItem.user_edited && !['handled', 'cancelled', 'uncertain'].includes(existingItem.delivery_state)) existingItem.message_text = fixedNotification(event); continue; }
+        if (state.queue.length >= MAX_QUEUE_ITEMS) reclaimTerminalState(state, 1);
+        if (state.queue.length >= MAX_QUEUE_ITEMS) throw new Error('Queue capacity reached; archive or handle pending items before retrying');
         const item = makeQueueItem(event, binding); if (binding.paused) { item.paused = true; item.delivery_state = 'paused'; }
         state.queue.push(item); newItems.push(item);
       }
       state.cursorByBinding[bindingId] = valid.next_cursor;
-      state.gapByBinding = state.gapByBinding || {}; state.gapByBinding[bindingId] = valid.replay_gap;
+      state.gapByBinding = state.gapByBinding || {}; const priorGap = state.gapByBinding[bindingId]; state.gapByBinding[bindingId] = valid.replay_gap ? { active: true, detected_at: priorGap?.detected_at || new Date().toISOString(), acknowledged_at: null } : (priorGap?.active ? priorGap : { active: false, acknowledged_at: priorGap?.acknowledged_at || null });
       const keys = Object.keys(state.events); if (keys.length > MAX_QUEUE_ITEMS * 2) for (const key of keys.slice(0, keys.length - MAX_QUEUE_ITEMS * 2)) delete state.events[key];
       return { events_added: newItems.length, replay_gap: valid.replay_gap, next_cursor: valid.next_cursor };
     });
@@ -185,14 +202,16 @@ class CompletionCoordinator {
     const text = boundedText(messageText); if (!text || !text.trim()) throw new Error('Manual text must be non-empty and bounded');
     return this._update(state => {
       const binding = state.bindings.find(item => item.binding_id === bindingId); if (!binding) throw new Error('Binding not found');
-      if (state.queue.length >= MAX_QUEUE_ITEMS) throw new Error('Queue capacity reached');
+      if (binding.status === 'revoked') throw new Error('Binding is revoked');
+      if (state.queue.length >= MAX_QUEUE_ITEMS) reclaimTerminalState(state, 1);
+      if (state.queue.length >= MAX_QUEUE_ITEMS) throw new Error('Queue capacity reached; archive or handle pending items before retrying');
       const now = new Date().toISOString(); const item = { queue_id: `q:user:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`, binding_id: bindingId, conversation_key: binding.conversation_key, source_server_key: binding.server_key, workspace_key: binding.workspace_key, event_ids: [], origin: 'user', message_text: text, revision: 1, order_key: Date.now(), created_at: now, updated_at: now, paused: false, delivery_state: 'queued', delivery_mode: binding.delivery_mode || 'prepare_draft' };
       state.queue.push(item); return item;
     });
   }
   async edit(queueId, messageText, expectedRevision) {
     const text = boundedText(messageText); if (!text || !text.trim()) throw new Error('Queue text must be non-empty and bounded');
-    return this._update(state => { const item = state.queue.find(entry => entry.queue_id === queueId); if (!item || item.revision !== expectedRevision) throw new Error('Queue revision conflict'); item.message_text = text; item.revision++; item.updated_at = new Date().toISOString(); return item; });
+    return this._update(state => { const item = state.queue.find(entry => entry.queue_id === queueId); if (!item || item.revision !== expectedRevision) throw new Error('Queue revision conflict'); item.message_text = text; item.user_edited = true; item.revision++; item.updated_at = new Date().toISOString(); return item; });
   }
   async beginAttempt(queueId, expectedRevision, attemptId) {
     return this._update(state => { const item = state.queue.find(entry => entry.queue_id === queueId); if (!item || item.revision !== expectedRevision || item.paused || item.delivery_state !== 'queued') throw new Error('Queue item is not eligible for delivery'); if (!safeId(attemptId)) throw new Error('Attempt identity is invalid'); item.attempt_id = attemptId; item.delivery_state = 'preparing'; item.revision++; item.updated_at = new Date().toISOString(); return item; });
@@ -201,11 +220,13 @@ class CompletionCoordinator {
     return this._update(state => { const item = state.queue.find(entry => entry.queue_id === queueId); if (!item || item.attempt_id !== attemptId) throw new Error('Attempt ownership changed'); if (!['prepared', 'uncertain', 'failed'].includes(stateName)) throw new Error('Invalid attempt result'); item.delivery_state = stateName; item.updated_at = new Date().toISOString(); return item; });
   }
   async setState(queueId, action) {
-    return this._update(state => { const item = state.queue.find(entry => entry.queue_id === queueId); if (!item) throw new Error('Queue item not found');
-      if (action === 'pause') { item.paused = true; item.delivery_state = 'paused'; } else if (action === 'resume') { if (item.delivery_state !== 'paused') throw new Error('Only paused queue items can resume'); item.paused = false; item.delivery_state = 'queued'; } else if (action === 'cancel') { item.paused = true; item.delivery_state = 'cancelled'; } else throw new Error('Unsupported queue action');
+    return this._update(state => { const item = state.queue.find(entry => entry.queue_id === queueId); if (!item) throw new Error('Queue item not found'); const binding = state.bindings.find(entry => entry.binding_id === item.binding_id); if (binding?.status === 'revoked' && action !== 'cancel') throw new Error('Binding is revoked');
+      if (action === 'pause') { item.paused = true; item.delivery_state = 'paused'; } else if (action === 'resume') { if (item.delivery_state !== 'paused') throw new Error('Only paused queue items can resume'); item.paused = false; item.delivery_state = 'queued'; } else if (action === 'cancel') { if (['cancelled', 'handled', 'archived'].includes(item.delivery_state)) throw new Error('Queue item is already terminal'); item.paused = true; item.delivery_state = 'cancelled'; } else throw new Error('Unsupported queue action');
       if (action === 'cancel') { for (const eventId of item.event_ids || []) state.tombstones[eventId] = { cancelled_at: new Date().toISOString(), queue_id: item.queue_id }; const tombstones = Object.keys(state.tombstones); for (const key of tombstones.slice(0, Math.max(0, tombstones.length - MAX_QUEUE_ITEMS))) delete state.tombstones[key]; }
       item.revision++; item.updated_at = new Date().toISOString(); return item; });
   }
+  async markHandled(queueId, expectedRevision) { return this._update(state => { const item = state.queue.find(entry => entry.queue_id === queueId); if (!item || item.revision !== expectedRevision) throw new Error('Queue revision conflict'); if (['cancelled', 'archived', 'handled'].includes(item.delivery_state)) throw new Error('Queue item is already terminal'); item.paused = true; item.delivery_state = 'handled'; item.handled_at = new Date().toISOString(); item.revision++; item.updated_at = item.handled_at; return item; }); }
+  async archive(queueId, expectedRevision) { return this._update(state => { const index = state.queue.findIndex(entry => entry.queue_id === queueId); const item = state.queue[index]; if (!item || item.revision !== expectedRevision) throw new Error('Queue revision conflict'); if (!['handled', 'cancelled', 'failed', 'expired', 'uncertain', 'prepared'].includes(item.delivery_state)) throw new Error('Only reviewed or terminal items can be archived'); item.delivery_state = 'archived'; item.archived_at = new Date().toISOString(); for (const eventId of item.event_ids || []) state.tombstones[eventId] = { archived_at: item.archived_at, queue_id: item.queue_id }; state.queue.splice(index, 1); return { ...item }; }); }
   async reorder(queueId, direction) {
     return this._update(state => { const index = state.queue.findIndex(item => item.queue_id === queueId); if (index < 0) return null; const conversation = state.queue[index].conversation_key; const sameConversation = state.queue.map((item, i) => item.conversation_key === conversation ? i : -1).filter(i => i >= 0); const position = sameConversation.indexOf(index); const other = sameConversation[position + (direction === 'up' ? -1 : 1)]; if (other === undefined) return state.queue[index];
       [state.queue[index], state.queue[other]] = [state.queue[other], state.queue[index]]; state.queue.forEach((item, i) => { item.order_key = i; item.updated_at = new Date().toISOString(); }); return state.queue[other]; });

@@ -7,6 +7,5 @@
   "optional_host_permissions": ["https://*/*", "http://127.0.0.1/*", "http://localhost/*"],
   "background": { "scripts": ["core.js", "background.js"] },
   "action": { "default_popup": "popup.html", "default_title": "Easy MCP" },
-  "options_ui": { "page": "control-center.html", "open_in_tab": true },
-  "content_scripts": [{ "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"], "js": ["content.js"], "run_at": "document_idle" }]
+  "options_ui": { "page": "control-center.html", "open_in_tab": true }
 }
