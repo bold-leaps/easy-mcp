@@ -12,6 +12,7 @@ const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-feed-'))
 process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
 const feed = require('../lib/browser-completion-feed');
 const { correctTaskResult, verifyTask } = require('../lib/agent-tasks');
+const wireFixture = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'browser-completion-feed-v1.json'), 'utf8'));
 
 test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
 
@@ -28,6 +29,9 @@ test('synthetic validated task result produces scoped durable event and replay g
   const principal = feed.authenticate(provisioned.observer_token, state);
   const first = feed.poll({ state, principal, projectRoot: project, afterCursor: 0 });
   assert.equal(first.events.length, 1);
+  assert.equal(first.events[0].protocol_version, 1);
+  assert.equal(first.protocol_version, wireFixture.protocol_version);
+  assert.deepEqual(Object.keys(first.events[0]).sort(), wireFixture.event_keys);
   assert.equal(first.events[0].outcome, 'completed');
   assert.equal(Object.prototype.hasOwnProperty.call(first.events[0], 'summary'), false);
   assert.equal(feed.poll({ state, principal, projectRoot: project, afterCursor: first.next_cursor }).events.length, 0);
@@ -41,7 +45,7 @@ test('synthetic validated task result produces scoped durable event and replay g
   assert.equal(verification.events.length, 1);
   assert.equal(verification.events[0].event_kind, 'verification_update');
   assert.equal(verification.events[0].revision, correction.events[0].revision);
-  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 501, retained_from_cursor: 500, emissions: [{ task_id: taskId, terminal_revision: first.events[0].revision, verification_status: 'unverified', last_cursor: 500 }], events: [{ ...first.events[0], cursor: 500, subscription_scope: { server_id: 'fixture-server', workspace_id: feed.workspaceId(project), project_root: fs.realpathSync(project) } }] }));
+  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 501, retained_from_cursor: 500, identity: { server_id: 'fixture-server', workspace_id: feed.workspaceId(project), project_root: fs.realpathSync(project) }, emissions: [{ task_id: taskId, identity: { server_id: 'fixture-server', workspace_id: feed.workspaceId(project), project_root: fs.realpathSync(project) }, terminal_revision: first.events[0].revision, verification_status: 'unverified', last_cursor: 500 }], events: [{ ...first.events[0], cursor: 500, subscription_scope: { server_id: 'fixture-server', workspace_id: feed.workspaceId(project), project_root: fs.realpathSync(project) } }] }));
   const gap = feed.poll({ state, principal, projectRoot: project, afterCursor: 1 });
   assert.equal(gap.replay_gap, true);
   feed.revoke({ state, subscriptionId: provisioned.subscription_id });
@@ -99,9 +103,9 @@ test('durable emission authority prevents repeats after eviction and reload', ()
     ids.push(taskId);
     const revision = `revision-${i}`;
     events.push({ event_id: `completion-${String(i + 1).padStart(24, '0')}`, cursor: i + 1, subscription_scope: { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root }, task_id: taskId, agent_id: `tab:${i + 1}/pane:1`, outcome: 'completed', event_kind: 'completion', server_observed_at: new Date().toISOString(), verification_status: 'unverified', revision });
-    emissions.push({ task_id: taskId, terminal_revision: revision, verification_status: 'unverified', last_cursor: i + 1 });
+    emissions.push({ task_id: taskId, identity: { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root }, terminal_revision: revision, verification_status: 'unverified', last_cursor: i + 1 });
   }
-  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 502, retained_from_cursor: 2, events: events.slice(-500), emissions }));
+  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 502, retained_from_cursor: 2, identity: { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root }, events: events.slice(-500), emissions }));
   fs.rmSync(feed.CREDENTIALS_FILE, { force: true });
   const state = { browserCompletionFeedEnabled: true, browserServerId: 'many-server' };
   const subscriptions = [];
@@ -122,7 +126,7 @@ test('pagination advances only through matching events and empty pages do not sk
   const otherId = '44444444-4444-4444-8444-444444444444';
   const events = [];
   for (let cursor = 1; cursor <= 100; cursor += 1) events.push({ event_id: `completion-${cursor}`, cursor, subscription_scope: { server_id: 'page-server', workspace_id: feed.workspaceId(project), project_root: root }, task_id: cursor % 2 === 0 ? matchingId : otherId, agent_id: 'agent', outcome: 'completed', event_kind: 'completion', server_observed_at: new Date().toISOString(), verification_status: 'unverified', revision: `r-${cursor}` });
-  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 101, retained_from_cursor: 1, events, emissions: [] }));
+  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 101, retained_from_cursor: 1, identity: { server_id: 'page-server', workspace_id: feed.workspaceId(project), project_root: root }, events, emissions: [] }));
   const state = { browserCompletionFeedEnabled: true, browserServerId: 'page-server' };
   const provisioned = feed.provision({ state, projectRoot: project, scope: { server_id: 'page-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: [matchingId] } });
   const principal = feed.authenticate(provisioned.observer_token, state);
@@ -136,7 +140,7 @@ test('pagination advances only through matching events and empty pages do not sk
   const emptyProvision = feed.provision({ state, projectRoot: project, scope: { server_id: 'page-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: ['55555555-5555-4555-8555-555555555555'] } });
   const empty = feed.poll({ state, principal: feed.authenticate(emptyProvision.observer_token, state), projectRoot: project, afterCursor: 0 });
   assert.equal(empty.events.length, 0);
-  assert.equal(empty.next_cursor, 0);
+  assert.equal(empty.next_cursor, 100);
   fs.writeFileSync(feed.EVENTS_FILE, '{not-json');
   assert.throws(() => feed.poll({ state, principal, projectRoot: project, afterCursor: 0 }), /Unexpected token|JSON/);
   fs.rmSync(feed.EVENTS_FILE, { force: true });
@@ -158,8 +162,28 @@ test('future monitoring requires exact server-owned target continuity', () => {
   fs.writeFileSync(path.join(taskRoot, 'registry.json'), JSON.stringify(records));
   const state = { browserCompletionFeedEnabled: true, browserServerId: 'binding-server' };
   const scope = { server_id: 'binding-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: [], agent_bindings: [{ agent_id: 'agent-1', session_id: 'session-1', pane_identity: 'pane-1' }] };
-  const provisioned = feed.provision({ state, projectRoot: project, scope });
+  const provisioned = feed.provision({ state, projectRoot: project, scope, validateTarget: binding => ({ ...binding }) });
   const result = feed.poll({ state, principal: feed.authenticate(provisioned.observer_token, state), projectRoot: project, afterCursor: 0 });
   assert.deepEqual(result.events.map(event => event.task_id), [good]);
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('server identity changes cannot reuse task emission authority', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-identity-'));
+  const root = fs.realpathSync(project);
+  const taskId = '88888888-8888-4888-8888-888888888888';
+  const taskRoot = path.join(storage, 'tasks'); fs.mkdirSync(taskRoot, { recursive: true });
+  const resultPath = path.join(taskRoot, `${taskId}.json`);
+  const accepted = { result_contract_version: 2, task_id: taskId, state: 'completed', summary: 'identity fixture', artifacts: [] };
+  fs.writeFileSync(resultPath, JSON.stringify(accepted));
+  fs.writeFileSync(path.join(taskRoot, 'registry.json'), JSON.stringify([{ task_id: taskId, request_id: 'identity-request', agent_id: 'agent', project_root: root, result_path: resultPath, created_ms: Date.now(), state: 'completed', accepted, snapshots: [], verification: null }]));
+  const state = { browserCompletionFeedEnabled: true, browserServerId: 'identity-one' };
+  const scope = { server_id: 'identity-one', workspace_id: feed.workspaceId(project), project_root: root, task_ids: [taskId] };
+  const first = feed.provision({ state, projectRoot: project, scope });
+  feed.poll({ state, principal: feed.authenticate(first.observer_token, state), projectRoot: project, afterCursor: 0 });
+  state.browserServerId = 'identity-two';
+  const secondScope = { ...scope, server_id: 'identity-two' };
+  const second = feed.provision({ state, projectRoot: project, scope: secondScope });
+  assert.throws(() => feed.poll({ state, principal: feed.authenticate(second.observer_token, state), projectRoot: project, afterCursor: 0 }), /browser_completion_feed_identity_changed/);
   fs.rmSync(project, { recursive: true, force: true });
 });

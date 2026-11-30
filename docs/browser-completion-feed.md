@@ -20,7 +20,8 @@ bounded `agent_bindings` allowlist containing the server-owned `agent_id`,
 `session_id`, and `pane_identity` returned for a verified target. A binding
 matches only future tasks whose submitted task record contains that exact
 target identity; it does not authorize an agent ID alone, a pane lookup, or a
-recycled pane. The observer credential is read-only;
+recycled pane. Human provisioning validates each binding against the current
+server-owned target before issuing a token. The observer credential is read-only;
 it cannot enable agents, submit tasks, access supervisor tools, or use the
 native event feed.
 
@@ -36,6 +37,7 @@ native event feed.
   "workspace_id": "workspace-…",
   "subscription_id": "subscription-…",
   "events": [{
+    "protocol_version": 1,
     "event_id": "completion-…",
     "cursor": 1,
     "task_id": "…",
@@ -70,9 +72,9 @@ The durable event store retains a bounded history with a global numeric cursor
 high-water and retention boundary. A cursor older than that boundary returns
 `replay_gap=true` even when the subscription has no matching retained event.
 When a page is full and matching events remain, `next_cursor` is the last
-delivered matching cursor; otherwise it is the global high-water. An empty
-matching page leaves `next_cursor` at the requested cursor, so unrelated
-events cannot be skipped. Cursor values must be nonnegative integers, and a
+delivered matching cursor; otherwise, including an empty matching page, it is
+the global high-water. Cursor and limit values are validated integers before
+the task registry is reconciled, and task IDs are strict UUIDv4 values. A
 server-ID/workspace mismatch is rejected. The client must show a gap explicitly
 rather than inventing notifications. Server restart preserves
 credentials and events under the private Easy MCP storage root. Revocation and
@@ -84,4 +86,8 @@ The event envelope identity is the tuple `server_id`, `workspace_id`,
 `subscription_id`, and numeric `cursor`; each event additionally carries a
 stable `event_id`, strict UUID `task_id`, `event_kind`, and `revision`.
 Credential and emission registries fail closed at capacity; active credentials
-and retained task authority are never silently evicted.
+and retained task authority are never silently evicted. If credential capacity
+is exhausted, revoke an existing subscription before provisioning another; a
+revoked credential cannot be reused, so reprovisioning returns a new token and
+subscription. Changing the server identity against an existing feed store is
+also rejected rather than reusing its emission authority.
