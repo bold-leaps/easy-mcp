@@ -659,6 +659,17 @@
           </label>
         </div>
 
+        <div class="toggle-item" data-tip="Separate human authorization for reviewed local Git commits. This never enables Shell, push, arbitrary Git commands, or automatic commits.">
+          <div class="toggle-meta">
+            <div class="t-title">Allow Safe Local Git Commits</div>
+            <div class="t-desc">OFF by default. Allows only reviewed exact-path local commits; no push or arbitrary Git commands.</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="togGitCommit" onchange="saveSetting('gitCommitEnabled', this.checked)">
+            <span class="slider"></span>
+          </label>
+        </div>
+
         <div class="toggle-item" data-tip="Removes the folder jail: the AI can reach the whole filesystem instead of just the project folder. Only for isolated VMs or a VPS. Dangerous on your main machine.">
           <div class="toggle-meta">
             <div class="t-title" style="color: var(--err);">⚠ Disable Folder Jail</div>
@@ -854,6 +865,8 @@ async function tick(){
     document.getElementById('jailWarn').style.display = d.skipJail ? 'block' : 'none';
     document.getElementById('togReadOnly').checked = d.readOnly;
     document.getElementById('togDisableShell').checked = d.disableShell;
+    const gitCommitToggle = document.getElementById('togGitCommit');
+    if (gitCommitToggle) gitCommitToggle.checked = d.gitCommitEnabled === true;
     document.getElementById('togSkipJail').checked = d.skipJail;
 
     document.getElementById('mcpUrl').value = d.mcpUrl || '(tunnel starting...)';

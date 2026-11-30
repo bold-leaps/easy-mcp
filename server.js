@@ -272,6 +272,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         readOnly: state.readOnly,
         disableShell: state.disableShell,
+        gitCommitEnabled: state.gitCommitEnabled,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
@@ -285,6 +286,10 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse(await readBody(req) || '{}');
       if (typeof body.readOnly === 'boolean') state.readOnly = body.readOnly;
       if (typeof body.disableShell === 'boolean') state.disableShell = body.disableShell;
+      if (typeof body.gitCommitEnabled === 'boolean') {
+        state.gitCommitEnabled = body.gitCommitEnabled;
+        saveConfig({ gitCommitEnabled: state.gitCommitEnabled });
+      }
       if (typeof body.skipJail === 'boolean') state.skipJail = body.skipJail;
       if (Array.isArray(body.disabledTools)) {
         const names = new Set(TOOLS.filter(tool => !tool.agentTool).map(tool => tool.name));
@@ -306,6 +311,7 @@ const server = http.createServer(async (req, res) => {
         success: true,
         readOnly: state.readOnly,
         disableShell: state.disableShell,
+        gitCommitEnabled: state.gitCommitEnabled,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
