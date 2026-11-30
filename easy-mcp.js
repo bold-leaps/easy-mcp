@@ -91,6 +91,10 @@ const TUNNEL_ID = argValue('--tunnel-id', process.env.EASY_MCP_TUNNEL_ID || '');
 const KEEP_TUNNEL = args.includes('--keep-tunnel') || process.env.EASY_MCP_KEEP_TUNNEL === '1' || Boolean(TUNNEL_ID);
 const PUBLIC_URL = argValue('--public-url', process.env.EASY_MCP_PUBLIC_URL || '').replace(/\/+$/, '');
 const TUNNEL_MODE = NO_TUNNEL ? 'none' : args.includes('--funnel') ? 'funnel' : args.includes('--cloudflare') ? 'cloudflare' : '';
+// Keeping a quick tunnel is an explicit request to run Cloudflare mode. Do
+// not let an older dashboard selection of "none" silently override it on the
+// next invocation.
+const EFFECTIVE_TUNNEL_MODE = TUNNEL_MODE || (KEEP_TUNNEL ? 'cloudflare' : '');
 const USE_TUI = args.includes('--tui');
 const NO_OPEN = args.includes('--no-open') || USE_TUI;
 const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--public-url', ''), argValue('--log-dir', ''), argValue('--log-verbosity', ''), argValue('--project', '')].includes(a));
@@ -105,6 +109,7 @@ async function main() {
   logEvent('debug', 'tunnel_selection_started', {
     keep_tunnel: KEEP_TUNNEL,
     requested_tunnel_id: Boolean(TUNNEL_ID),
+    effective_tunnel_mode: EFFECTIVE_TUNNEL_MODE || 'persisted',
     configured_url_host: urlHost(configuredUrl),
     project: projectDir,
     known_tunnel_count: knownTunnels.length,
@@ -149,7 +154,7 @@ async function main() {
       EASY_MCP_TUNNEL_ID: reusableTunnel ? reusableTunnel.id : TUNNEL_ID,
       ...(LOG_DIR ? { EASY_MCP_LOG_DIR: LOG_DIR } : {}),
       ...(LOG_VERBOSITY ? { EASY_MCP_LOG_VERBOSITY: LOG_VERBOSITY } : {}),
-      ...(TUNNEL_MODE ? { EASY_MCP_TUNNEL: TUNNEL_MODE } : {})
+      ...(EFFECTIVE_TUNNEL_MODE ? { EASY_MCP_TUNNEL: EFFECTIVE_TUNNEL_MODE } : {})
     },
     stdio: USE_TUI ? ['ignore', 'ignore', 'pipe'] : ['ignore', 'pipe', 'pipe']
   });
