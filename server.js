@@ -39,6 +39,7 @@ const { sendJson, readBody } = require('./lib/http-helpers');
 const { getStats } = require('./lib/stats');
 const { jobs, killJob } = require('./lib/jobs');
 const { createTools, callTool } = require('./lib/tools');
+const { createZellijController } = require('./lib/zellij');
 const { pickFolderNative } = require('./lib/picker');
 const { startTunnel, setTunnel } = require('./lib/tunnel');
 const {
@@ -62,7 +63,8 @@ try {
   VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || VERSION;
 } catch {}
 
-const TOOLS = createTools(state, setProject);
+const ZELLIJ = createZellijController();
+const TOOLS = createTools(state, setProject, ZELLIJ);
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -166,7 +168,8 @@ const server = http.createServer(async (req, res) => {
         sseSessions,
         port: PORT,
         token: TOKEN,
-        version: VERSION
+        version: VERSION,
+        zellij: ZELLIJ
       }));
     }
 
@@ -179,7 +182,8 @@ const server = http.createServer(async (req, res) => {
         sseSessions,
         port: PORT,
         token: TOKEN,
-        version: VERSION
+        version: VERSION,
+        zellij: ZELLIJ
       });
       return sendJson(res, 200, {
         status: d.status,
@@ -242,7 +246,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         readOnly: state.readOnly,
         disableShell: state.disableShell,
-        skipJail: state.skipJail
+        skipJail: state.skipJail,
+        disabledTools: state.disabledTools,
+        enabledAgents: state.enabledAgents,
+        zellij: ZELLIJ.snapshot(state.enabledAgents)
       });
     }
 
@@ -251,11 +258,22 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.readOnly === 'boolean') state.readOnly = body.readOnly;
       if (typeof body.disableShell === 'boolean') state.disableShell = body.disableShell;
       if (typeof body.skipJail === 'boolean') state.skipJail = body.skipJail;
+      if (Array.isArray(body.disabledTools)) {
+        const names = new Set(TOOLS.filter(tool => !tool.agentTool).map(tool => tool.name));
+        state.disabledTools = [...new Set(body.disabledTools.filter(name => typeof name === 'string' && names.has(name)))];
+      }
+      if (Array.isArray(body.enabledAgents)) {
+        state.enabledAgents = ZELLIJ.validEnabledAgents(body.enabledAgents);
+      }
       return sendJson(res, 200, {
         success: true,
         readOnly: state.readOnly,
         disableShell: state.disableShell,
-        skipJail: state.skipJail
+        skipJail: state.skipJail,
+        disabledTools: state.disabledTools,
+        enabledAgents: state.enabledAgents,
+        zellij: ZELLIJ.snapshot(state.enabledAgents),
+        tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) }))
       });
     }
 

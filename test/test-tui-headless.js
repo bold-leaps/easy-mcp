@@ -235,7 +235,38 @@ await waitFor(163, () => {
     await waitFor('Help overlay closed', () => !tuiHandle.isHelpMode());
     await waitFor('Dashboard restored', () => getTerminalText(term).includes('Configuration & Toggles'));
 
-    // 10. Test dynamic terminal resize to 120 cols x 35 rows
+    // 10. Test tool access overlay, navigation, description, and toggle
+    fakeStdin.write('o');
+    await waitFor('Tool access overlay open', () => tuiHandle.isToolsMode());
+    await waitFor('Tool access overlay text', () => getTerminalText(term).includes('Tool Access'));
+    assert.ok(getTerminalText(term).includes('Read a file') || getTerminalText(term).includes('tool'));
+    fakeStdin.write(' ');
+    await waitFor('Tool disabled', () => {
+      const tools = tuiHandle.getData()?.tools || [];
+      return tools[0] && tools[0].enabled === false;
+    });
+    fakeStdin.write(' ');
+    await waitFor('Tool re-enabled', () => {
+      const tools = tuiHandle.getData()?.tools || [];
+      return tools[0] && tools[0].enabled === true;
+    });
+    fakeStdin.write('\u001b');
+    await waitFor('Tool access overlay closed', () => !tuiHandle.isToolsMode());
+
+    // 11. Test Zellij agent overlay when the test process is running in Zellij
+    if (tuiHandle.getData()?.zellij?.available && tuiHandle.getData()?.zellij?.panes?.length) {
+      fakeStdin.write('a');
+      await waitFor('Agent overlay open', () => tuiHandle.isAgentsMode());
+      await waitFor('Agent overlay text', () => getTerminalText(term).includes('Zellij Agents'));
+      fakeStdin.write(' ');
+      await waitFor('Agent enabled', () => tuiHandle.getData()?.zellij?.panes?.[0]?.enabled === true);
+      fakeStdin.write(' ');
+      await waitFor('Agent disabled', () => tuiHandle.getData()?.zellij?.panes?.[0]?.enabled === false);
+      fakeStdin.write('\u001b');
+      await waitFor('Agent overlay closed', () => !tuiHandle.isAgentsMode());
+    }
+
+    // 12. Test dynamic terminal resize to 120 cols x 35 rows
     fakeStdout.columns = 120;
     fakeStdout.rows = 35;
     fakeStdout.emit('resize');

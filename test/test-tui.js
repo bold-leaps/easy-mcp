@@ -54,6 +54,26 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   assert.ok(helpClean.includes('Navigation & Workspace'));
   assert.ok(helpClean.includes('Security & Controls'));
 
+  const toolsOutput = renderTuiView({ tools: [
+    { name: 'read_file', description: 'Read a file from the project.', enabled: true },
+    { name: 'execute_command', description: 'Run a command in the project folder.', enabled: false }
+  ] }, 80, 24, '', '', false, true, 1);
+  const toolsClean = stripAnsi(toolsOutput);
+  assert.ok(toolsClean.includes('Tool Access'));
+  assert.ok(toolsClean.includes('[ ] execute_command'));
+  assert.ok(toolsClean.includes('Run a command in the project folder.'));
+  assert.ok(toolsClean.includes('[Esc]/[o] close'));
+
+  const agentsOutput = renderTuiView({ zellij: {
+    available: true,
+    panes: [{ agentId: 'tab:2/pane:6', label: 'Agents', title: 'Codex', command: 'codex', cwd: '/tmp', enabled: false, focused: true }]
+  } }, 80, 24, '', '', false, false, 0, true, 0);
+  const agentsClean = stripAnsi(agentsOutput);
+  assert.ok(agentsClean.includes('Zellij Agents'));
+  assert.ok(agentsClean.includes('[ ] Agents'));
+  assert.ok(agentsClean.includes('tab:2/pane:6'));
+  assert.ok(agentsClean.includes('[Space]/[Enter] toggle'));
+
   // Test small terminal size handling
   const smallOutput = renderTuiView(mockData, 35, 10);
   assert.ok(stripAnsi(smallOutput).includes('Terminal window too small'));
