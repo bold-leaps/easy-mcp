@@ -16,6 +16,15 @@ and treat an unknown enum as `unknown` rather than guessing. Always refresh
 Clients that do not understand `outputSchema` or `structuredContent` can use
 the legacy text block and the definitions in tool descriptions.
 
+The MCP `initialize.serverInfo.catalog_revision`, `tools/list` metadata field
+`easy_mcp_catalog_revision`, and `get_capabilities.catalog_revision` identify
+the advertised tool/schema catalog. The current server can push
+`notifications/tools/list_changed` to connected legacy SSE sessions when human
+settings change. Streamable HTTP has no server-push response channel in this
+implementation, and no catalog revision can force a third-party connector to
+discard a cached catalog; refresh `tools/list` after reconnecting or when the
+revision changes.
+
 ## Agent identity and observation
 
 An `agent_id` is `tab:<zellij-tab-id>/pane:<zellij-pane-id>`. It identifies a
@@ -104,11 +113,25 @@ The temporary file is private, unique, retained for up to one hour, and
 cleaned as stale files are encountered. Delivery is serialized per agent and
 failed sends are not automatically retried.
 
+`agent_message_status` keeps confirmed transport separate from fresh target
+availability. `availability=temporarily_missing` means a bounded pane snapshot
+was empty or incomplete and is not evidence of replacement; only a complete
+same-tab observation with a different `tab:<id>/pane:<id>` signature reports
+`target_replaced`. Each availability observation includes a reason, confidence,
+and timestamp. Sending still fails closed when the target or readiness is
+uncertain.
+
 ## Structured task lifecycle
 
 `agent_task` is separate work attribution, not a generic continuation of an
 existing conversation. It gives the agent a task ID and requires a result
 file. The monotonic lifecycle is:
+
+Agents must generate lifecycle timestamps with the actual current UTC clock,
+for example `new Date().toISOString()`. Guessed, invented, backdated, or
+future-dated timestamps are rejected. Result observations distinguish
+`invalid_state`, `invalid_timestamp`/timestamp-order diagnostics, and
+`malformed_result_json`; these are evidence labels, not completion claims.
 
 ```text
 submitted -> acknowledged -> running -> completed
@@ -168,6 +191,25 @@ ownership failures, malformed/oversized records, and capacity exhaustion fail
 closed; active or uncertain records are not evicted to make room. Older task
 registries are read for authorized records while existing in-flight result
 paths are preserved.
+
+On upgrade, stop the old server before starting the new one. The first new
+startup reads server-owned records from `/tmp/easy-mcp-agent-tasks/registry.json`
+and the old `~/.easy-mcp/agent-deliveries.json`, validates task UUID/result-path
+binding, and merges them into the private storage root without allowing a stale
+legacy record to overwrite a newer record. Authorized in-flight tasks may
+continue writing their exact bound legacy result path. A result path with a
+wrong UUID, symlink, malformed content, missing file, or untrusted provenance
+remains unavailable rather than being reinterpreted. If historical delivery
+metadata is absent, task status explicitly reports transport as unknown; the
+server does not fabricate or replay it.
+
+The metadata lock records its owner and can recover a lock left by a dead
+process. Registry and delivery updates use a locked read-modify-write with
+atomic replacement and fsync. Active and uncertain records are retained when
+bounded retention is reached; new work is refused if capacity cannot be
+reclaimed safely. `EASY_MCP_LEGACY_TASK_ROOT` and
+`EASY_MCP_LEGACY_DELIVERY_FILE` are test-isolation overrides for the historical
+locations and should not normally be set in production.
 
 `agent_task` and `send_agent_message` accept an optional project/agent-scoped
 `correlation_key`. The key is bound to the payload and target before terminal
