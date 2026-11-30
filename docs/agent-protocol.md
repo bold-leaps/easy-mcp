@@ -16,6 +16,15 @@ and treat an unknown enum as `unknown` rather than guessing. Always refresh
 Clients that do not understand `outputSchema` or `structuredContent` can use
 the legacy text block and the definitions in tool descriptions.
 
+The MCP `initialize.serverInfo.catalog_revision`, `tools/list` metadata field
+`easy_mcp_catalog_revision`, and `get_capabilities.catalog_revision` identify
+the advertised tool/schema catalog. The current server can push
+`notifications/tools/list_changed` to connected legacy SSE sessions when human
+settings change. Streamable HTTP has no server-push response channel in this
+implementation, and no catalog revision can force a third-party connector to
+discard a cached catalog; refresh `tools/list` after reconnecting or when the
+revision changes.
+
 ## Agent identity and observation
 
 An `agent_id` is `tab:<zellij-tab-id>/pane:<zellij-pane-id>`. It identifies a
@@ -103,6 +112,14 @@ read-only status tool may report:
 The temporary file is private, unique, retained for up to one hour, and
 cleaned as stale files are encountered. Delivery is serialized per agent and
 failed sends are not automatically retried.
+
+`agent_message_status` keeps confirmed transport separate from fresh target
+availability. `availability=temporarily_missing` means a bounded pane snapshot
+was empty or incomplete and is not evidence of replacement; only a complete
+same-tab observation with a different `tab:<id>/pane:<id>` signature reports
+`target_replaced`. Each availability observation includes a reason, confidence,
+and timestamp. Sending still fails closed when the target or readiness is
+uncertain.
 
 ## Structured task lifecycle
 

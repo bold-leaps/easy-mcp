@@ -9,7 +9,7 @@ const { spawn } = require('node:child_process');
 
 const { resolveInProject, assertNotGitInternal, isPrivateHost } = require('../lib/security');
 const { createTools, toolList, callTool } = require('../lib/tools');
-const { handleRpc } = require('../lib/mcp');
+const { handleRpc, sseSessions, notifyToolsChanged, CATALOG_REVISION } = require('../lib/mcp');
 
 test('security: resolveInProject jails properly', () => {
   const root = path.resolve(__dirname, '..');
@@ -120,6 +120,7 @@ test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
 
   const initRes = await handleRpc({ id: 1, method: 'initialize', params: {} }, { tools, state, version: '2.3.1' });
   assert.strictEqual(initRes.result.serverInfo.name, 'Easy MCP');
+  assert.strictEqual(initRes.result.serverInfo.catalog_revision, CATALOG_REVISION);
   assert.strictEqual(initRes.result.capabilities.tools.listChanged, true);
 
   const pingRes = await handleRpc({ id: 2, method: 'ping' }, { tools, state });
@@ -127,10 +128,19 @@ test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
 
   const listRes = await handleRpc({ id: 3, method: 'tools/list' }, { tools, state });
   assert.ok(listRes.result.tools.length > 5);
+  assert.strictEqual(listRes.result._meta.easy_mcp_catalog_revision, CATALOG_REVISION);
+  const binary = listRes.result.tools.find(tool => tool.name === 'write_file_binary');
+  assert.strictEqual(binary.inputSchema.properties.data.type, 'string');
   assert.ok(listRes.result.tools.find(tool => tool.name === 'get_capabilities').outputSchema);
   const structuredRes = await handleRpc({ id: 4, method: 'tools/call', params: { name: 'get_capabilities', arguments: {} } }, { tools, state });
   assert.ok(structuredRes.result.structuredContent);
   assert.ok(structuredRes.result.content[0].text.includes('callable_tools'));
+  assert.strictEqual(JSON.parse(structuredRes.result.content[0].text).catalog_revision, CATALOG_REVISION);
+
+  const writes = [];
+  sseSessions.set('test-notification', { write: value => writes.push(value) });
+  try { notifyToolsChanged(); } finally { sseSessions.delete('test-notification'); }
+  assert.match(writes[0], /notifications\/tools\/list_changed/);
 });
 
 test('mcp: structured outputs and bounded binary file round trip', async () => {
@@ -205,7 +215,7 @@ test('server: full HTTP server integration', async () => {
       http.get(`http://127.0.0.1:${TEST_PORT}/.well-known/oauth-authorization-server`, (res) => {
         let body = '';
         res.on('data', d => body += d);
-        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: JSON.parse(body) }));
       }).on('error', reject);
     });
     assert.strictEqual(wellKnownRes.status, 200);
@@ -222,13 +232,36 @@ test('server: full HTTP server integration', async () => {
       }, (res) => {
         let body = '';
         res.on('data', d => body += d);
-        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: JSON.parse(body) }));
       });
       req.on('error', reject);
       req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }));
     });
     assert.strictEqual(rpcInitRes.status, 200);
     assert.strictEqual(rpcInitRes.body.result.serverInfo.name, 'Easy MCP');
+    assert.strictEqual(rpcInitRes.body.result.serverInfo.catalog_revision, '2026-11-30.1');
+    assert.ok(rpcInitRes.headers['mcp-session-id']);
+
+    const rpcListRes = await new Promise((resolve, reject) => {
+      const req = http.request(`http://127.0.0.1:${TEST_PORT}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${TEST_TOKEN}`,
+          'Mcp-Session-Id': rpcInitRes.headers['mcp-session-id']
+        }
+      }, (res) => {
+        let body = '';
+        res.on('data', d => body += d);
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+      });
+      req.on('error', reject);
+      req.end(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }));
+    });
+    assert.strictEqual(rpcListRes.status, 200);
+    assert.strictEqual(rpcListRes.body.result._meta.easy_mcp_catalog_revision, '2026-11-30.1');
+    const binaryTool = rpcListRes.body.result.tools.find(tool => tool.name === 'write_file_binary');
+    assert.strictEqual(binaryTool.inputSchema.properties.data.type, 'string');
 
     // 4. Test POST /call convenience tool call
     const callRes = await new Promise((resolve, reject) => {
