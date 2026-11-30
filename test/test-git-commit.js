@@ -9,7 +9,7 @@ const { execFileSync } = require('child_process');
 
 const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-git-commit-storage-'));
 process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
-const { createTools, callTool } = require('../lib/tools');
+const { createTools, callTool, toolList } = require('../lib/tools');
 
 function git(cwd, args, extra = {}) {
   return execFileSync('git', args, { cwd, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', ...extra }, encoding: 'utf8' }).trim();
@@ -90,9 +90,11 @@ test('commit mutation is unavailable when transaction recovery is not proven', a
   fs.writeFileSync(path.join(root, 'tracked.txt'), 'gated\n');
   const s = state(root, { gitCommitSupported: false });
   const tools = toolsFor(s);
-  const preview = await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'gated' }, s);
-  await assert.rejects(() => callTool(tools, 'git_commit', { preview_id: preview.preview_id }, s), /transaction recovery/);
-  assert.equal(git(root, ['rev-parse', 'HEAD']), preview.head);
+  const head = git(root, ['rev-parse', 'HEAD']);
+  assert.equal(toolList(tools, false, s, 'supervisor').some(tool => tool.name === 'git_commit_preview'), false);
+  await assert.rejects(() => callTool(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'gated' }, s), /transaction recovery/);
+  await assert.rejects(() => callTool(tools, 'git_commit', { preview_id: 'missing' }, s), /transaction recovery/);
+  assert.equal(git(root, ['rev-parse', 'HEAD']), head);
   fs.rmSync(root, { recursive: true, force: true });
 });
 

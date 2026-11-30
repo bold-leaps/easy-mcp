@@ -21,6 +21,7 @@ test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
 test('pairing, registration, scoped reports, replay, observer filtering, and revocation', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-project-'));
   const agentId = 'tab:21/pane:22';
+  assert.throws(() => coordination.createPairing({ role: 'agent', agentId, projectRoot: project }), /target continuity/);
   const pairing = coordination.createPairing({ role: 'agent', agentId, projectRoot: project, target: { agent_id: agentId, session_id: 'fixture-session', pane_identity: 'fixture-pane' }, clientFamily: 'fixture' });
   const registration = coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project, instanceId: 'caller-chosen-instance', clientFamily: 'fixture', clientVersion: '0.0-test', capabilities: { progress: true }, protocolVersion: '1' });
   assert.notEqual(registration.agent_instance_id, 'caller-chosen-instance');

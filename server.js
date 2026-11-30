@@ -300,6 +300,8 @@ const server = http.createServer(async (req, res) => {
         readOnly: state.readOnly,
         disableShell: state.disableShell,
         gitCommitEnabled: state.gitCommitEnabled,
+        gitCommitSupported: state.gitCommitSupported,
+        agentTaskReportingEnabled: state.agentTaskReportingEnabled,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
@@ -361,6 +363,8 @@ const server = http.createServer(async (req, res) => {
         readOnly: state.readOnly,
         disableShell: state.disableShell,
         gitCommitEnabled: state.gitCommitEnabled,
+        gitCommitSupported: state.gitCommitSupported,
+        agentTaskReportingEnabled: state.agentTaskReportingEnabled,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
@@ -368,7 +372,12 @@ const server = http.createServer(async (req, res) => {
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot(state.enabledAgents),
         agentOnboarding: { policy: state.agentOnboardingPolicy, registrations: coordination.listRegistrations() },
-        tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) }))
+        tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({
+          name: tool.name,
+          description: tool.description,
+          enabled: !state.disabledTools.includes(tool.name) && !(tool.requiresGitCommit && !state.gitCommitSupported) && !(tool.requiresAgentTaskReporting && !state.agentTaskReportingEnabled),
+          unavailable_reason: tool.requiresGitCommit && !state.gitCommitSupported ? 'git_commit_transaction_unavailable' : tool.requiresAgentTaskReporting && !state.agentTaskReportingEnabled ? 'agent_task_reporting_unavailable' : null
+        }))
       });
     }
 
