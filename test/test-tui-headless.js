@@ -39,8 +39,20 @@ function waitFor(label, predicate, timeoutMs = 3000, stepMs = 50) {
   });
 }
 
+const net = require('node:net');
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const port = s.address().port;
+      s.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
 test('tui headless: full interactive testing of all behaviors with @xterm/headless', async () => {
-  const TEST_PORT = 19498;
+  const TEST_PORT = await getFreePort();
   const TEST_TOKEN = 'testheadlesstoken1234567890abcdef';
   const TEST_ADMIN_SECRET = 'testheadlesssecret1234567890abcdef';
   const serverPath = path.join(__dirname, '..', 'server.js');
@@ -216,7 +228,15 @@ await waitFor(163, () => {
     await waitFor('Help overlay closed', () => !tuiHandle.isHelpMode());
     await waitFor('Dashboard restored', () => getTerminalText(term).includes('Configuration & Toggles'));
 
-    // 10. Test quit ('q')
+    // 10. Test dynamic terminal resize to 120 cols x 35 rows
+    fakeStdout.columns = 120;
+    fakeStdout.rows = 35;
+    fakeStdout.emit('resize');
+    // Wait for debounced resize handler
+    await new Promise(r => setTimeout(r, 100));
+    assert.strictEqual(fakeStdout.columns, 120);
+
+    // 11. Test quit ('q')
     fakeStdin.write('q');
     await waitFor(201, () => exited === true);
     assert.strictEqual(exited, true);

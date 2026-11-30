@@ -76,8 +76,20 @@ test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
   assert.ok(listRes.result.tools.length > 5);
 });
 
+const net = require('node:net');
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const port = s.address().port;
+      s.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
 test('server: full HTTP server integration', async () => {
-  const TEST_PORT = 19495;
+  const TEST_PORT = await getFreePort();
   const TEST_TOKEN = 'testtoken1234567890abcdef12345678';
   const serverPath = path.join(__dirname, '..', 'server.js');
 

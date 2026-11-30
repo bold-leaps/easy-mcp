@@ -63,8 +63,20 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   assert.strictEqual(stringWidth('中文'), 4);
 });
 
+const net = require('node:net');
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const port = s.address().port;
+      s.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
 test('tui: TuiClient integrates with server API', async () => {
-  const TEST_PORT = 19496;
+  const TEST_PORT = await getFreePort();
   const TEST_TOKEN = 'testtuitoken1234567890abcdef123';
   const TEST_ADMIN_SECRET = 'testadminsecret1234567890abcdef123';
   const serverPath = path.join(__dirname, '..', 'server.js');
