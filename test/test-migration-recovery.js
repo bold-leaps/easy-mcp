@@ -31,6 +31,8 @@ test('legacy task migration preserves old result paths across real process resta
   const symlinkId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   const missingId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
   const malformedId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const invalidStateId = '11111111-1111-4111-8111-111111111111';
+  const invalidTimestampId = '22222222-2222-4222-8222-222222222222';
   const now = new Date().toISOString();
   const oldResult = path.join(legacy, taskId + '.json');
   const symlinkResult = path.join(legacy, symlinkId + '.json');
@@ -41,11 +43,15 @@ test('legacy task migration preserves old result paths across real process resta
     { task_id: symlinkId, request_id: 'request-link', agent_id: 'tab:1/pane:5', project_root: project, result_path: symlinkResult, created_ms: Date.now() - 1000, state: 'submitted', accepted: null, snapshots: [], verification: null },
     { task_id: missingId, request_id: 'request-missing', agent_id: 'tab:1/pane:6', project_root: project, result_path: path.join(legacy, missingId + '.json'), created_ms: Date.now() - 1000, state: 'submitted', accepted: null, snapshots: [], verification: null },
     { task_id: malformedId, request_id: 'request-malformed', agent_id: 'tab:1/pane:7', project_root: project, result_path: path.join(legacy, malformedId + '.json'), created_ms: Date.now() - 1000, state: 'submitted', accepted: null, snapshots: [], verification: null }
+    ,{ task_id: invalidStateId, request_id: 'request-invalid-state', agent_id: 'tab:1/pane:8', project_root: project, result_path: path.join(legacy, invalidStateId + '.json'), created_ms: Date.now() - 1000, state: 'submitted', accepted: null, snapshots: [], verification: null }
+    ,{ task_id: invalidTimestampId, request_id: 'request-invalid-timestamp', agent_id: 'tab:1/pane:9', project_root: project, result_path: path.join(legacy, invalidTimestampId + '.json'), created_ms: Date.now() - 1000, state: 'submitted', accepted: null, snapshots: [], verification: null }
   ];
   jsonFile(path.join(legacy, 'registry.json'), records);
   jsonFile(oldResult, { task_id: taskId, state: 'completed', summary: 'preserve this', timestamps: { completed: now }, artifacts: ['kept.txt'] });
   jsonFile(path.join(legacy, staleId + '.json'), { task_id: staleId, state: 'completed', summary: 'stale legacy result', timestamps: { completed: now }, artifacts: [] });
   jsonFile(path.join(legacy, malformedId + '.json'), '{not-json');
+  jsonFile(path.join(legacy, invalidStateId + '.json'), { task_id: invalidStateId, state: 'not-a-lifecycle-state', timestamps: { acknowledged: now } });
+  jsonFile(path.join(legacy, invalidTimestampId + '.json'), { task_id: invalidTimestampId, state: 'completed', timestamps: { completed: 'use-the-current-utc-clock' } });
   fs.symlinkSync(oldResult, symlinkResult);
 
   const env = { EASY_MCP_AGENT_STORAGE_DIR: storage, EASY_MCP_LEGACY_TASK_ROOT: legacy };
@@ -66,11 +72,13 @@ test('legacy task migration preserves old result paths across real process resta
   assert.equal(second.result.summary, 'preserve this');
 
   const inspect = 'const { getTask } = require(' + JSON.stringify(modulePath) + '); const ids = process.argv.slice(1); process.stdout.write(JSON.stringify(ids.map(id => { try { return getTask(id, ' + JSON.stringify(project) + ', null, null); } catch (e) { return { error: e.message }; } })));';
-  const statuses = JSON.parse(child(inspect, env, [wrongId, symlinkId, missingId, malformedId]));
+  const statuses = JSON.parse(child(inspect, env, [wrongId, symlinkId, missingId, malformedId, invalidStateId, invalidTimestampId]));
   assert.equal(statuses[0].error, 'Unknown task_id: ' + wrongId);
   assert.equal(statuses[1].evidence, 'unsafe_result_file');
   assert.equal(statuses[2].evidence, 'result_not_written');
-  assert.equal(statuses[3].evidence, 'malformed_result_file');
+  assert.equal(statuses[3].evidence, 'malformed_result_json');
+  assert.equal(statuses[4].evidence, 'invalid_state');
+  assert.equal(statuses[5].evidence, 'invalid_timestamp');
   fs.rmSync(root, { recursive: true, force: true });
 });
 

@@ -127,6 +127,12 @@ uncertain.
 existing conversation. It gives the agent a task ID and requires a result
 file. The monotonic lifecycle is:
 
+Agents must generate lifecycle timestamps with the actual current UTC clock,
+for example `new Date().toISOString()`. Guessed, invented, backdated, or
+future-dated timestamps are rejected. Result observations distinguish
+`invalid_state`, `invalid_timestamp`/timestamp-order diagnostics, and
+`malformed_result_json`; these are evidence labels, not completion claims.
+
 ```text
 submitted -> acknowledged -> running -> completed
                                       -> failed
