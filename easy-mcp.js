@@ -6,7 +6,7 @@
  * web dashboard in your browser or a terminal UI (TUI).
  *
  * Usage:
- *   node easy-mcp.js [project-folder] [--port 9494] [--public-url URL] [--log-dir DIR] [--log-verbosity LEVEL] [--funnel] [--no-tunnel] [--no-open]
+ *   node easy-mcp.js [project-folder] [--project DIR] [--port 9494] [--public-url URL] [--log-dir DIR] [--log-verbosity LEVEL] [--funnel] [--no-tunnel] [--no-open]
  *                    [--tui] [--read-only] [--enable-shell] [--token <token>]
  *                    [--dangerously-skip-jail]  (no folder jail: whole machine)
  */
@@ -73,9 +73,9 @@ const LOG_VERBOSITY = argValue('--log-verbosity', process.env.EASY_MCP_LOG_VERBO
 const TUNNEL_MODE = NO_TUNNEL ? 'none' : args.includes('--funnel') ? 'funnel' : args.includes('--cloudflare') ? 'cloudflare' : '';
 const USE_TUI = args.includes('--tui');
 const NO_OPEN = args.includes('--no-open') || USE_TUI;
-const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--public-url', ''), argValue('--log-dir', ''), argValue('--log-verbosity', '')].includes(a));
+const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--public-url', ''), argValue('--log-dir', ''), argValue('--log-verbosity', ''), argValue('--project', '')].includes(a));
 const SKIP_JAIL = args.includes('--dangerously-skip-jail');
-const projectDir = path.resolve(projectArg || (SKIP_JAIL ? path.parse(process.cwd()).root : process.cwd()));
+const projectDir = path.resolve(argValue('--project', projectArg || process.env.EASY_MCP_PROJECT || (SKIP_JAIL ? path.parse(process.cwd()).root : process.cwd())));
 
 async function main() {
   killOldInstances(PORT);

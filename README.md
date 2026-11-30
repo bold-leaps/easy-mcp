@@ -88,7 +88,7 @@ All file access is jailed to the project folder. Shell tools (`execute_command`,
 ## Options
 
 ```
-node easy-mcp.js [folder] [--port 9494] [--public-url URL] [--no-tunnel] [--no-open]
+node easy-mcp.js [folder] [--project DIR] [--port 9494] [--public-url URL] [--no-tunnel] [--no-open]
                           [--read-only] [--enable-shell] [--token <token>]
                           [--log-dir DIR] [--log-verbosity error|warn|info|debug]
 ```
@@ -97,6 +97,7 @@ node easy-mcp.js [folder] [--port 9494] [--public-url URL] [--no-tunnel] [--no-o
 - `--enable-shell` — start with shell enabled (it is off by default; `--disable-shell` is accepted for compatibility).
 - `--dangerously-skip-jail` — **no folder jail**: the AI can read, write and run commands anywhere on the machine (defaults the project to the drive root). Anyone with the MCP link + token gets the same access. The dashboard shows a red warning while it is on.
 - `--no-tunnel` — local only, no public link.
+- `--project DIR` — select the project root explicitly. `EASY_MCP_PROJECT` provides the equivalent environment setting; the CLI option takes precedence. The existing positional folder argument remains supported.
 - `--public-url URL` — use an existing public MCP URL and do not start a new tunnel. The same setting can be provided as `EASY_MCP_PUBLIC_URL` in the environment or `.env`; the CLI option takes precedence. Full URLs such as `https://host.example/mcp/<token>` are supported.
 - `--no-open` — don't open the browser.
 

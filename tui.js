@@ -26,7 +26,8 @@ function argValue(name, fallback) {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 }
 
-const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--admin-secret', ''), argValue('--public-url', ''), argValue('--log-dir', ''), argValue('--log-verbosity', '')].includes(a));
+const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--admin-secret', ''), argValue('--public-url', ''), argValue('--log-dir', ''), argValue('--log-verbosity', ''), argValue('--project', '')].includes(a));
+const configuredProject = argValue('--project', projectArg || process.env.EASY_MCP_PROJECT || '');
 
 function checkServer(port) {
   return new Promise((resolve) => {
@@ -68,7 +69,7 @@ async function main() {
     if (logDir) serverArgs.push('--log-dir', logDir);
     const logVerbosity = argValue('--log-verbosity', process.env.EASY_MCP_LOG_VERBOSITY || '');
     if (logVerbosity) serverArgs.push('--log-verbosity', logVerbosity);
-    if (projectArg) serverArgs.push(projectArg);
+    if (configuredProject) serverArgs.push('--project', configuredProject);
     if (args.includes('--read-only')) serverArgs.push('--read-only');
     if (args.includes('--enable-shell')) serverArgs.push('--enable-shell');
     if (args.includes('--dangerously-skip-jail')) serverArgs.push('--dangerously-skip-jail');
@@ -109,9 +110,9 @@ async function main() {
   });
 
   // If user provided a projectArg on CLI and server was already running, switch to it
-  if (projectArg && running) {
+  if (configuredProject && running) {
     setTimeout(() => {
-      handle.client.setProject(path.resolve(projectArg)).catch(() => {});
+      handle.client.setProject(path.resolve(configuredProject)).catch(() => {});
     }, 200);
   }
 }
