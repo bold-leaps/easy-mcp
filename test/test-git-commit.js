@@ -26,7 +26,7 @@ function repo() {
   return root;
 }
 function state(projectRoot, extra = {}) {
-  return { projectRoot, skipJail: false, readOnly: false, disableShell: true, disabledTools: [], enabledAgents: [], gitCommitEnabled: true, role: 'supervisor', ...extra };
+  return { projectRoot, skipJail: false, readOnly: false, disableShell: true, disabledTools: [], enabledAgents: [], gitCommitEnabled: true, gitCommitSupported: true, role: 'supervisor', ...extra };
 }
 function toolsFor(s) { return createTools(s, () => {}, null); }
 async function call(tools, name, args, s) { return JSON.parse(await callTool(tools, name, args, s)); }
@@ -53,6 +53,9 @@ test('safe local commit is exact-path, shell-independent, and reconciles by oper
   const reconciled = await call(tools, 'git_commit_status', { operation_id: result.operation_id }, s);
   assert.equal(reconciled.state, 'committed');
   assert.equal(reconciled.commit_hash, result.commit_hash);
+  const replay = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'lost-response-1' }, s);
+  assert.equal(replay.commit_hash, result.commit_hash);
+  assert.equal(git(root, ['rev-list', '--count', 'HEAD']), '2');
   assert.equal(s.disableShell, true);
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -82,6 +85,29 @@ test('permission, read-only, role, staged, and unsupported-config gates fail clo
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('commit mutation is unavailable when transaction recovery is not proven', async () => {
+  const root = repo();
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'gated\n');
+  const s = state(root, { gitCommitSupported: false });
+  const tools = toolsFor(s);
+  const preview = await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'gated' }, s);
+  await assert.rejects(() => callTool(tools, 'git_commit', { preview_id: preview.preview_id }, s), /transaction recovery/);
+  assert.equal(git(root, ['rev-parse', 'HEAD']), preview.head);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('preview rejects deterministic content drift before mutation', async () => {
+  const root = repo();
+  const s = state(root); const tools = toolsFor(s);
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'previewed\n');
+  const preview = await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'drift' }, s);
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'drifted-after-preview\n');
+  const result = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'drift-1' }, s);
+  assert.equal(result.error_code, 'preview_content_changed');
+  assert.equal(git(root, ['rev-parse', 'HEAD']), preview.head);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('nested repository and literal hyphen filename are explicitly bound', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-git-nested-root-'));
   const nested = path.join(root, 'nested'); fs.mkdirSync(nested); git(nested, ['init', '-q']);
@@ -93,5 +119,12 @@ test('nested repository and literal hyphen filename are explicitly bound', async
   assert.equal(preview.repository, fs.realpathSync(nested));
   const result = await call(tools, 'git_commit', { preview_id: preview.preview_id }, s);
   assert.equal(result.state, 'committed');
+  const glob = await call(tools, 'git_commit_preview', { repository: 'nested', paths: ['*.txt'], message: 'glob' }, s);
+  assert.equal(glob.error_code, 'invalid_path');
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-outside-'));
+  fs.symlinkSync(outside, path.join(nested, 'alias'));
+  const symlink = await call(tools, 'git_commit_preview', { repository: 'nested', paths: ['alias/file.txt'], message: 'symlink' }, s);
+  assert.equal(symlink.error_code, 'symlink_ancestor_unsupported');
+  fs.rmSync(outside, { recursive: true, force: true });
   fs.rmSync(root, { recursive: true, force: true });
 });

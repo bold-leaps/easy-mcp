@@ -12,20 +12,23 @@ process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
 const coordination = require('../lib/agent-coordination');
 const events = require('../lib/agent-events');
 const adapters = require('../lib/agent-adapters');
-const { createTools, toolList } = require('../lib/tools');
+const { createTools, toolList, callTool } = require('../lib/tools');
 const { handleRpc } = require('../lib/mcp');
+const { createTask, getTask, recordAgentReport } = require('../lib/agent-tasks');
 
 test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
 
 test('pairing, registration, scoped reports, replay, observer filtering, and revocation', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-project-'));
   const agentId = 'tab:21/pane:22';
-  const pairing = coordination.createPairing({ role: 'agent', agentId, projectRoot: project, clientFamily: 'fixture' });
+  const pairing = coordination.createPairing({ role: 'agent', agentId, projectRoot: project, target: { agent_id: agentId, session_id: 'fixture-session', pane_identity: 'fixture-pane' }, clientFamily: 'fixture' });
   const registration = coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project, instanceId: 'caller-chosen-instance', clientFamily: 'fixture', clientVersion: '0.0-test', capabilities: { progress: true }, protocolVersion: '1' });
   assert.notEqual(registration.agent_instance_id, 'caller-chosen-instance');
   const principal = coordination.authenticate(registration.token, 'different-master');
   assert.equal(principal.role, 'agent');
   assert.equal(principal.agent_instance_id, registration.agent_instance_id);
+  assert.equal(coordination.continuityMatches(principal, { agent_id: agentId, session_id: 'fixture-session', pane_identity: 'fixture-pane' }), true);
+  assert.equal(coordination.continuityMatches(principal, { agent_id: agentId, session_id: 'stale', pane_identity: 'fixture-pane' }), false);
   assert.throws(() => coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project }), /invalid|expired|revoked|used/);
   const session = coordination.registerSession(principal, { agent_instance_id: registration.agent_instance_id, session_id: registration.session_id, capabilities: { completion: true } });
   assert.equal(session.session_generation, 1);
@@ -33,7 +36,7 @@ test('pairing, registration, scoped reports, replay, observer filtering, and rev
   assert.equal(heartbeat.accepted, true);
   assert.throws(() => coordination.heartbeat(principal, 0), /positive/);
 
-  const state = { projectRoot: project, enabledAgents: [agentId], disabledTools: [], skipJail: false, readOnly: false, disableShell: true };
+  const state = { projectRoot: project, enabledAgents: [agentId], disabledTools: [], skipJail: false, readOnly: false, disableShell: true, agentTaskReportingEnabled: true };
   const tools = createTools(state, () => {}, null);
   const agentNames = toolList(tools, false, state, 'agent').map(tool => tool.name);
   const observerNames = toolList(tools, false, state, 'observer').map(tool => tool.name);
@@ -60,7 +63,9 @@ test('pairing, registration, scoped reports, replay, observer filtering, and rev
   const completion = JSON.parse(await completionTool.run({ run_id: 'run-1', outcome: 'completed', summary: 'shown to human', display_evidence: 'fixture display', idempotency_key: 'completion-1' }, principal));
   assert.ok(completion.cursor > firstProgress.cursor);
   assert.equal(events.list({ role: 'supervisor' }, { project_root: project, include_summary: true }).events.find(event => event.event_id === completion.event_id).type, 'run_finished');
-  assert.throws(() => events.append(principal, 'completion', { run_id: 'run-1', outcome: 'completed', idempotency_key: 'completion-1', summary: 'different' }), /conflicts/);
+  assert.throws(() => events.append(principal, 'run_finished', { run_id: 'run-1', outcome: 'failed', idempotency_key: 'completion-conflict', summary: 'different' }), /conflicting terminal/);
+  const taskCompletion = events.append(principal, 'completion', { task_id: 'task-1', run_id: 'run-1', outcome: 'completed', idempotency_key: 'task-completion-1', summary: 'task terminal' });
+  assert.equal(taskCompletion.type, 'completion');
 
   const observerPairing = coordination.createPairing({ role: 'observer', projectRoot: project, scopes: { agent_instance_id: registration.agent_instance_id } });
   const observerRegistration = coordination.registerWithPairing({ pairingCode: observerPairing.pairing_code, projectRoot: project });
@@ -68,6 +73,7 @@ test('pairing, registration, scoped reports, replay, observer filtering, and rev
   const feed = events.list(observer, { cursor: 0, include_summary: false });
   assert.ok(feed.events.some(event => event.event_id === completion.event_id));
   assert.equal(Object.prototype.hasOwnProperty.call(feed.events.find(event => event.event_id === completion.event_id).payload, 'summary'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(feed.events.find(event => event.event_id === completion.event_id), 'display_evidence'), false);
 
   const journalPath = path.join(__dirname, '..', 'lib', 'agent-events.js');
   const child = spawnSync(process.execPath, ['-e', 'const c=require(' + JSON.stringify(path.join(__dirname, '..', 'lib', 'agent-coordination.js')) + '); const e=require(' + JSON.stringify(journalPath) + '); const p=c.authenticate(process.env.TEST_TOKEN, \"different-master\"); process.stdout.write(JSON.stringify(e.list(p, {cursor:0})));'], { env: { ...process.env, TEST_TOKEN: observerRegistration.token }, encoding: 'utf8' });
@@ -79,6 +85,22 @@ test('pairing, registration, scoped reports, replay, observer filtering, and rev
   fs.rmSync(project, { recursive: true, force: true });
 });
 
+test('agent report conflicts with an already accepted result file', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-result-conflict-'));
+  const agentId = 'tab:31/pane:32';
+  const zellij = {
+    listPanes: () => [{ agentId, tabId: 31, id: 32 }],
+    sendMessage: async () => ({ request_id: 'request-conflict', target_signature: agentId, delivery_state: 'submitted', transport_state: 'submitted' })
+  };
+  const task = await createTask({ zellij, agentId, enabledAgents: [agentId], text: 'fixture task', projectRoot: project });
+  fs.writeFileSync(task.result_path, JSON.stringify({ result_contract_version: 2, task_id: task.task_id, state: 'completed', summary: 'accepted file result', artifacts: [] }));
+  const status = getTask(task.task_id, project, [agentId], zellij);
+  assert.equal(status.state, 'completed');
+  const principal = { role: 'agent', agent_id: agentId, project_root: fs.realpathSync(project), agent_instance_id: 'fixture-instance', session_id: 'fixture-session' };
+  assert.throws(() => recordAgentReport(task.task_id, project, principal, { outcome: 'failed', summary: 'conflicting event' }), /accepted result-file terminal state/);
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
 test('adapter manifests stay explicitly unverified and provide manual fallback', () => {
   const manifest = adapters.getManifest('codex');
   assert.equal(manifest.verified, false);
@@ -86,4 +108,13 @@ test('adapter manifests stay explicitly unverified and provide manual fallback',
   const fallback = adapters.manualFallback('unknown-family');
   assert.equal(fallback.verified, false);
   assert.ok(fallback.instructions.some(line => line.includes('does not install') || line.includes('client family')));
+});
+
+test('task terminal reporting is unavailable until lifecycle authority is enabled', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-gate-'));
+  const state = { projectRoot: project, enabledAgents: ['tab:1/pane:1'], disabledTools: [], skipJail: false, readOnly: false, disableShell: true, agentTaskReportingEnabled: false };
+  const tools = createTools(state, () => {}, null);
+  assert.equal(toolList(tools, false, state, 'agent').some(tool => tool.name === 'agent_report_completion'), false);
+  await assert.rejects(() => callTool(tools, 'agent_report_completion', { outcome: 'completed', run_id: 'r' }, state, 'agent', { role: 'agent' }), /lifecycle authority/);
+  fs.rmSync(project, { recursive: true, force: true });
 });
