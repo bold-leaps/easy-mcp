@@ -844,33 +844,25 @@ async function refreshBrowserObserver(){
     status.style.color = d.enabled ? 'var(--ok)' : 'var(--muted)';
     provision.disabled = !d.enabled;
     choices.innerHTML = '<div class="t-desc">Server: <code>' + esc(d.server_id || 'not configured') + '</code> · Workspace: <code>' + esc(d.workspace_id || '') + '</code></div>' +
-      '<div style="margin-top:10px;font-weight:600;">Enabled agents (fresh verified target bindings)</div>' +
-      (d.enabled_agents || []).map((a, i) => '<label style="display:block;margin-top:6px;"><input type="checkbox" data-observer-agent="' + i + '"> ' + esc(a.agent_id) + '</label>').join('') +
-      '<div style="margin-top:10px;font-weight:600;">Exact approved tasks</div>' +
+      '<div style="margin-top:10px;font-weight:600;">Exact approved tasks only</div><div class="t-desc" style="margin-top:4px;">Future-agent monitoring is disabled until process continuity can be proven.</div>' +
       ((d.tasks || []).length ? d.tasks.map((t, i) => '<label style="display:block;margin-top:6px;"><input type="checkbox" data-observer-task="' + i + '"> <code>' + esc(t.task_id) + '</code> · ' + esc(t.state) + '</label>').join('') : '<div class="t-desc" style="margin-top:6px;">No retained structured tasks.</div>');
     choices.dataset.options = JSON.stringify(d);
     choices.dataset.project = window.__easyMcpProject || '';
     document.getElementById('browserObserverSubscriptions').innerHTML = '<div style="font-weight:600;">Subscriptions</div>' + ((d.subscriptions || []).filter(s => !s.revoked_at).map(s => '<div style="margin-top:6px;"><code>' + esc(s.subscription_id) + '</code> <button class="btn" style="padding:3px 8px;font-size:11px;" data-observer-revoke="' + esc(s.subscription_id) + '">Revoke</button></div>').join('') || '<div class="t-desc" style="margin-top:6px;">None.</div>');
     document.querySelectorAll('[data-observer-revoke]').forEach(button => button.addEventListener('click', () => revokeBrowserObserver(button.dataset.observerRevoke)));
     document.querySelectorAll('[data-observer-dismiss]').forEach(button => button.addEventListener('click', clearBrowserObserverToken));
-    document.querySelectorAll('[data-observer-agent], [data-observer-task]').forEach(input => input.addEventListener('change', () => {
-      if (!input.checked) return;
-      const selector = input.dataset.observerAgent !== undefined ? '[data-observer-task]' : '[data-observer-agent]';
-      document.querySelectorAll(selector).forEach(other => { other.checked = false; });
-    }));
+    document.querySelectorAll('[data-observer-task]').forEach(input => input.addEventListener('change', () => { input.checked = Boolean(input.checked); }));
   } catch (e) { status.textContent = 'UNAVAILABLE'; provision.disabled = true; }
 }
 
 async function provisionBrowserObserver(){
   const choices = document.getElementById('browserObserverChoices');
   const d = JSON.parse(choices.dataset.options || '{}');
-  const agentInputs = [...choices.querySelectorAll('[data-observer-agent]')];
   const taskInputs = [...choices.querySelectorAll('[data-observer-task]')];
-  const agentBindings = agentInputs.filter(input => input.checked).map(input => d.enabled_agents[Number(input.dataset.observerAgent)]);
   const taskIds = taskInputs.filter(input => input.checked).map(input => d.tasks[Number(input.dataset.observerTask)].task_id);
-  if (!agentBindings.length && !taskIds.length) return;
+  if (!taskIds.length) return;
   if (window.__easyMcpProject !== d.project_root) { clearBrowserObserverToken(); refreshBrowserObserver(); return; }
-  const scope = { server_id: d.server_id, workspace_id: d.workspace_id, project_root: d.project_root, task_ids: taskIds, agent_bindings: agentBindings };
+  const scope = { server_id: d.server_id, workspace_id: d.workspace_id, project_root: d.project_root, task_ids: taskIds };
   const result = document.getElementById('browserObserverResult');
   try {
     const res = await fetch('/api/browser-observer/provision' + q, { method:'POST', headers:{'Content-Type':'application/json','X-Easy-Mcp-Admin':ADMIN}, body:JSON.stringify({ scope }) });

@@ -104,6 +104,12 @@ test('HTTP observer authorization and replay contract are explicit', async () =>
     assert.equal(revoked.status, 200);
     const afterRevoke = await request(port, '/browser/completions?after_cursor=0', { headers: { Authorization: `Bearer ${token}` } });
     assert.equal(afterRevoke.status, 401);
+    fs.writeFileSync(path.join(httpStorage, 'browser-completion-feed', 'credentials.json'), '{malformed');
+    const legacy = await request(port, '/mcp', { method: 'POST', headers: { Authorization: 'Bearer fixture-master-token' }, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} } });
+    assert.equal(legacy.status, 200);
+    const unavailable = await request(port, '/browser/completions?after_cursor=0', { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.body.error, 'browser_completion_feed_unavailable');
   } finally { server.kill('SIGTERM'); fs.rmSync(project, { recursive: true, force: true }); fs.rmSync(httpStorage, { recursive: true, force: true }); }
 });
 
@@ -164,7 +170,7 @@ test('pagination advances only through matching events and empty pages do not sk
   fs.rmSync(project, { recursive: true, force: true });
 });
 
-test('future monitoring requires exact server-owned target continuity', () => {
+test('first live milestone requires exact approved task enrollment', () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-binding-'));
   const root = fs.realpathSync(project);
   const taskRoot = path.join(storage, 'tasks'); fs.mkdirSync(taskRoot, { recursive: true });
@@ -178,10 +184,10 @@ test('future monitoring requires exact server-owned target continuity', () => {
   });
   fs.writeFileSync(path.join(taskRoot, 'registry.json'), JSON.stringify(records));
   const state = { browserCompletionFeedEnabled: true, browserServerId: 'binding-server' };
-  const scope = { server_id: 'binding-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: [], agent_bindings: [{ agent_id: 'agent-1', session_id: 'session-1', pane_identity: 'pane-1' }] };
-  const provisioned = feed.provision({ state, projectRoot: project, scope, validateTarget: binding => ({ ...binding }) });
-  assert.throws(() => feed.provision({ state, projectRoot: project, scope: { ...scope, task_ids: [good] }, validateTarget: binding => ({ ...binding }) }), /browser_observer_scope_mismatch/);
-  assert.throws(() => feed.provision({ state, projectRoot: project, scope: { ...scope, task_ids: ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'], agent_bindings: null } }), /browser_observer_task_not_found/);
+  const scope = { server_id: 'binding-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: [good] };
+  const provisioned = feed.provision({ state, projectRoot: project, scope });
+  assert.throws(() => feed.provision({ state, projectRoot: project, scope: { ...scope, task_ids: [], agent_bindings: [{ agent_id: 'agent-1', session_id: 'session-1', pane_identity: 'pane-1' }] }, validateTarget: binding => ({ ...binding }) }), /browser_observer_scope_mismatch/);
+  assert.throws(() => feed.provision({ state, projectRoot: project, scope: { ...scope, task_ids: ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'] } }), /browser_observer_task_not_found/);
   const result = feed.poll({ state, principal: feed.authenticate(provisioned.observer_token, state), projectRoot: project, afterCursor: 0 });
   assert.deepEqual(result.events.map(event => event.task_id), [good]);
   fs.rmSync(project, { recursive: true, force: true });

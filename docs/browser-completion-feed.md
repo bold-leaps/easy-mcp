@@ -13,8 +13,8 @@ Human provisioning and revocation use the local admin routes:
 - `POST /api/browser-observer/revoke` with `subscription_id`.
 
 The local dashboard exposes the same workflow without shell commands: it shows
-whether the feed is explicitly enabled, lists fresh server-verified enabled
-agent targets and retained exact task IDs, and lets the human select a scope.
+whether the feed is explicitly enabled, lists retained exact task IDs, and lets
+the human select an exact-task scope.
 The one-time observer token is displayed only in that local dashboard response;
 the options/status endpoints return server, workspace, subscription, and
 revocation metadata but never the token. No live provisioning or remote admin
@@ -23,13 +23,10 @@ workflow is enabled.
 Provisioning returns the observer token once. It is never written to event
 records, URLs, logs, prompts, or page/content-script messages. A subscription
 is pinned to a nonempty server ID, canonical project root and derived workspace
-ID. It requires either an explicit bounded task-ID allowlist or an explicit
-bounded `agent_bindings` allowlist containing the server-owned `agent_id`,
-`session_id`, and `pane_identity` returned for a verified target. A binding
-matches only future tasks whose submitted task record contains that exact
-target identity; it does not authorize an agent ID alone, a pane lookup, or a
-recycled pane. Human provisioning validates each binding against the current
-server-owned target before issuing a token. The observer credential is read-only;
+ID. This first live milestone requires an explicit bounded task-ID allowlist.
+Future-agent bindings are disabled because the available pane fingerprint
+includes mutable command, cwd, and title fields and is not proof of process
+continuity. The observer credential is read-only;
 it cannot enable agents, submit tasks, access supervisor tools, or use the
 native event feed.
 
@@ -101,7 +98,6 @@ subscription. Changing the server identity against an existing feed store is
 also rejected rather than reusing its emission authority.
 
 Retention is global across workspaces and server identities, so one busy feed
-can exhaust the bounded authority/event store for all feeds. Agent-binding
-monitoring remains limited to the exact server-owned session and pane identity
-verified at human provisioning; a missing, replaced, or recycled target does
-not authorize a new task. Exact task scopes remain the safest option.
+can exhaust the bounded authority/event store for all feeds. Exact task scopes
+remain required until a stable process-continuity proof exists; missing,
+replaced, or recycled pane observations never authorize a new task.

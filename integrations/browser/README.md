@@ -25,11 +25,11 @@ The Control Center requests the exact Easy MCP origin permission from its Save-b
 ## Local server provisioning
 
 1. Start Easy MCP locally with the browser completion feed explicitly enabled and a stable `EASY_MCP_BROWSER_SERVER_ID`; the feed remains disabled by default.
-2. Open the local Easy MCP dashboard, select either exact retained task IDs or fresh verified enabled-agent targets, and provision an observer. The dashboard returns the server ID, workspace ID, subscription ID, and one-time observer token; keep the token only in the extension background configuration.
+2. Open the local Easy MCP dashboard, select exact retained task IDs, and provision an observer. Future-agent monitoring is disabled until process continuity can be proven. The dashboard returns the server ID, workspace ID, subscription ID, and one-time observer token; keep the token only in the extension background configuration.
 3. In the extension Control Center, enter the approved local HTTPS/loopback origin, those IDs, the one-time token, and an exact verified ChatGPT conversation ID. Save the binding, then use badge/manual-copy delivery.
 4. Revoke from the local dashboard when access should end; reprovisioning creates a new subscription and token.
 
-Provisioning is local-admin-only and no live credential or automatic browser provisioning is included in this candidate. Exact task scopes and future target bindings are mutually exclusive. Global feed retention/capacity is shared across workspaces, and target monitoring ends when server-owned session/pane continuity is missing or replaced. Browser draft insertion, automatic Send, real ChatGPT smoke testing, and production origin approval remain disabled.
+Provisioning is local-admin-only and no live credential or automatic browser provisioning is included in this candidate. Exact task scopes are required for this first live milestone. Global feed retention/capacity is shared across workspaces. Browser draft insertion, automatic Send, real ChatGPT smoke testing, and production origin approval remain disabled.
 
 ## Safety and limitations
 

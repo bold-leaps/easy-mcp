@@ -94,9 +94,12 @@ const server = http.createServer(async (req, res) => {
   }
   const browserToken = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '';
   const browserRoute = url.pathname === '/browser/completions' && req.method === 'GET';
-  const browserPrincipal = browserRoute ? browserFeed.authenticate(browserToken, state) : null;
-  const presentedBrowserPrincipal = browserToken ? browserFeed.authenticate(browserToken, state) : null;
-  if (presentedBrowserPrincipal && !browserRoute) return sendJson(res, 403, { error: 'browser_observer_endpoint_only' });
+  let browserPrincipal = null;
+  let browserAuthStoreError = false;
+  if (browserToken) {
+    try { browserPrincipal = browserFeed.authenticate(browserToken, state); } catch { browserAuthStoreError = true; }
+  }
+  if (browserPrincipal && !browserRoute) return sendJson(res, 403, { error: 'browser_observer_endpoint_only' });
   let principal = browserPrincipal || coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
   if (principal && ['agent', 'observer'].includes(principal.role) && state.nativeAgentInterfacesSupported !== true) principal = null;
   if (principal?.role === 'agent' && principal.target) {
@@ -144,6 +147,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/browser/completions' && req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
       if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 503, { error: 'browser_completion_feed_unavailable' });
+      if (browserAuthStoreError) return sendJson(res, 503, { error: 'browser_completion_feed_unavailable' });
       if (!browserPrincipal) return sendJson(res, 401, { error: 'browser_observer_unauthorized' });
       res.setHeader('Cache-Control', 'no-store');
       try {
@@ -234,10 +238,6 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/api/browser-observer/options') {
       if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 200, { enabled: false, configured: state.browserCompletionFeedEnabled === true, server_id: state.browserServerId || null, workspace_id: browserFeed.workspaceId(state.projectRoot), project_root: state.projectRoot, enabled_agents: [], tasks: [], subscriptions: [] });
-      const targets = [];
-      for (const agentId of state.enabledAgents || []) {
-        try { targets.push(ZELLIJ.authorizationTarget(agentId, state.enabledAgents)); } catch {}
-      }
       let tasks = [];
       try {
         tasks = listTaskStatuses(state.projectRoot).map(item => ({ task_id: item.task_id, agent_id: item.agent_id, state: item.state, target: item.target && item.target.session_id && item.target.pane_identity ? { session_id: item.target.session_id, pane_identity: item.target.pane_identity } : null }));
@@ -248,7 +248,8 @@ const server = http.createServer(async (req, res) => {
         server_id: state.browserServerId || null,
         workspace_id: browserFeed.workspaceId(state.projectRoot),
         project_root: state.projectRoot,
-        enabled_agents: targets,
+        enabled_agents: [],
+        future_agent_monitoring: 'disabled_until_process_continuity_is_proven',
         tasks,
         subscriptions: browserFeed.listSubscriptions()
       });
