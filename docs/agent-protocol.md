@@ -34,6 +34,16 @@ inventory only; use `agent_status` for runtime observations. Its legacy text
 result is a JSON array; its MCP `structuredContent` is the object
 `{"agents":[...]}` because structured MCP content is object-shaped.
 
+Agent enablement is memory-only by default and resets to no enabled agents on
+restart. Human opt-in (`rememberEnabledAgents` in the dashboard settings API
+or `EASY_MCP_REMEMBER_ENABLED_AGENTS=1`) stores an exact session, agent ID, and
+pane metadata fingerprint. Restoration requires all of those to match the
+current observation; a missing, replaced, renamed, or session-changed pane is
+never authorized from title/tab/pane reuse. Revocation clears the remembered
+grant. There is no automatic authorization when the opt-in is absent.
+`get_capabilities.agent_enablement_policy` reports `memory_only` or
+`remembered_opt_in` for clients that need to explain this behavior.
+
 `observed_at` is the local capture time in ISO-8601 UTC. `signals` are named
 heuristic evidence such as `pi_structured_editor`, `pi_empty_editor`,
 `active_work_footer`, `user_draft_present`, or `explicit_compaction_text`;
