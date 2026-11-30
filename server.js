@@ -187,23 +187,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && url.pathname === '/api/status') {
-      const d = dashboardData({
-        state,
-        stats: getStats(),
-        jobs,
-        tools: TOOLS,
-        sseSessions,
-        port: PORT,
-        token: TOKEN,
-        version: VERSION,
-        zellij: ZELLIJ
-      });
       return sendJson(res, 200, {
-        status: d.status,
-        project: d.project,
-        toolsCount: d.toolsCount,
-        sseSessions: d.sseSessions,
-        uptimeSec: d.uptimeSec
+        status: 'online',
+        project: state.projectRoot,
+        toolsCount: TOOLS.filter(t => !(state.disabledTools || []).includes(t.name)).length,
+        sseSessions: sseSessions.size,
+        uptimeSec: Math.floor((Date.now() - state.startedAt) / 1000),
+        version: VERSION
       });
     }
 
@@ -277,7 +267,7 @@ const server = http.createServer(async (req, res) => {
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
         enablementRestore: state.enablementRestore,
-        zellij: ZELLIJ.snapshot(state.enabledAgents)
+        zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents })
       });
     }
 
@@ -311,7 +301,7 @@ const server = http.createServer(async (req, res) => {
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
         enablementRestore: state.enablementRestore,
-        zellij: ZELLIJ.snapshot(state.enabledAgents),
+        zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),
         tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) }))
       });
     }

@@ -6,8 +6,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { EventEmitter } = require('node:events');
 
-const { renderTuiView, TuiClient, stringWidth, stripAnsi } = require('../lib/tui');
+const { renderTuiView, TuiClient, startTui, stringWidth, stripAnsi } = require('../lib/tui');
 
 test('tui: renderTuiView renders all dashboard fields correctly', () => {
   const mockData = {
@@ -172,5 +173,58 @@ test('tui: TuiClient integrates with server API', async () => {
   } finally {
     srv.kill('SIGKILL');
     fs.rmSync(testHome, { recursive: true, force: true });
+  }
+});
+
+test('tui: failed refresh retains last verified dashboard and never overlaps polls', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const writes = [];
+  const stdout = new EventEmitter();
+  stdout.columns = 100;
+  stdout.rows = 30;
+  stdout.write = value => { writes.push(String(value)); return true; };
+  let calls = 0;
+  let active = 0;
+  let maxActive = 0;
+  const client = {
+    request: async () => {
+      calls++;
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise(resolve => setTimeout(resolve, calls === 1 ? 2 : 8));
+      active--;
+      if (calls > 1) throw Object.assign(new Error('fixture timeout'), { code: 'ETIMEDOUT' });
+      return { status: 200, data: {
+        status: 'online', project: '/verified/project', mcpUrl: 'https://stable.example/mcp/token',
+        toolsCount: 1, tools: [{ name: 'read_file', description: 'Read files', enabled: true }],
+        jobs: [], recentCalls: [], totalCalls: 1, totalErrors: 0, uptimeSec: 1, sseSessions: 0
+      } };
+    }
+  };
+  let exited = false;
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 5, onExit: () => { exited = true; } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.strictEqual(maxActive, 1);
+  assert.strictEqual(tui.getData().project, '/verified/project');
+  assert.ok(writes.some(value => value.includes('/verified/project')));
+  assert.ok(!writes.slice(1).some(value => value.includes('(none)')));
+  tui.stop();
+  assert.strictEqual(exited, true);
+});
+
+test('tui: HTTP and schema failures are rejected instead of reported as success', async () => {
+  const server = require('node:http').createServer((req, res) => {
+    res.writeHead(req.url === '/error' ? 500 : 200, { 'Content-Type': 'application/json' });
+    res.end(req.url === '/error' ? JSON.stringify({ error: 'nope' }) : JSON.stringify({ partial: true }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = server.address().port;
+    const client = new TuiClient({ port });
+    await assert.rejects(() => client.request('/error'), error => error.code === 'HTTP_ERROR' && error.status === 500);
+    await assert.rejects(() => client.getDashboard(), error => error.code === 'SCHEMA_ERROR');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
   }
 });
