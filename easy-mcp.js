@@ -19,6 +19,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { loadDotEnv } = require('./lib/env');
+const { configure: configureLogger, write: logEvent } = require('./lib/logger');
 
 loadDotEnv();
 
@@ -41,6 +42,10 @@ function argValue(name, fallback) {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 }
+
+const LOG_DIR = argValue('--log-dir', process.env.EASY_MCP_LOG_DIR || path.join(process.cwd(), 'playground', 'logs'));
+const LOG_VERBOSITY = argValue('--log-verbosity', process.env.EASY_MCP_LOG_VERBOSITY || 'info');
+configureLogger({ directory: LOG_DIR, verbosity: LOG_VERBOSITY });
 
 if (args.includes('--list-tunnels')) {
   console.log(JSON.stringify(listTunnels(), null, 2));
@@ -85,8 +90,6 @@ const NO_TUNNEL = args.includes('--no-tunnel');
 const TUNNEL_ID = argValue('--tunnel-id', process.env.EASY_MCP_TUNNEL_ID || '');
 const KEEP_TUNNEL = args.includes('--keep-tunnel') || process.env.EASY_MCP_KEEP_TUNNEL === '1' || Boolean(TUNNEL_ID);
 const PUBLIC_URL = argValue('--public-url', process.env.EASY_MCP_PUBLIC_URL || '').replace(/\/+$/, '');
-const LOG_DIR = argValue('--log-dir', process.env.EASY_MCP_LOG_DIR || '');
-const LOG_VERBOSITY = argValue('--log-verbosity', process.env.EASY_MCP_LOG_VERBOSITY || '');
 const TUNNEL_MODE = NO_TUNNEL ? 'none' : args.includes('--funnel') ? 'funnel' : args.includes('--cloudflare') ? 'cloudflare' : '';
 const USE_TUI = args.includes('--tui');
 const NO_OPEN = args.includes('--no-open') || USE_TUI;
@@ -98,15 +101,28 @@ async function main() {
   const configuredUrl = args.includes('--cloudflare') ? '' : PUBLIC_URL;
   const knownTunnels = KEEP_TUNNEL ? listTunnels() : [];
   const projectTunnels = knownTunnels.filter(tunnel => tunnel.project && tunnel.project === projectDir);
+  const urlHost = value => { try { return new URL(value).host; } catch { return ''; } };
+  logEvent('debug', 'tunnel_selection_started', {
+    keep_tunnel: KEEP_TUNNEL,
+    requested_tunnel_id: Boolean(TUNNEL_ID),
+    configured_url_host: urlHost(configuredUrl),
+    project: projectDir,
+    known_tunnel_count: knownTunnels.length,
+    project_tunnel_count: projectTunnels.length
+  });
   const reusableTunnel = KEEP_TUNNEL
     ? (findTunnel({ id: TUNNEL_ID || undefined, url: TUNNEL_ID ? undefined : configuredUrl || undefined }) || (!TUNNEL_ID && projectTunnels.length === 1 ? projectTunnels[0] : (!TUNNEL_ID && !projectTunnels.length && knownTunnels.length === 1 ? knownTunnels[0] : null)))
     : null;
   if (KEEP_TUNNEL && TUNNEL_ID && !reusableTunnel) {
+    logEvent('warn', 'tunnel_reuse_miss_requested_id', { project: projectDir });
     console.warn(`Warning: requested quick tunnel ${TUNNEL_ID} is no longer available; creating a new quick tunnel.`);
   }
   if (KEEP_TUNNEL && !TUNNEL_ID && projectTunnels.length > 1 && !reusableTunnel) {
+    logEvent('warn', 'tunnel_reuse_ambiguous', { project: projectDir, project_tunnel_count: projectTunnels.length });
     console.warn(`Warning: multiple kept quick tunnels belong to ${projectDir}; use --tunnel-id ID to select one. Creating a new quick tunnel.`);
   }
+  if (reusableTunnel) logEvent('info', 'tunnel_reused', { tunnel_id: reusableTunnel.id, pid: reusableTunnel.pid, port: reusableTunnel.port, project: reusableTunnel.project, url_host: urlHost(reusableTunnel.url) });
+  else if (KEEP_TUNNEL) logEvent('warn', 'tunnel_reuse_unavailable_creating_new', { project: projectDir, known_tunnel_count: knownTunnels.length, project_tunnel_count: projectTunnels.length });
   const requestedUrl = reusableTunnel ? reusableTunnel.url : (KEEP_TUNNEL ? '' : configuredUrl);
   if (reusableTunnel) PORT = reusableTunnel.port;
   killOldInstances(PORT, { preserveTunnelPids: reusableTunnel ? [reusableTunnel.pid] : [] });
