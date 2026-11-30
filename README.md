@@ -146,6 +146,13 @@ the server and terminal agents normally share one Unix account, this identity
 binding is application-level isolation, not an OS-level privilege boundary;
 another process with that account can still access the files.
 
+Agent enablement is memory-only by default and resets to disabled on server
+restart. An explicit human opt-in via `rememberEnabledAgents` in the dashboard
+settings API or `EASY_MCP_REMEMBER_ENABLED_AGENTS=1` remembers only exact
+session + tab/pane identity + pane metadata fingerprints. Missing, replaced,
+renamed, or session-changed panes are not restored automatically; re-enable
+them explicitly. Setting the option false clears remembered grants.
+
 ## Security model
 
 - Every request needs the token (`Authorization: Bearer <token>` or `?token=<token>`); a fresh random token is generated per run unless `--token` / `EASY_MCP_TOKEN` is set.

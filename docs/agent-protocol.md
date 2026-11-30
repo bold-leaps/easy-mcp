@@ -34,6 +34,16 @@ inventory only; use `agent_status` for runtime observations. Its legacy text
 result is a JSON array; its MCP `structuredContent` is the object
 `{"agents":[...]}` because structured MCP content is object-shaped.
 
+Agent enablement is memory-only by default and resets to no enabled agents on
+restart. Human opt-in (`rememberEnabledAgents` in the dashboard settings API
+or `EASY_MCP_REMEMBER_ENABLED_AGENTS=1`) stores an exact session, agent ID, and
+pane metadata fingerprint. Restoration requires all of those to match the
+current observation; a missing, replaced, renamed, or session-changed pane is
+never authorized from title/tab/pane reuse. Revocation clears the remembered
+grant. There is no automatic authorization when the opt-in is absent.
+`get_capabilities.agent_enablement_policy` reports `memory_only` or
+`remembered_opt_in` for clients that need to explain this behavior.
+
 `observed_at` is the local capture time in ISO-8601 UTC. `signals` are named
 heuristic evidence such as `pi_structured_editor`, `pi_empty_editor`,
 `active_work_footer`, `user_draft_present`, or `explicit_compaction_text`;
@@ -127,11 +137,23 @@ uncertain.
 existing conversation. It gives the agent a task ID and requires a result
 file. The monotonic lifecycle is:
 
-Agents must generate lifecycle timestamps with the actual current UTC clock,
-for example `new Date().toISOString()`. Guessed, invented, backdated, or
-future-dated timestamps are rejected. Result observations distinguish
-`invalid_state`, `invalid_timestamp`/timestamp-order diagnostics, and
-`malformed_result_json`; these are evidence labels, not completion claims.
+Result contract version 2 separates server-owned lifecycle observation from an
+agent's optional event-time claim. The generated instruction includes the
+exact server `server_submitted_at` value, but agents must not copy it as an
+acknowledgement time. When an event time is known, agents must use the actual
+UTC clock, for example `new Date().toISOString()`; they must never guess,
+backdate, or invent one. They may omit `timestamps` when the actual event time
+is unknown. The server records `server_observed_at` and reports
+`event_time_status=unknown` rather than silently repairing a missing claim.
+
+Invalid, future, before-submission, out-of-order, or regressed claims are
+retained as `timestamp_diagnostics` and do not become server event times. ISO
+strings and numeric seconds/milliseconds are accepted only with explicit
+precision metadata; normalization is recorded, not hidden. These diagnostics
+are separate from result-file observation evidence, and transport never proves
+execution. Historical version-1 results remain readable: their timestamps are
+treated as optional unverified claims, so old tasks are not lost merely because
+an agent guessed a clock value.
 
 ```text
 submitted -> acknowledged -> running -> completed
@@ -140,11 +162,20 @@ submitted -> acknowledged -> running -> completed
 ```
 
 Intermediate states may be skipped. A terminal state is immutable. Missing,
-malformed, oversized, unsafe, replayed, regressed, or future-dated result
-files do not complete a task; they are reported as `unknown` or preserve the
-last accepted snapshot. `agent_task_result` returns only an explicit terminal
-agent result. Agent summaries, errors, timestamps, and artifact paths are
-untrusted; artifacts are sanitized project-relative paths.
+malformed, oversized, unsafe, or identity-invalid result files do not complete
+a task; they are reported as `unknown` or preserve the last accepted snapshot.
+A valid lifecycle state with an invalid timestamp claim may still be observed,
+but the claim remains diagnosed and untrusted. `agent_task_result` returns
+only an explicit terminal agent result. Agent summaries, errors, timestamps,
+and artifact paths are untrusted; artifacts are sanitized project-relative
+paths.
+
+If the original enabled agent corrects its own result file, it may call
+`agent_task_correct`. This re-observes the same task-bound file, preserves the
+original timestamp diagnostics in `timestamp_corrections`, and cannot resend,
+re-execute, change an accepted lifecycle state, or set supervisor verification.
+The target must still be enabled and project-authorized. This is a metadata
+correction flow, not a retry mechanism.
 
 The registry is private, atomically replaced and fsynced, bounded to recent
 tasks, and recovered from corruption. Tasks are bound to the canonical project

@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const { PORT, TOKEN, ADMIN_SECRET, state, setProject } = require('./lib/config');
+const { PORT, TOKEN, ADMIN_SECRET, state, setProject, saveConfig } = require('./lib/config');
 const {
   safeEqual,
   isPublicPath,
@@ -67,6 +67,12 @@ try {
 } catch {}
 
 const ZELLIJ = createZellijController();
+if (state.rememberEnabledAgents) {
+  state.enablementRestore = ZELLIJ.restoreRememberedAgents(state.rememberedAgents);
+  state.enabledAgents = state.enablementRestore.enabledAgents;
+} else {
+  state.enablementRestore = { restored: 0, skipped: 'remembered_enablement_disabled' };
+}
 const TOOLS = createTools(state, setProject, ZELLIJ);
 
 const server = http.createServer(async (req, res) => {
@@ -269,6 +275,8 @@ const server = http.createServer(async (req, res) => {
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
+        rememberEnabledAgents: state.rememberEnabledAgents,
+        enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot(state.enabledAgents)
       });
     }
@@ -285,6 +293,14 @@ const server = http.createServer(async (req, res) => {
       if (Array.isArray(body.enabledAgents)) {
         state.enabledAgents = ZELLIJ.validEnabledAgents(body.enabledAgents);
       }
+      if (typeof body.rememberEnabledAgents === 'boolean') state.rememberEnabledAgents = body.rememberEnabledAgents;
+      if (state.rememberEnabledAgents) {
+        state.rememberedAgents = ZELLIJ.rememberedAgentGrants(state.enabledAgents);
+        saveConfig({ rememberEnabledAgents: true, rememberedAgents: state.rememberedAgents });
+      } else if (typeof body.rememberEnabledAgents === 'boolean' && body.rememberEnabledAgents === false) {
+        state.rememberedAgents = [];
+        saveConfig({ rememberEnabledAgents: false, rememberedAgents: [] });
+      }
       notifyToolsChanged();
       return sendJson(res, 200, {
         success: true,
@@ -293,6 +309,8 @@ const server = http.createServer(async (req, res) => {
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
+        rememberEnabledAgents: state.rememberEnabledAgents,
+        enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot(state.enabledAgents),
         tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) }))
       });

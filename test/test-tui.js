@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
@@ -99,6 +101,7 @@ function getFreePort() {
 
 test('tui: TuiClient integrates with server API', async () => {
   const TEST_PORT = await getFreePort();
+  const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-tui-home-'));
   const TEST_TOKEN = 'testtuitoken1234567890abcdef123';
   const TEST_ADMIN_SECRET = 'testadminsecret1234567890abcdef123';
   const serverPath = path.join(__dirname, '..', 'server.js');
@@ -110,7 +113,8 @@ test('tui: TuiClient integrates with server API', async () => {
       EASY_MCP_TOKEN: TEST_TOKEN,
       EASY_MCP_ADMIN_SECRET: TEST_ADMIN_SECRET,
       EASY_MCP_PROJECT: path.resolve(__dirname, '..'),
-      EASY_MCP_TUNNEL: 'none'
+      EASY_MCP_TUNNEL: 'none',
+      HOME: testHome
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -138,6 +142,16 @@ test('tui: TuiClient integrates with server API', async () => {
     assert.strictEqual(updateRes.readOnly, true);
     assert.strictEqual(updateRes.disableShell, false);
 
+    const rememberRes = await client.setSettings({ rememberEnabledAgents: true, enabledAgents: [] });
+    assert.strictEqual(rememberRes.rememberEnabledAgents, true);
+    const remembered = JSON.parse(fs.readFileSync(path.join(testHome, '.easy-mcp', 'config.json'), 'utf8'));
+    assert.strictEqual(remembered.rememberEnabledAgents, true);
+    const revokeRes = await client.setSettings({ rememberEnabledAgents: false, enabledAgents: [] });
+    assert.strictEqual(revokeRes.rememberEnabledAgents, false);
+    const revoked = JSON.parse(fs.readFileSync(path.join(testHome, '.easy-mcp', 'config.json'), 'utf8'));
+    assert.strictEqual(revoked.rememberEnabledAgents, false);
+    assert.deepStrictEqual(revoked.rememberedAgents, []);
+
     // 3. Test setTunnel()
     const tunnelRes = await client.setTunnel('none');
     assert.strictEqual(tunnelRes.tunnelMode, 'none');
@@ -157,5 +171,6 @@ test('tui: TuiClient integrates with server API', async () => {
 
   } finally {
     srv.kill('SIGKILL');
+    fs.rmSync(testHome, { recursive: true, force: true });
   }
 });
