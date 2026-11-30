@@ -2,10 +2,14 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const {
   classifyCodexModelPrompt,
   normalizePolicy
 } = require('../lib/codex-model-prompt');
+const { loadPolicy, savePolicy } = require('../lib/codex-model-policy-store');
 const { statusResult } = require('../lib/zellij');
 
 const menu = selected => `Approaching rate limits
@@ -85,4 +89,21 @@ test('recognized model menu is not ordinary agent readiness', () => {
   assert.equal(result.accepts_input, false);
   assert.deepEqual(result.submission_modes, []);
   assert.equal(result.codex_model_prompt.selected_option, 2);
+});
+
+test('model policy persistence is isolated from unrelated configuration', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-policy-store-'));
+  const legacyConfig = path.join(directory, 'config.json');
+  const policyFile = path.join(directory, 'codex-policy.json');
+  const original = '{"unrelated":"preserve me"}\n';
+  fs.writeFileSync(legacyConfig, original);
+  try {
+    assert.equal(savePolicy(policyFile, '3'), true);
+    assert.equal(loadPolicy(policyFile), '3');
+    assert.equal(fs.readFileSync(legacyConfig, 'utf8'), original);
+    assert.equal(savePolicy(policyFile, 'invalid'), false);
+    assert.equal(loadPolicy(policyFile), '3');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });

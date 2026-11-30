@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const { PORT, TOKEN, ADMIN_SECRET, state, setProject, saveConfig, workspaceId } = require('./lib/config');
+const { PORT, TOKEN, ADMIN_SECRET, state, setProject, saveConfig, saveCodexModelPromptPolicy, workspaceId } = require('./lib/config');
 const {
   safeEqual,
   isPublicPath,
@@ -342,6 +342,9 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.expected_occurrence !== 'string' || typeof body.expected_model !== 'string') {
         return sendJson(res, 400, { success: false, error: 'confirmed_prompt_identity_required' });
       }
+      if (body.expected_option !== policy) {
+        return sendJson(res, 409, { success: false, error: 'confirmed_policy_changed' });
+      }
       try {
         const result = await ZELLIJ.resolveCodexModelPrompt(
           body.agent_id,
@@ -351,8 +354,11 @@ const server = http.createServer(async (req, res) => {
             confirmVisiblePrompt: true,
             expectedOccurrence: body.expected_occurrence,
             expectedModel: body.expected_model,
+            expectedOption: body.expected_option,
             projectRoot: () => state.projectRoot,
-            isAuthorized: () => !state.readOnly && state.enabledAgents.includes(body.agent_id)
+            isAuthorized: () => !state.readOnly &&
+              state.enabledAgents.includes(body.agent_id) &&
+              state.codexModelPromptPolicy === body.expected_option
           }
         );
         return sendJson(res, 200, { success: true, result });
@@ -497,7 +503,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { success: false, error: 'invalid_codex_model_prompt_policy' });
         }
         const nextPolicy = normalizePolicy(body.codexModelPromptPolicy);
-        if (!saveConfig({ codexModelPromptPolicy: nextPolicy })) {
+        if (!saveCodexModelPromptPolicy(nextPolicy)) {
           return sendJson(res, 500, { success: false, error: 'codex_model_prompt_policy_persistence_failed' });
         }
         state.codexModelPromptPolicy = nextPolicy;

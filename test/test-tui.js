@@ -457,7 +457,7 @@ test('tui: aged complete inventory is treated as stale for agent mutations', asy
   tui.stop();
 });
 
-test('tui: model selection requires a separate exact human confirmation', async () => {
+test('tui: stale model prompt confirmation sends no selection', async () => {
   const stdin = new EventEmitter();
   stdin.isTTY = false;
   const output = [];
@@ -466,6 +466,7 @@ test('tui: model selection requires a separate exact human confirmation', async 
   stdout.rows = 36;
   stdout.write = value => { output.push(String(value)); return true; };
   const fingerprint = 'a'.repeat(64);
+  let liveFingerprint = fingerprint;
   let actionCalls = 0;
   let agentStatusCalls = 0;
   const snapshot = {
@@ -489,14 +490,15 @@ test('tui: model selection requires a separate exact human confirmation', async 
       agent_id: 'tab:1/pane:1', status: 'interactive_prompt',
       codex_model_prompt: {
         state: 'recognized_candidate', model: 'gpt-6-luna', selected_option: 1,
-        occurrence_fingerprint: fingerprint
+        occurrence_fingerprint: liveFingerprint
       }
     }] }); },
-    resolveCodexModelPrompt: async (agentId, occurrence, model) => {
+    resolveCodexModelPrompt: async (agentId, occurrence, model, option) => {
       actionCalls += 1;
       assert.equal(agentId, 'tab:1/pane:1');
       assert.equal(occurrence, fingerprint);
       assert.equal(model, 'gpt-6-luna');
+      assert.equal(option, '2');
       return { success: true, result: { state: 'accepted' } };
     }
   };
@@ -511,9 +513,10 @@ test('tui: model selection requires a separate exact human confirmation', async 
     assert.ok(agentStatusCalls >= 2, `status reads=${agentStatusCalls}`);
     assert.equal(tui.isInputMode(), true, output.join(''));
     assert.ok(output.join('').includes('Verify Codex UI; type YES to select option 2 for gpt-6-luna'), output.join(''));
+    liveFingerprint = 'b'.repeat(64);
     stdin.emit('data', 'YES\r');
     await new Promise(resolve => setTimeout(resolve, 60));
-    assert.equal(actionCalls, 1);
+    assert.equal(actionCalls, 0);
   } finally {
     tui.stop();
   }

@@ -774,6 +774,7 @@ test('zellij: status polling reports a candidate without sending terminal input'
   assert.equal(status.codex_model_prompt.state, 'recognized_candidate');
   assert.equal(writes.length, 1);
   assert.ok(writes[0].includes('dump-screen'));
+  assert.ok(!writes[0].includes('--full'));
   assert.ok(!writes.some(args => args[1] === 'write' || args[1] === 'paste'));
 });
 
@@ -803,6 +804,10 @@ test('zellij: model prompt action refuses absent confirmation, wrong project, an
       'tab:1/pane:1', ['tab:1/pane:1'], '2',
       { ...options, confirmVisiblePrompt: true, isAuthorized: () => false }
     ), /revoked/);
+    await assert.rejects(() => controller.resolveCodexModelPrompt(
+      'tab:1/pane:1', ['tab:1/pane:1'], '2',
+      { ...options, confirmVisiblePrompt: true, expectedOption: '1' }
+    ), /selection option changed/);
     assert.equal(writeCount, 0);
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
