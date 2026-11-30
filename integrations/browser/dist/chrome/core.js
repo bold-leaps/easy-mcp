@@ -49,7 +49,7 @@ async function fetchCompletionPage({ origin, token, afterCursor = 0, limit = 50,
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const response = await fetchImpl(`${safeOrigin}/browser/completions?after_cursor=${afterCursor}&limit=${Math.min(50, Math.max(1, Number(limit) || 50))}`, { method: 'GET', headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, redirect: 'error', signal: controller?.signal });
-    if (!response.ok) throw new Error(`Observer transport HTTP ${response.status}`);
+    if (!response.ok) { const error = new Error(`Observer transport HTTP ${response.status}`); error.code = [401, 403].includes(response.status) ? 'AUTHORIZATION_REJECTED' : 'SERVER_UNAVAILABLE'; throw error; }
     const raw = await response.text(); if (utf8Bytes(raw) > 1024 * 1024) throw new Error('Observer response exceeds 1 MiB');
     let body; try { body = JSON.parse(raw); } catch { throw new Error('Observer transport returned invalid JSON'); }
     const valid = validateFeed(body); if (!valid) throw new Error('Observer transport schema rejected'); return valid;
@@ -145,7 +145,7 @@ class CompletionCoordinator {
       if (existing >= 0) state.bindings[existing] = value; else state.bindings.push(value); return value;
     });
   }
-  async setHealth(bindingId, health) { return this._update(state => { state.healthByBinding[bindingId] = { state: ['online', 'replay_gap', 'error'].includes(health.state) ? health.state : 'error', last_success: health.last_success || state.healthByBinding[bindingId]?.last_success || null, last_error: health.last_error || null }; return state.healthByBinding[bindingId]; }); }
+  async setHealth(bindingId, health) { return this._update(state => { state.healthByBinding[bindingId] = { state: ['online', 'replay_gap', 'disconnected', 'authorization_rejected'].includes(health.state) ? health.state : 'disconnected', last_success: health.last_success || state.healthByBinding[bindingId]?.last_success || null, last_error: health.last_error || null }; return state.healthByBinding[bindingId]; }); }
   async revokeBinding(bindingId) { return this._update(state => { const binding = state.bindings.find(item => item.binding_id === bindingId); if (!binding) throw new Error('Binding not found'); binding.paused = true; binding.status = 'revoked'; binding.revision++; for (const item of state.queue.filter(entry => entry.binding_id === bindingId && !['cancelled', 'failed'].includes(entry.delivery_state))) { item.paused = true; item.delivery_state = 'waiting_for_target'; item.revision++; } return binding; }); }
   async ingest(bindingId, feed) {
     return this._update(state => {

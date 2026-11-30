@@ -20,6 +20,8 @@ Firefox: open `about:debugging#/runtime/this-firefox`, choose **Load Temporary A
 
 The optional host permissions are placeholders for a future exact origin grant and are not used by the mock build. A production build must replace them with the approved Easy MCP origin and ChatGPT origins. Credentials belong only in background storage; this build stores none.
 
+The Control Center requests the exact Easy MCP origin permission from its Save-binding user gesture; the background verifies that permission before accepting the binding. Binding records in the coordinator state are authoritative. A destination or subscription cannot be changed in place; create a new binding so its cursor and queue identity cannot be reused. Chrome and Firefox builds include the packaged notification SVG used by the badge notification path.
+
 ## Safety and limitations
 
 - Only a verified visible ChatGPT URL conversation ID is routable; new chats, unsupported routes, navigation changes, and non-ChatGPT pages are unbound.
