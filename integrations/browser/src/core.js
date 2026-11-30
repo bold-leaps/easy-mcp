@@ -19,7 +19,7 @@ function boundedText(value, max = MAX_MESSAGE_BYTES) {
   return typeof value === 'string' && utf8Bytes(value) <= max ? value : null;
 }
 function safeId(value) { return typeof value === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(value) ? value : null; }
-function safeUuid(value) { return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value) ? value : null; }
+function safeUuid(value) { return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value) ? value : null; }
 function safeCursor(value) { return Number.isSafeInteger(value) && value >= 0 ? value : null; }
 function safeAgentId(value) { return typeof value === 'string' && /^tab:\d+\/pane:\d+$/.test(value) ? value : null; }
 function safeConversationId(value) { return typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(value) ? value : null; }
@@ -50,7 +50,9 @@ async function fetchCompletionPage({ origin, token, afterCursor = 0, limit = 50,
   try {
     const response = await fetchImpl(`${safeOrigin}/browser/completions?after_cursor=${afterCursor}&limit=${Math.min(50, Math.max(1, Number(limit) || 50))}`, { method: 'GET', headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, redirect: 'error', signal: controller?.signal });
     if (!response.ok) throw new Error(`Observer transport HTTP ${response.status}`);
-    const body = await response.json(); const valid = validateFeed(body); if (!valid) throw new Error('Observer transport schema rejected'); return valid;
+    const raw = await response.text(); if (utf8Bytes(raw) > 1024 * 1024) throw new Error('Observer response exceeds 1 MiB');
+    let body; try { body = JSON.parse(raw); } catch { throw new Error('Observer transport returned invalid JSON'); }
+    const valid = validateFeed(body); if (!valid) throw new Error('Observer transport schema rejected'); return valid;
   } finally { if (timer) clearTimeout(timer); }
 }
 function validateEvent(event) {
@@ -77,7 +79,7 @@ function validateEvent(event) {
   };
 }
 function validateFeed(feed, expected = {}) {
-  if (!feed || feed.protocol_version !== CONTRACT_VERSION || safeCursor(feed.next_cursor) === null || !safeId(feed.server_id) || !safeId(feed.workspace_id) || !safeId(feed.subscription_id)) return null;
+  if (!feed || feed.protocol_version !== CONTRACT_VERSION || safeCursor(feed.next_cursor) === null || !safeId(feed.server_id) || !safeId(feed.workspace_id) || !safeId(feed.subscription_id) || !safeId(feed.catalog_revision) || typeof feed.replay_gap !== 'boolean') return null;
   if ((expected.server_id && feed.server_id !== expected.server_id) || (expected.workspace_id && feed.workspace_id !== expected.workspace_id) || (expected.subscription_id && feed.subscription_id !== expected.subscription_id)) return null;
   if (!Array.isArray(feed.events) || feed.events.length > 50) return null;
   const events = feed.events.map(validateEvent);
@@ -98,7 +100,7 @@ function validateFeed(feed, expected = {}) {
   };
 }
 function fixedNotification(event) {
-  return `Easy MCP notification: ${event.agent_label} reported task ${event.task_id} ${event.outcome}. Please inspect agent_task_status and independently verify the result.`;
+  return `Easy MCP notification: agent ${event.agent_id} reported task ${event.task_id} ${event.outcome}. Please inspect agent_task_status and independently verify the result.`;
 }
 function makeQueueItem(event, binding) {
   return {
@@ -124,7 +126,7 @@ function makeQueueItem(event, binding) {
 }
 
 class MemoryStore {
-  constructor(seed = {}) { this.state = { version: 1, cursorByBinding: {}, events: {}, tombstones: {}, queue: [], bindings: [], settings: {}, ...seed }; }
+  constructor(seed = {}) { this.state = { version: 1, cursorByBinding: {}, events: {}, tombstones: {}, healthByBinding: {}, gapByBinding: {}, queue: [], bindings: [], settings: {}, ...seed }; }
   async read() { return JSON.parse(JSON.stringify(this.state)); }
   async write(next) { this.state = JSON.parse(JSON.stringify(next)); return this.read(); }
 }
@@ -143,6 +145,8 @@ class CompletionCoordinator {
       if (existing >= 0) state.bindings[existing] = value; else state.bindings.push(value); return value;
     });
   }
+  async setHealth(bindingId, health) { return this._update(state => { state.healthByBinding[bindingId] = { state: ['online', 'replay_gap', 'error'].includes(health.state) ? health.state : 'error', last_success: health.last_success || state.healthByBinding[bindingId]?.last_success || null, last_error: health.last_error || null }; return state.healthByBinding[bindingId]; }); }
+  async revokeBinding(bindingId) { return this._update(state => { const binding = state.bindings.find(item => item.binding_id === bindingId); if (!binding) throw new Error('Binding not found'); binding.paused = true; binding.status = 'revoked'; binding.revision++; for (const item of state.queue.filter(entry => entry.binding_id === bindingId && !['cancelled', 'failed'].includes(entry.delivery_state))) { item.paused = true; item.delivery_state = 'waiting_for_target'; item.revision++; } return binding; }); }
   async ingest(bindingId, feed) {
     return this._update(state => {
       const binding = state.bindings.find(item => item.binding_id === bindingId);
@@ -163,6 +167,7 @@ class CompletionCoordinator {
         state.queue.push(item); newItems.push(item);
       }
       state.cursorByBinding[bindingId] = valid.next_cursor;
+      state.gapByBinding = state.gapByBinding || {}; state.gapByBinding[bindingId] = valid.replay_gap;
       const keys = Object.keys(state.events); if (keys.length > MAX_QUEUE_ITEMS * 2) for (const key of keys.slice(0, keys.length - MAX_QUEUE_ITEMS * 2)) delete state.events[key];
       return { events_added: newItems.length, replay_gap: valid.replay_gap, next_cursor: valid.next_cursor };
     });
@@ -173,7 +178,8 @@ class CompletionCoordinator {
     const bindings = conversation ? state.bindings.filter(item => item.conversation_key === conversation) : state.bindings;
     const bindingIds = new Set(bindings.map(item => item.binding_id));
     const events = Object.fromEntries(Object.entries(state.events).filter(([, event]) => !conversation || bindingIds.has(event.binding_id)));
-    return { version: state.version, bindings, queue, events, cursorByBinding: conversation ? Object.fromEntries(Object.entries(state.cursorByBinding).filter(([id]) => bindingIds.has(id))) : state.cursorByBinding };
+    const health = state.healthByBinding || {}; const gaps = state.gapByBinding || {};
+    return { version: state.version, bindings, queue, events, cursorByBinding: conversation ? Object.fromEntries(Object.entries(state.cursorByBinding).filter(([id]) => bindingIds.has(id))) : state.cursorByBinding, healthByBinding: conversation ? Object.fromEntries(Object.entries(health).filter(([id]) => bindingIds.has(id))) : health, gapByBinding: conversation ? Object.fromEntries(Object.entries(gaps).filter(([id]) => bindingIds.has(id))) : gaps };
   }
   async addManual(bindingId, messageText) {
     const text = boundedText(messageText); if (!text || !text.trim()) throw new Error('Manual text must be non-empty and bounded');
@@ -196,11 +202,12 @@ class CompletionCoordinator {
   }
   async setState(queueId, action) {
     return this._update(state => { const item = state.queue.find(entry => entry.queue_id === queueId); if (!item) throw new Error('Queue item not found');
-      if (action === 'pause') { item.paused = true; item.delivery_state = 'paused'; } else if (action === 'resume') { item.paused = false; item.delivery_state = 'queued'; } else if (action === 'cancel') { item.paused = true; item.delivery_state = 'cancelled'; } else throw new Error('Unsupported queue action');
+      if (action === 'pause') { item.paused = true; item.delivery_state = 'paused'; } else if (action === 'resume') { if (item.delivery_state !== 'paused') throw new Error('Only paused queue items can resume'); item.paused = false; item.delivery_state = 'queued'; } else if (action === 'cancel') { item.paused = true; item.delivery_state = 'cancelled'; } else throw new Error('Unsupported queue action');
+      if (action === 'cancel') { for (const eventId of item.event_ids || []) state.tombstones[eventId] = { cancelled_at: new Date().toISOString(), queue_id: item.queue_id }; const tombstones = Object.keys(state.tombstones); for (const key of tombstones.slice(0, Math.max(0, tombstones.length - MAX_QUEUE_ITEMS))) delete state.tombstones[key]; }
       item.revision++; item.updated_at = new Date().toISOString(); return item; });
   }
   async reorder(queueId, direction) {
-    return this._update(state => { const index = state.queue.findIndex(item => item.queue_id === queueId); const other = index + (direction === 'up' ? -1 : 1); if (index < 0 || other < 0 || other >= state.queue.length) return index < 0 ? null : state.queue[index];
+    return this._update(state => { const index = state.queue.findIndex(item => item.queue_id === queueId); if (index < 0) return null; const conversation = state.queue[index].conversation_key; const sameConversation = state.queue.map((item, i) => item.conversation_key === conversation ? i : -1).filter(i => i >= 0); const position = sameConversation.indexOf(index); const other = sameConversation[position + (direction === 'up' ? -1 : 1)]; if (other === undefined) return state.queue[index];
       [state.queue[index], state.queue[other]] = [state.queue[other], state.queue[index]]; state.queue.forEach((item, i) => { item.order_key = i; item.updated_at = new Date().toISOString(); }); return state.queue[other]; });
   }
   async batch(conversation, limit = MAX_BATCH_ITEMS) {
@@ -213,10 +220,10 @@ class CompletionCoordinator {
 
 function normalizeState(value) {
   const state = value && typeof value === 'object' ? value : {};
-  return { version: 1, cursorByBinding: {}, events: {}, tombstones: {}, queue: [], bindings: [], settings: {}, ...state,
+  return { version: 1, cursorByBinding: {}, events: {}, tombstones: {}, healthByBinding: {}, gapByBinding: {}, queue: [], bindings: [], settings: {}, ...state,
     cursorByBinding: state.cursorByBinding && typeof state.cursorByBinding === 'object' ? state.cursorByBinding : {},
     events: state.events && typeof state.events === 'object' ? state.events : {},
-    tombstones: state.tombstones && typeof state.tombstones === 'object' ? state.tombstones : {},
+    tombstones: state.tombstones && typeof state.tombstones === 'object' ? state.tombstones : {}, healthByBinding: state.healthByBinding && typeof state.healthByBinding === 'object' ? state.healthByBinding : {}, gapByBinding: state.gapByBinding && typeof state.gapByBinding === 'object' ? state.gapByBinding : {},
     queue: Array.isArray(state.queue) ? state.queue : [], bindings: Array.isArray(state.bindings) ? state.bindings : [] };
 }
 

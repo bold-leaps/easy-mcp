@@ -11,9 +11,10 @@ function fixture({ value = '', busy = false, disabled = false, verify = true } =
 }
 test('DOM adapter only prepares an empty affirmative idle composer', () => {
   const idle = fixture(); const ready = idle.adapter.readiness(); assert.equal(ready.state, 'idle'); assert.equal(ready.reason, 'empty editable composer and no visible generation control');
-  return idle.adapter.prepareDraft('safe draft', { targetConversationKey: 'normal:https://chatgpt.com:conversation:abc123', attempt_id: 'attempt-1', stableDelayMs: 0 }).then(result => { assert.equal(result.prepared, true); assert.equal(idle.composer.value, 'safe draft'); });
+  return idle.adapter.prepareDraft('safe draft', { test_only: true, targetConversationKey: 'normal:https://chatgpt.com:conversation:abc123', attempt_id: 'attempt-1', stableDelayMs: 0 }).then(result => { assert.equal(result.prepared, true); assert.equal(idle.composer.value, 'safe draft'); });
 });
 test('DOM adapter fails closed for busy, human draft, disabled, ambiguous, or wrong target', async () => {
-  for (const options of [{ busy: true }, { value: 'human draft' }, { disabled: true }, { verify: false }]) { const result = await fixture(options).adapter.prepareDraft('safe draft', { targetConversationKey: 'normal:https://chatgpt.com:conversation:abc123', attempt_id: 'attempt-1', stableDelayMs: 0 }); assert.equal(result.prepared, false); }
-  const wrong = await fixture().adapter.prepareDraft('safe draft', { targetConversationKey: 'normal:https://chatgpt.com:conversation:other', attempt_id: 'attempt-1', stableDelayMs: 0 }); assert.equal(wrong.prepared, false);
+  assert.equal((await fixture().adapter.prepareDraft('safe draft', { targetConversationKey: 'normal:https://chatgpt.com:conversation:abc123', attempt_id: 'attempt-1', stableDelayMs: 0 })).state, 'unavailable');
+  for (const options of [{ busy: true }, { value: 'human draft' }, { disabled: true }, { verify: false }]) { const result = await fixture(options).adapter.prepareDraft('safe draft', { test_only: true, targetConversationKey: 'normal:https://chatgpt.com:conversation:abc123', attempt_id: 'attempt-1', stableDelayMs: 0 }); assert.equal(result.prepared, false); }
+  const wrong = await fixture().adapter.prepareDraft('safe draft', { test_only: true, targetConversationKey: 'normal:https://chatgpt.com:conversation:other', attempt_id: 'attempt-1', stableDelayMs: 0 }); assert.equal(wrong.prepared, false);
 });

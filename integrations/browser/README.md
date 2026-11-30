@@ -1,8 +1,8 @@
 # Easy MCP browser completion extension (first milestone)
 
-This is a mock-backed, draft-only first slice for Chrome MV3 and Firefox WebExtensions. It observes a versioned completion-feed contract, persists a bounded queue in extension-local storage, and keeps conversation routing explicit. The toolbar popup is scoped to the active verified `/c/<conversation-id>` ChatGPT page. The separate Control Center shows all configured bindings and editable queue items.
+This is a badge/manual-copy first slice for Chrome MV3 and Firefox WebExtensions. It implements a reviewed, background-only observer GET boundary plus mock fixtures, persists a bounded queue in extension-local storage, and keeps conversation routing explicit. The toolbar popup is scoped to the active verified `/c/<conversation-id>` ChatGPT page. The separate Control Center shows all configured bindings, health, revocation, and editable queue items.
 
-The current build deliberately has no live server transport, credential provisioning, automatic prompt submission, or browser installation. `src/background.js` contains the coordinator boundary where a reviewed read-only observer transport will be attached. It must not reuse Easy MCP's master token. Agent summaries are not consumed; generated notifications use the fixed template in `src/core.js`.
+The build has a reviewed read-only GET transport but no live server credentials or browser installation in this worktree. `src/background.js` stores the observer bearer only in an extension-background IndexedDB object store; it is not placed in `storage.local`, queue records, snapshots, page DOM, content-script messages, URLs, or logs. It must not reuse Easy MCP's master token. Agent summaries are not consumed; generated notifications use a fixed template containing only the validated agent ID, full task UUID, and outcome.
 
 ## Contract
 
@@ -23,7 +23,7 @@ The optional host permissions are placeholders for a future exact origin grant a
 ## Safety and limitations
 
 - Only a verified visible ChatGPT URL conversation ID is routable; new chats, unsupported routes, navigation changes, and non-ChatGPT pages are unbound.
-- The content adapter only observes visible composer readiness and prepares plain text. It never reads conversation history, sends, presses Enter, or accesses cookies/session tokens.
+- Draft insertion automation is hard-disabled in the packaged build. The content adapter is retained only as a test-only fail-closed fixture; the usable workflow is badge/notification plus manual copy. It never reads conversation history, sends, presses Enter, or accesses cookies/session tokens.
 - Busy, non-empty, disabled, changed, or unknown composers fail closed.
 - Browser alarms are best-effort wakeups and do not survive restart; cursor, bindings, events, and queue state are stored before a future transport acknowledges progress.
 - Queue edits use revisions, cancellation leaves event tombstones, and batching is bounded by item count and UTF-8 bytes.

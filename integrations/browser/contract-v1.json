@@ -12,7 +12,7 @@
     "protocol_version": 1,
     "event_id": "event-1",
     "cursor": 1,
-    "task_id": "123e4567-e89b-12d3-a456-426614174000",
+    "task_id": "423e4567-e89b-42d3-a456-426614174000",
     "agent_label": "Liv",
     "agent_id": "tab:2/pane:6",
     "outcome": "completed",
