@@ -90,6 +90,7 @@ const server = http.createServer(async (req, res) => {
     url.pathname = '/mcp';
   }
   let principal = coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
+  if (principal && ['agent', 'observer'].includes(principal.role) && state.nativeAgentInterfacesSupported !== true) principal = null;
   if (principal?.role === 'agent' && principal.target) {
     try {
       if (!coordination.continuityMatches(principal, ZELLIJ.authorizationTarget(principal.agent_id, state.enabledAgents))) {
@@ -178,6 +179,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/agent/register' && req.method === 'POST') {
+      if (state.nativeAgentInterfacesSupported !== true) return sendJson(res, 503, { success: false, error: 'native_agent_interfaces_unavailable' });
       try {
         const body = JSON.parse(await readBody(req, 256 * 1024) || '{}');
         const result = coordination.registerWithPairing(body);
@@ -288,21 +290,23 @@ const server = http.createServer(async (req, res) => {
         gitCommitEnabled: state.gitCommitEnabled,
         gitCommitSupported: state.gitCommitSupported,
         agentTaskReportingEnabled: state.agentTaskReportingEnabled,
+        nativeAgentInterfacesSupported: state.nativeAgentInterfacesSupported === true,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),
-        agentOnboarding: { policy: state.agentOnboardingPolicy, registrations: coordination.listRegistrations() }
+        agentOnboarding: { policy: state.agentOnboardingPolicy, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, registrations: state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] }
       });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/agent-onboarding') {
-      return sendJson(res, 200, { policy: state.agentOnboardingPolicy, default: 'terminal_only', manual_configuration: 'Pairing is explicit and scoped. Easy MCP does not install packages, edit persistent client configuration, or enable outbound network access automatically.', registrations: coordination.listRegistrations() });
+      return sendJson(res, 200, { policy: state.agentOnboardingPolicy, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, default: 'terminal_only', manual_configuration: state.nativeAgentInterfacesSupported === true ? 'Pairing is explicit and scoped. Easy MCP does not install packages or edit persistent client configuration automatically.' : 'Native pairing, registration, credentials, reporting, and observer feeds are unavailable pending authorization continuity review.', registrations: state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/agent-pairing') {
+      if (state.nativeAgentInterfacesSupported !== true) return sendJson(res, 503, { success: false, error: 'native_agent_interfaces_unavailable' });
       const body = JSON.parse(await readBody(req) || '{}');
       if (body.role === 'agent' && !state.enabledAgents.includes(body.agent_id)) return sendJson(res, 400, { success: false, error: 'Agent must be enabled in the TUI before pairing' });
       if (body.project_root && realpathOrAncestor(body.project_root) !== realpathOrAncestor(state.projectRoot)) return sendJson(res, 400, { success: false, error: 'Pairing project must be the active project' });
@@ -313,6 +317,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && url.pathname === '/api/agent-revoke') {
+      if (state.nativeAgentInterfacesSupported !== true) return sendJson(res, 503, { success: false, error: 'native_agent_interfaces_unavailable' });
       const body = JSON.parse(await readBody(req) || '{}');
       return sendJson(res, 200, { success: true, ...coordination.revoke({ agentInstanceId: body.agent_instance_id, agentId: body.agent_id }) });
     }
@@ -351,13 +356,14 @@ const server = http.createServer(async (req, res) => {
         gitCommitEnabled: state.gitCommitEnabled,
         gitCommitSupported: state.gitCommitSupported,
         agentTaskReportingEnabled: state.agentTaskReportingEnabled,
+        nativeAgentInterfacesSupported: state.nativeAgentInterfacesSupported === true,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),
-        agentOnboarding: { policy: state.agentOnboardingPolicy, registrations: coordination.listRegistrations() },
+        agentOnboarding: { policy: state.agentOnboardingPolicy, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, registrations: state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] },
         tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) && !(tool.requiresGitCommit && state.gitCommitSupported === false) && !(tool.requiresAgentTaskReporting && state.agentTaskReportingEnabled === false), unavailable_reason: tool.requiresGitCommit && state.gitCommitSupported === false ? 'git_commit_transaction_unavailable' : tool.requiresAgentTaskReporting && state.agentTaskReportingEnabled === false ? 'agent_task_reporting_unavailable' : null }))
       });
     }
