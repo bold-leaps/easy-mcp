@@ -35,6 +35,23 @@ test('zellij: parses terminal panes and disambiguates duplicate tab names', () =
   assert.strictEqual(stripAnsi('\u001b[31mred\u001b[0m'), 'red');
 });
 
+test('zellij: remembered enablement requires exact session and pane identity', () => {
+  const make = (session, panes) => createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: session },
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : panes,
+    exec: async () => ({ stdout: '', stderr: '' })
+  });
+  const original = make('session-a', paneJson);
+  const grants = original.rememberedAgentGrants(['tab:1/pane:1']);
+  assert.strictEqual(grants.length, 1);
+  assert.deepStrictEqual(original.restoreRememberedAgents(grants).enabledAgents, ['tab:1/pane:1']);
+  assert.deepStrictEqual(make('session-b', paneJson).restoreRememberedAgents(grants).enabledAgents, []);
+  const renamed = paneJson.replace('"title":"Codex"', '"title":"replacement"');
+  assert.deepStrictEqual(make('session-a', renamed).restoreRememberedAgents(grants).enabledAgents, []);
+  assert.deepStrictEqual(make('session-a', '[]').restoreRememberedAgents(grants).enabledAgents, []);
+  assert.deepStrictEqual(original.rememberedAgentGrants([]), []);
+});
+
 test('zellij: sends file-backed instructions and reads scrollback', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-zellij-test-'));
   const calls = [];
@@ -157,6 +174,10 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   fs.rmSync(task.result_path, { force: true });
 
   state.enabledAgents = [];
+  const disabledStatus = JSON.parse(await taskStatusToolImpl.run({ task_id: task.task_id }));
+  assert.strictEqual(disabledStatus.availability.state, 'disabled');
+  assert.strictEqual(disabledStatus.readiness.state, 'unknown');
+  assert.strictEqual(disabledStatus.agent_state, 'unknown');
   const capability = JSON.parse(tools.find(tool => tool.name === 'get_capabilities').run());
   assert.ok(capability.callable_tools.includes('list_agents'));
   assert.strictEqual(capability.unavailable_reasons.agent_task, 'no_enabled_agents');
