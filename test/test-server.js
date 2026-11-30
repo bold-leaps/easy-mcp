@@ -239,7 +239,7 @@ test('server: full HTTP server integration', async () => {
     });
     assert.strictEqual(rpcInitRes.status, 200);
     assert.strictEqual(rpcInitRes.body.result.serverInfo.name, 'Easy MCP');
-    assert.strictEqual(rpcInitRes.body.result.serverInfo.catalog_revision, '2026-11-30.1');
+    assert.strictEqual(rpcInitRes.body.result.serverInfo.catalog_revision, '2026-11-30.2');
     assert.ok(rpcInitRes.headers['mcp-session-id']);
 
     const rpcListRes = await new Promise((resolve, reject) => {
@@ -259,7 +259,7 @@ test('server: full HTTP server integration', async () => {
       req.end(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }));
     });
     assert.strictEqual(rpcListRes.status, 200);
-    assert.strictEqual(rpcListRes.body.result._meta.easy_mcp_catalog_revision, '2026-11-30.1');
+    assert.strictEqual(rpcListRes.body.result._meta.easy_mcp_catalog_revision, '2026-11-30.2');
     const binaryTool = rpcListRes.body.result.tools.find(tool => tool.name === 'write_file_binary');
     assert.strictEqual(binaryTool.inputSchema.properties.data.type, 'string');
 

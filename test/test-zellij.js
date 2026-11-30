@@ -91,6 +91,7 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.ok(names.includes('agent_task'));
   assert.ok(names.includes('agent_task_status'));
   assert.ok(names.includes('agent_task_result'));
+  assert.ok(names.includes('agent_task_correct'));
   assert.ok(names.includes('agent_task_verify'));
   const listTool = listed.find(tool => tool.name === 'list_agents');
   const statusTool = listed.find(tool => tool.name === 'agent_status');
@@ -116,6 +117,7 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.match(statusTool.description, /accepts_input/);
   assert.match(statusTool.description, /background_working/);
   assert.match(deliveryTool.description, /never resends/);
+  assert.match(listed.find(tool => tool.name === 'agent_task_correct').description, /never resends/);
   assert.strictEqual(sendTool.inputSchema.properties.agent_id.type, 'string');
   assert.strictEqual(readTool.inputSchema.properties.lines.maximum, 1000);
   assert.strictEqual(deliveryTool.inputSchema.properties.request_id.type, 'string');
