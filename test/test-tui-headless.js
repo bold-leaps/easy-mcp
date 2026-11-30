@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { PassThrough } = require('node:stream');
 const { Terminal } = require('@xterm/headless');
@@ -56,6 +58,7 @@ test('tui headless: full interactive testing of all behaviors with @xterm/headle
   const TEST_TOKEN = 'testheadlesstoken1234567890abcdef';
   const TEST_ADMIN_SECRET = 'testheadlesssecret1234567890abcdef';
   const serverPath = path.join(__dirname, '..', 'server.js');
+  const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-tui-headless-home-'));
 
   const srv = spawn(process.execPath, [serverPath, '--no-tunnel'], {
     env: {
@@ -64,7 +67,9 @@ test('tui headless: full interactive testing of all behaviors with @xterm/headle
       EASY_MCP_TOKEN: TEST_TOKEN,
       EASY_MCP_ADMIN_SECRET: TEST_ADMIN_SECRET,
       EASY_MCP_PROJECT: path.resolve(__dirname, '..'),
-      EASY_MCP_TUNNEL: 'none'
+      EASY_MCP_TUNNEL: 'none',
+      HOME: testHome,
+      EASY_MCP_AGENT_STORAGE_DIR: path.join(testHome, 'agent-storage')
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -283,5 +288,6 @@ await waitFor(163, () => {
   } finally {
     tuiHandle.stop();
     srv.kill('SIGKILL');
+    fs.rmSync(testHome, { recursive: true, force: true });
   }
 });

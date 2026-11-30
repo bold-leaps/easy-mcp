@@ -34,7 +34,8 @@ const {
   isLoopbackHost,
   isLocalAdminRequest,
   hostAllowed,
-  bearerOf
+  bearerOf,
+  realpathOrAncestor
 } = require('./lib/security');
 const { sendJson, readBody } = require('./lib/http-helpers');
 const { getStats } = require('./lib/stats');
@@ -330,7 +331,9 @@ const server = http.createServer(async (req, res) => {
         state.disabledTools = [...new Set(body.disabledTools.filter(name => typeof name === 'string' && names.has(name)))];
       }
       if (Array.isArray(body.enabledAgents)) {
+        const previous = new Set(state.enabledAgents);
         state.enabledAgents = body.enabledAgents.length ? ZELLIJ.validEnabledAgents(body.enabledAgents) : [];
+        for (const agentId of previous) if (!state.enabledAgents.includes(agentId)) coordination.revoke({ agentId });
       }
       if (typeof body.rememberEnabledAgents === 'boolean') state.rememberEnabledAgents = body.rememberEnabledAgents;
       if (state.rememberEnabledAgents) {

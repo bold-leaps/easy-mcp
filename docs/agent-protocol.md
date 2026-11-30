@@ -72,6 +72,28 @@ signing, external diff/textconv, fsmonitor, and uncertain repository states.
 An ambiguous operation is reconciled with `git_commit_status`; it is never
 retried automatically.
 
+Corrective review guarantees: commit previews and operations are stored in the
+bounded, private, atomically locked persistent store and are scoped to the
+canonical project, repository identity, and authenticated principal.
+Executable hooks, filters, normalization settings, and other uncertain Git
+integrations are refused without exposing raw configuration lines. The
+approved tree is independently checked for an exact parent/delta/content match
+before the ref CAS, and selected ordinary-index entries are reconciled without
+resetting or overwriting unrelated worktree changes. A pending or lost
+operation is reported for reconciliation and is never automatically retried.
+
+Agent registration identities are server-issued and credentials bind the
+principal, role, project, registration instance, session, and approved terminal
+target. Disabling an agent or losing target continuity revokes the registration
+and pending pairing. Agent reports are limited to the assigned task/session;
+when the lifecycle-authority gate is enabled, task terminal reports are
+recorded once in the durable lifecycle record. Run-only completions are
+separate `run_finished` evidence, conflicting terminal outcomes require
+explicit resolution, and observer feeds redact both payload and top-level
+display evidence. Production leaves task terminal reporting unavailable until
+the result-file authority and report journal are reconciled by one durable
+state machine.
+
 ## Agent identity and observation
 
 An `agent_id` is `tab:<zellij-tab-id>/pane:<zellij-pane-id>`. It identifies a
@@ -305,3 +327,13 @@ snapshot, not a reservation; settings or pane identity can change before a
 call. Read-only mode blocks writes and shell-like tools, shell-disabled blocks
 shell tools, and the folder jail constrains paths but is not an OS sandbox.
 The MCP server and agent panes retain the server Unix user’s permissions.
+
+Two corrective-review gates are intentionally unavailable in production.
+`git_commit_transaction_unavailable` keeps local Git mutation off until
+recovery is proven for concurrent ref and ordinary-index changes; preview and
+status remain read-only. `agent_task_reporting_unavailable` keeps agent task
+terminal reporting off until one durable lifecycle authority can reconcile
+report events with the authoritative result file and task state. These are
+capability reasons, not transient errors, and must not be bypassed by exposing
+an unsafe fallback. Isolated tests may opt into the supported engine only to
+exercise deterministic reconciliation behavior.

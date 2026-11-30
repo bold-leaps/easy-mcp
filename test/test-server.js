@@ -10,6 +10,7 @@ const { spawn } = require('node:child_process');
 const { resolveInProject, assertNotGitInternal, isPrivateHost } = require('../lib/security');
 const { createTools, toolList, callTool } = require('../lib/tools');
 const { handleRpc, sseSessions, notifyToolsChanged, CATALOG_REVISION } = require('../lib/mcp');
+const { dashboardData } = require('../lib/dashboard');
 
 test('security: resolveInProject jails properly', () => {
   const root = path.resolve(__dirname, '..');
@@ -141,6 +142,22 @@ test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
   sseSessions.set('test-notification', { write: value => writes.push(value) });
   try { notifyToolsChanged(); } finally { sseSessions.delete('test-notification'); }
   assert.match(writes[0], /notifications\/tools\/list_changed/);
+});
+
+test('wire surfaces hide unsupported Git preview and report the capability reason', async () => {
+  const state = { projectRoot: path.resolve(__dirname, '..'), recentProjects: [], readOnly: false, disableShell: true, skipJail: false, disabledTools: [], enabledAgents: [], gitCommitEnabled: true, gitCommitSupported: false, agentTaskReportingEnabled: false, startedAt: Date.now() };
+  const tools = createTools(state, () => {});
+  const listed = await handleRpc({ id: 1, method: 'tools/list', params: {} }, { tools, state, role: 'supervisor' });
+  assert.equal(listed.result.tools.some(tool => tool.name === 'git_commit_preview'), false);
+  const caps = JSON.parse((await callTool(tools, 'get_capabilities', {}, state)));
+  assert.equal(caps.git_commit_enabled, true);
+  assert.equal(caps.git_commit_supported, false);
+  assert.equal(caps.callable_tools.includes('git_commit_preview'), false);
+  assert.equal(caps.unavailable_reasons.git_commit_preview, 'git_commit_transaction_unavailable');
+  const dashboard = dashboardData({ state, stats: { totalCalls: 0, totalErrors: 0, recentCalls: [] }, jobs: new Map(), tools, sseSessions: new Map(), port: 0, token: '' });
+  const gitRow = dashboard.tools.find(tool => tool.name === 'git_commit_preview');
+  assert.equal(gitRow.enabled, false);
+  assert.equal(gitRow.unavailable_reason, 'git_commit_transaction_unavailable');
 });
 
 test('mcp: structured outputs and bounded binary file round trip', async () => {
