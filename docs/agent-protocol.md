@@ -21,7 +21,9 @@ the legacy text block and the definitions in tool descriptions.
 An `agent_id` is `tab:<zellij-tab-id>/pane:<zellij-pane-id>`. It identifies a
 currently enabled pane, not a process, title, tab name, or child-agent
 session. Pane replacement invalidates the old identity. `list_agents` is
-inventory only; use `agent_status` for runtime observations.
+inventory only; use `agent_status` for runtime observations. Its legacy text
+result is a JSON array; its MCP `structuredContent` is the object
+`{"agents":[...]}` because structured MCP content is object-shaped.
 
 `observed_at` is the local capture time in ISO-8601 UTC. `signals` are named
 heuristic evidence such as `pi_structured_editor`, `pi_empty_editor`,
@@ -127,6 +129,12 @@ root and original Zellij target identity. Project switching, disabled targets,
 and pane replacement block access. The server and agents commonly share one
 Unix account, so this is application-level binding rather than OS privilege
 isolation.
+
+When a pre-persistence server left a valid result file but no registry record,
+a later server may migrate that exact UUID as `legacy-unknown`. The agent,
+pane, request, and artifact scope remain unknown; legacy artifacts are
+discarded rather than reinterpreted. A task with no result file cannot be
+reconstructed after an in-memory-only server restart.
 
 `agent_task_verify` is independent supervisor evidence. Its outcome is only
 `verified` or `rejected`, and it records evidence, timestamp, scope, canonical

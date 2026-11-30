@@ -5,9 +5,13 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
 
 const { createZellijController, parsePanes, stripAnsi, statusResult } = require('../lib/zellij');
 const { createTools, toolList } = require('../lib/tools');
+const { handleRpc } = require('../lib/mcp');
+const { ROOT: TASK_ROOT, getTask } = require('../lib/agent-tasks');
 
 const paneJson = JSON.stringify([
   { id: 0, tab_id: 0, tab_name: 'Work', title: 'shell', pane_command: 'bash', pane_cwd: '/tmp', is_focused: false, is_plugin: false, is_exited: false, exited: false, is_suppressed: false, is_selectable: true },
@@ -110,6 +114,11 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.strictEqual(readTool.inputSchema.properties.lines.maximum, 1000);
   assert.strictEqual(deliveryTool.inputSchema.properties.request_id.type, 'string');
   state.enabledAgents = ['tab:1/pane:1'];
+  const listResponse = await handleRpc({ id: 7, method: 'tools/call', params: { name: 'list_agents', arguments: {} } }, { tools, state });
+  assert.ok(listResponse.result.structuredContent && Array.isArray(listResponse.result.structuredContent.agents));
+  assert.strictEqual(listResponse.result.structuredContent.agents[0].agent_id, 'tab:1/pane:1');
+  assert.strictEqual(listResponse.result.structuredContent.agents[0].name, 'Codex');
+  assert.ok(Array.isArray(JSON.parse(listResponse.result.content[0].text)));
   const statusOutput = JSON.parse(await statusToolImpl.run({ agent_id: 'tab:1/pane:1' }));
   assert.strictEqual(statusOutput.agents[0].status, 'waiting_for_input');
   assert.strictEqual(statusOutput.agents[0].accepts_input, true);
@@ -143,6 +152,31 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   const capability = JSON.parse(tools.find(tool => tool.name === 'get_capabilities').run());
   assert.ok(capability.callable_tools.includes('list_agents'));
   assert.strictEqual(capability.unavailable_reasons.agent_task, 'no_enabled_agents');
+});
+
+test('agent tasks: migrates orphan result and survives a fresh module load', () => {
+  const taskId = crypto.randomUUID();
+  const resultPath = path.join(TASK_ROOT, `${taskId}.json`);
+  fs.mkdirSync(TASK_ROOT, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(resultPath, JSON.stringify({
+    task_id: taskId,
+    state: 'completed',
+    summary: 'legacy completed task',
+    timestamps: { completed: new Date().toISOString() },
+    artifacts: ['not-reinterpreted.txt']
+  }), { mode: 0o600 });
+  try {
+    const migrated = getTask(taskId, '/tmp', [], null);
+    assert.strictEqual(migrated.state, 'completed');
+    assert.strictEqual(migrated.agent_id, 'legacy-unknown');
+    assert.strictEqual(migrated.evidence, 'agent_result_file');
+    assert.deepStrictEqual(migrated.result.artifacts, []);
+    const child = spawnSync(process.execPath, ['-e', `const { getTask } = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'agent-tasks.js'))}); process.stdout.write(JSON.stringify(getTask(${JSON.stringify(taskId)}, '/tmp', [], null)));`], { encoding: 'utf8' });
+    assert.strictEqual(child.status, 0, child.stderr);
+    assert.strictEqual(JSON.parse(child.stdout).state, 'completed');
+  } finally {
+    fs.rmSync(resultPath, { force: true });
+  }
 });
 
 test('zellij: status classifier separates prompt, work, compaction, and uncertainty', () => {
