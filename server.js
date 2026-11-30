@@ -194,6 +194,11 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/agent-status') {
+      const agentId = url.searchParams.get('agent_id') || null;
+      return sendJson(res, 200, await ZELLIJ.statusSnapshot(state.enabledAgents, agentId));
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/set-project') {
       const { path: p } = JSON.parse(await readBody(req) || '{}');
       try {

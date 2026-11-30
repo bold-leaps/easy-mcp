@@ -66,12 +66,14 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
 
   const agentsOutput = renderTuiView({ zellij: {
     available: true,
-    panes: [{ agentId: 'tab:2/pane:6', label: 'Agents', title: 'Codex', command: 'codex', cwd: '/tmp', enabled: false, focused: true }]
+    panes: [{ agentId: 'tab:2/pane:6', label: 'Agents', title: 'Codex', command: 'codex', cwd: '/tmp', enabled: false, focused: true, status: 'working', accepts_input: true, confidence: 0.72 }]
   } }, 80, 24, '', '', false, false, 0, true, 0);
   const agentsClean = stripAnsi(agentsOutput);
   assert.ok(agentsClean.includes('Zellij Agents'));
   assert.ok(agentsClean.includes('[ ] Agents'));
   assert.ok(agentsClean.includes('tab:2/pane:6'));
+  assert.ok(agentsClean.includes('working'));
+  assert.ok(agentsClean.includes('accepts input'));
   assert.ok(agentsClean.includes('[Space]/[Enter] toggle'));
 
   // Test small terminal size handling
