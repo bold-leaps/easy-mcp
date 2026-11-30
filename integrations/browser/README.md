@@ -1,0 +1,40 @@
+# Easy MCP browser completion extension (first milestone)
+
+This is a badge/manual-copy first slice for Chrome MV3 and Firefox WebExtensions. It implements a reviewed, background-only observer GET boundary plus mock fixtures, persists a bounded queue in extension-local storage, and keeps conversation routing explicit. The toolbar popup is scoped to the active verified `/c/<conversation-id>` ChatGPT page. The separate Control Center shows all configured bindings, health, revocation, and editable queue items.
+
+The build has a reviewed read-only GET transport but no live server credentials or browser installation in this worktree. `src/background.js` stores the observer bearer only in an extension-background IndexedDB object store; it is not placed in `storage.local`, queue records, snapshots, page DOM, content-script messages, URLs, or logs. It must not reuse Easy MCP's master token. Agent summaries are not consumed; generated notifications use a fixed template containing only the validated agent ID, full task UUID, and outcome.
+
+## Contract
+
+`contract-v1.json` is the shared fixture. The proposed endpoint returns `protocol_version`, `next_cursor`, `replay_gap`, `server_time`, and bounded terminal events with stable `event_id`, `task_id`, agent display identity, outcome, observation time, and verification status. The browser deduplicates by binding plus event ID before advancing its cursor. Invalid or unsupported responses are unavailable errors, not empty success.
+
+The server-side legacy feed may evolve independently, but it must preserve these assumptions at the version boundary. No changes were made to the independent `ken/browser-completion-feed` worktree.
+
+## Build and load unpacked
+
+From the repository root run `node integrations/browser/build.js`.
+
+Chrome: open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select `integrations/browser/dist/chrome`.
+
+Firefox: open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `integrations/browser/dist/firefox/manifest.json`.
+
+The optional host permissions are placeholders for a future exact origin grant and are not used by the mock build. A production build must replace them with the approved Easy MCP origin and ChatGPT origins. Credentials belong only in background storage; this build stores none.
+
+The Control Center requests the exact Easy MCP origin permission from its Save-binding user gesture; the background verifies that permission before accepting the binding. Binding records in the coordinator state are authoritative. A destination or subscription cannot be changed in place; create a new binding so its cursor and queue identity cannot be reused. Chrome and Firefox builds include the packaged notification SVG used by the badge notification path.
+
+## Safety and limitations
+
+- Only a verified visible ChatGPT URL conversation ID is routable; new chats, unsupported routes, navigation changes, and non-ChatGPT pages are unbound.
+- Draft insertion automation is hard-disabled in the packaged build. The content adapter is retained only as a test-only fail-closed fixture; the usable workflow is badge/notification plus manual copy. It never reads conversation history, sends, presses Enter, or accesses cookies/session tokens.
+- Busy, non-empty, disabled, changed, or unknown composers fail closed.
+- Browser alarms are best-effort wakeups and do not survive restart; cursor, bindings, events, and queue state are stored before a future transport acknowledges progress.
+- Queue edits use revisions, cancellation leaves event tombstones, and batching is bounded by item count and UTF-8 bytes.
+- Real ChatGPT UI smoke testing, live credentials, automatic submission, private APIs, and server integration are deferred pending review.
+
+Browser API references checked on 2026-11-30:
+
+- Chrome service-worker lifecycle: https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle/
+- Chrome service-worker events and storage: https://developer.chrome.com/docs/extensions/get-started/tutorial/service-worker-events
+- MDN cross-browser background manifest support: https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/background
+- MDN alarms: https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/alarms
+- MDN storage: https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/storage

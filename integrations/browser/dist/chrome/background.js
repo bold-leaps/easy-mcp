@@ -1,0 +1,107 @@
+'use strict';
+if (!globalThis.EasyMcpBrowserCore && typeof importScripts === 'function') importScripts('core.js');
+const browserApi = globalThis.browser || globalThis.chrome;
+const core = globalThis.EasyMcpBrowserCore;
+const storage = {
+  async read() { const value = await browserApi.storage.local.get('easyMcpState'); return core.normalizeState(value.easyMcpState || {}); },
+  async write(state) { await browserApi.storage.local.set({ easyMcpState: state }); return state; }
+};
+const coordinator = new core.CompletionCoordinator(storage);
+const retryState = new Map();
+let coordinationFlight = Promise.resolve(); let pollFlight = null;
+function serializeBindingWork(work) { const result = coordinationFlight.then(work); coordinationFlight = result.catch(() => {}); return result; }
+const credentialStore = {
+  open() { return new Promise((resolve, reject) => { if (!globalThis.indexedDB) return reject(new Error('Background credential storage unavailable')); const request = indexedDB.open('easy-mcp-background', 1); request.onupgradeneeded = () => request.result.createObjectStore('credentials', { keyPath: 'binding_id' }); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); },
+  async put(record) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readwrite'); tx.objectStore('credentials').put(record); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); },
+  async all() { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readonly'); const request = tx.objectStore('credentials').getAll(); request.onsuccess = () => resolve(request.result || []); request.onerror = () => reject(request.error); }); },
+  async remove(bindingId) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readwrite'); tx.objectStore('credentials').delete(bindingId); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); }
+};
+
+function conversationFromUrl(url) {
+  try { const parsed = new URL(url); if (!['https://chatgpt.com', 'https://chat.openai.com'].includes(parsed.origin)) return null; const match = parsed.pathname.match(/^\/c\/([A-Za-z0-9_-]+)$/); return match ? core.conversationKey({ origin: parsed.origin, id: match[1] }) : null; } catch { return null; }
+}
+function profileForTab(tab) { return tab?.incognito ? 'incognito' : 'normal'; }
+function senderPage(sender) {
+  if (!sender || sender.id !== browserApi.runtime.id || typeof sender.url !== 'string') return null;
+  const popup = browserApi.runtime.getURL('popup.html'); const control = browserApi.runtime.getURL('control-center.html');
+  if (sender.url === popup) return 'popup'; if (sender.url.startsWith(`${control}?`) || sender.url === control) return 'control'; return null;
+}
+async function activeTab(tabId) {
+  const tab = await browserApi.tabs.get(tabId); const active = await browserApi.tabs.query({ active: true, windowId: tab.windowId });
+  if (!tab || !tab.active || !active[0] || active[0].id !== tabId) throw new Error('Popup target is no longer the active tab');
+  const key = conversationFromUrl(tab.url || ''); if (!key) throw new Error('Active tab is not a supported ChatGPT conversation');
+  const expected = core.conversationKey({ profile: profileForTab(tab), origin: new URL(tab.url).origin, id: new URL(tab.url).pathname.split('/')[2] });
+  return { tab, conversationKey: expected };
+}
+async function validatePopupContext(message) {
+  if (!Number.isInteger(message?.tabId) || typeof message.conversationKey !== 'string') throw new Error('Explicit popup target is required');
+  const target = await activeTab(message.tabId); if (target.conversationKey !== message.conversationKey) throw new Error('Popup conversation target changed'); return target;
+}
+async function currentSnapshot(tabId) {
+  const tab = await browserApi.tabs.get(tabId); const active = await browserApi.tabs.query({ active: true, windowId: tab.windowId }); if (!tab.active || !active[0] || active[0].id !== tabId) return { tabId, conversationKey: null, supported: false, snapshot: { bindings: [], queue: [], events: {} } }; const base = conversationFromUrl(tab.url || ''); const key = base ? core.conversationKey({ profile: profileForTab(tab), origin: new URL(tab.url).origin, id: new URL(tab.url).pathname.split('/')[2] }) : null;
+  return { tabId, conversationKey: key, supported: Boolean(key), snapshot: key ? await coordinator.snapshot(key) : { bindings: [], queue: [], events: {} } };
+}
+async function openControlCenter() {
+  const url = browserApi.runtime.getURL('control-center.html');
+  const tabs = await browserApi.tabs.query({ url: `${url}*` });
+  if (tabs[0]) { await browserApi.tabs.update(tabs[0].id, { active: true }); return tabs[0].id; }
+  if (browserApi.windows?.create) { const window = await browserApi.windows.create({ url, type: 'popup', width: 900, height: 760 }); return window.id; }
+  const created = await browserApi.tabs.create({ url }); return created.id;
+}
+async function requireBindingRevision(message, popup = message.surface === 'popup') {
+  const target = popup ? await validatePopupContext(message) : null; const snapshot = await coordinator.snapshot(); const item = snapshot.queue.find(entry => entry.queue_id === message.queueId);
+  const bindingId = message.bindingId || item?.binding_id; const binding = snapshot.bindings.find(entry => entry.binding_id === bindingId);
+  if (!binding || (item && item.binding_id !== binding.binding_id) || !Number.isInteger(message.bindingRevision) || message.bindingRevision !== binding.revision) throw new Error('Explicit destination or binding revision is stale');
+  if (popup && ((item && item.conversation_key !== target.conversationKey) || binding.conversation_key !== target.conversationKey)) throw new Error('Queue item is outside the active conversation');
+  if (message.conversationKey && message.conversationKey !== binding.conversation_key) throw new Error('Requested conversation does not match binding destination');
+  return binding;
+}
+async function handleMessage(message, sender) {
+  const page = senderPage(sender); if (!message || typeof message.type !== 'string' || !page) throw new Error('Invalid extension message sender');
+  if (message.surface && message.surface !== page) throw new Error('Caller scope assertion does not match sender page');
+  if (message.type === 'popup_snapshot') { if (page !== 'popup' || !Number.isInteger(message.tabId)) throw new Error('Popup tab is required'); return currentSnapshot(message.tabId); }
+  if (message.type === 'open_control_center') { if (page !== 'popup' && page !== 'control') throw new Error('Control center request must originate in an extension page'); return openControlCenter(); }
+  if (message.type === 'control_snapshot') { if (page !== 'control') throw new Error('Global snapshot is control-center only'); return coordinator.snapshot(); }
+  const popupScope = page === 'popup';
+  if (message.type === 'queue_edit') { await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision); }
+  if (message.type === 'queue_manual') { await requireBindingRevision(message, popupScope); return coordinator.addManual(message.bindingId, message.text); }
+  if (message.type === 'queue_state') { await requireBindingRevision(message, popupScope); return coordinator.setState(message.queueId, message.action); }
+  if (message.type === 'queue_reorder') { await requireBindingRevision(message, popupScope); return coordinator.reorder(message.queueId, message.direction); }
+  if (message.type === 'queue_batch') { const binding = await requireBindingRevision(message, popupScope); return coordinator.batch(binding.conversation_key); }
+  if (message.type === 'prepare_draft') throw new Error('Draft preparation is unavailable in this milestone; use Copy and review manually');
+  if (message.type === 'configure_binding') { if (page !== 'control') throw new Error('Binding configuration is control-center only'); return configureBinding(message); }
+  if (message.type === 'revoke_binding') { if (page !== 'control') throw new Error('Binding revocation is control-center only'); return revokeBinding(message.bindingId); }
+  throw new Error('Unsupported extension message');
+}
+function configureBinding(message) {
+  const origin = core.allowedObserverOrigin(message.origin); if (!origin || typeof message.token !== 'string' || !message.token) throw new Error('Approved HTTPS or loopback origin and observer token are required');
+  const permission = browserApi.permissions?.contains ? browserApi.permissions.contains({ origins: [`${origin}/*`] }).then(granted => { if (!granted) throw new Error('Origin permission is not granted'); }) : Promise.resolve();
+  return permission.then(() => serializeBindingWork(async () => {
+    const prior = await coordinator.snapshot(); const existing = prior.bindings.find(item => item.binding_id === message.binding_id); const queued = prior.queue.filter(item => item.binding_id === message.binding_id && !['cancelled', 'failed'].includes(item.delivery_state));
+    const binding = { binding_id: message.binding_id, server_id: message.server_id, workspace_id: message.workspace_id, subscription_id: message.subscription_id, server_key: core.serverKey({ serverId: message.server_id, origin }), workspace_key: `${message.server_id}/${message.workspace_id}`, conversation_key: core.conversationKey({ profile: message.profile || 'normal', origin: message.chat_origin, id: message.conversation_id }) };
+    if (!binding.binding_id || !binding.server_key || !binding.conversation_key || !message.workspace_id || !message.subscription_id) throw new Error('Complete explicit binding destination is required');
+    if (existing?.status === 'revoked') throw new Error('Revoked bindings cannot be reused; create a new binding');
+    if (existing && (existing.server_id !== binding.server_id || existing.workspace_id !== binding.workspace_id || existing.subscription_id !== binding.subscription_id || existing.server_key !== binding.server_key || existing.workspace_key !== binding.workspace_key || existing.conversation_key !== binding.conversation_key)) throw new Error('Binding destination is immutable; create a new binding for a new target');
+    if (queued.some(item => item.conversation_key !== binding.conversation_key || item.source_server_key !== binding.server_key || item.workspace_key !== binding.workspace_key)) throw new Error('Cannot silently rebind queued work; cancel or drain it first');
+    const configured = { ...binding, revision: (existing?.revision || 0) + 1, delivery_mode: existing?.delivery_mode || 'prepare_draft', paused: existing?.paused || false };
+    await credentialStore.put({ binding_id: binding.binding_id, origin, token: message.token }); return coordinator.addBinding(configured);
+  })).then(async result => { await pollBindings(); return result; });
+}
+function revokeBinding(bindingId) { if (typeof bindingId !== 'string' || !bindingId) return Promise.reject(new Error('Binding identity required')); return serializeBindingWork(async () => { await coordinator.revokeBinding(bindingId); await credentialStore.remove(bindingId); await updateBadge(); return { revoked: true, binding_id: bindingId }; }); }
+async function updateBadge() { const snapshot = await coordinator.snapshot(); const count = snapshot.queue.filter(item => !['cancelled', 'failed'].includes(item.delivery_state)).length; const badge = browserApi.action || browserApi.browserAction; if (badge?.setBadgeText) await badge.setBadgeText({ text: count ? String(Math.min(99, count)) : '' }); if (badge?.setBadgeBackgroundColor) await badge.setBadgeBackgroundColor({ color: '#b3261e' }); return count; }
+async function notifyCompletion() { if (!browserApi.notifications?.create) return; await browserApi.notifications.create(`easy-mcp-${Date.now()}`, { type: 'basic', iconUrl: browserApi.runtime.getURL('icon.svg'), title: 'Easy MCP completion available', message: 'A completion notification is ready. Open Easy MCP to review or copy it.' }).catch(() => {}); }
+async function pollBindings() {
+  if (pollFlight) return pollFlight; pollFlight = serializeBindingWork(async () => {
+  const [bindingSnapshot, credentialRecords] = await Promise.all([coordinator.snapshot(), credentialStore.all()]); const credentials = Object.fromEntries(credentialRecords.map(record => [record.binding_id, record]));
+  for (const binding of bindingSnapshot.bindings) {
+    const credential = credentials[binding.binding_id]; if (!credential) continue;
+    const retry = retryState.get(binding.binding_id); if (retry && retry.next > Date.now()) continue;
+    try { const snapshot = await coordinator.snapshot(); const bound = snapshot.bindings.find(item => item.binding_id === binding.binding_id); const cursor = Number.isSafeInteger(snapshot.cursorByBinding?.[binding.binding_id]) ? snapshot.cursorByBinding[binding.binding_id] : 0; const feed = await core.fetchCompletionPage({ origin: credential.origin, token: credential.token, afterCursor: cursor }); const latest = await coordinator.snapshot(); const current = latest.bindings.find(item => item.binding_id === binding.binding_id); if (!bound || !current || bound.revision !== current.revision || bound.server_key !== current.server_key || current.status === 'revoked') continue; const result = await coordinator.ingest(binding.binding_id, feed); await coordinator.setHealth(binding.binding_id, { state: feed.replay_gap ? 'replay_gap' : 'online', last_success: new Date().toISOString(), error: null }); retryState.delete(binding.binding_id); await updateBadge(); if (result.events_added) await notifyCompletion(); }
+    catch (error) { const attempts = Math.min(6, (retry?.attempts || 0) + 1); retryState.set(binding.binding_id, { attempts, next: Date.now() + Math.min(15 * 60 * 1000, 1000 * (2 ** attempts) + Math.floor(Math.random() * 1000)) }); await coordinator.setHealth(binding.binding_id, { state: error.code === 'AUTHORIZATION_REJECTED' ? 'authorization_rejected' : 'disconnected', last_error: error.code === 'AUTHORIZATION_REJECTED' ? 'Observer authorization rejected; verify or revoke the binding' : 'Observer transport unavailable' }); }
+  }
+  }); try { return await pollFlight; } finally { pollFlight = null; }
+}
+browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => { handleMessage(message, sender).then(result => sendResponse({ ok: true, result })).catch(error => sendResponse({ ok: false, error: error.message })); return true; });
+browserApi.alarms?.onAlarm.addListener(async alarm => { if (alarm.name !== 'easy-mcp-poll') return; await pollBindings(); });
+browserApi.runtime.onInstalled?.addListener(() => { browserApi.alarms?.create('easy-mcp-poll', { periodInMinutes: 1 }); updateBadge(); });
+browserApi.runtime.onStartup?.addListener(() => { browserApi.alarms?.create('easy-mcp-poll', { periodInMinutes: 1 }); updateBadge(); });
