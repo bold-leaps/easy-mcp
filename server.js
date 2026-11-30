@@ -232,6 +232,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && url.pathname === '/api/browser-observer/options') {
+      if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 200, { enabled: false, configured: state.browserCompletionFeedEnabled === true, server_id: state.browserServerId || null, workspace_id: browserFeed.workspaceId(state.projectRoot), project_root: state.projectRoot, enabled_agents: [], tasks: [], subscriptions: [] });
       const targets = [];
       for (const agentId of state.enabledAgents || []) {
         try { targets.push(ZELLIJ.authorizationTarget(agentId, state.enabledAgents)); } catch {}
@@ -245,6 +246,7 @@ const server = http.createServer(async (req, res) => {
         configured: state.browserCompletionFeedEnabled === true,
         server_id: state.browserServerId || null,
         workspace_id: browserFeed.workspaceId(state.projectRoot),
+        project_root: state.projectRoot,
         enabled_agents: targets,
         tasks,
         subscriptions: browserFeed.listSubscriptions()
@@ -348,6 +350,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/browser-observer/provision') {
       try {
+        res.setHeader('Cache-Control', 'no-store');
         const body = JSON.parse(await readBody(req) || '{}');
         return sendJson(res, 200, browserFeed.provision({ state, projectRoot: state.projectRoot, scope: body.scope || {}, validateTarget: binding => ZELLIJ.authorizationTarget(binding.agent_id, state.enabledAgents) }));
       } catch (err) { return sendJson(res, ['browser_completion_feed_unavailable', 'browser_observer_capacity', 'browser_observer_target_validation_unavailable'].includes(err.message) ? 503 : 400, { success: false, error: err.message }); }

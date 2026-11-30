@@ -850,7 +850,14 @@ async function refreshBrowserObserver(){
       ((d.tasks || []).length ? d.tasks.map((t, i) => '<label style="display:block;margin-top:6px;"><input type="checkbox" data-observer-task="' + i + '"> <code>' + esc(t.task_id) + '</code> · ' + esc(t.state) + '</label>').join('') : '<div class="t-desc" style="margin-top:6px;">No retained structured tasks.</div>');
     choices.dataset.options = JSON.stringify(d);
     choices.dataset.project = window.__easyMcpProject || '';
-    document.getElementById('browserObserverSubscriptions').innerHTML = '<div style="font-weight:600;">Subscriptions</div>' + ((d.subscriptions || []).filter(s => !s.revoked_at).map(s => '<div style="margin-top:6px;"><code>' + esc(s.subscription_id) + '</code> <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="revokeBrowserObserver(' + JSON.stringify(s.subscription_id) + ')">Revoke</button></div>').join('') || '<div class="t-desc" style="margin-top:6px;">None.</div>');
+    document.getElementById('browserObserverSubscriptions').innerHTML = '<div style="font-weight:600;">Subscriptions</div>' + ((d.subscriptions || []).filter(s => !s.revoked_at).map(s => '<div style="margin-top:6px;"><code>' + esc(s.subscription_id) + '</code> <button class="btn" style="padding:3px 8px;font-size:11px;" data-observer-revoke="' + esc(s.subscription_id) + '">Revoke</button></div>').join('') || '<div class="t-desc" style="margin-top:6px;">None.</div>');
+    document.querySelectorAll('[data-observer-revoke]').forEach(button => button.addEventListener('click', () => revokeBrowserObserver(button.dataset.observerRevoke)));
+    document.querySelectorAll('[data-observer-dismiss]').forEach(button => button.addEventListener('click', clearBrowserObserverToken));
+    document.querySelectorAll('[data-observer-agent], [data-observer-task]').forEach(input => input.addEventListener('change', () => {
+      if (!input.checked) return;
+      const selector = input.dataset.observerAgent !== undefined ? '[data-observer-task]' : '[data-observer-agent]';
+      document.querySelectorAll(selector).forEach(other => { other.checked = false; });
+    }));
   } catch (e) { status.textContent = 'UNAVAILABLE'; provision.disabled = true; }
 }
 
@@ -862,16 +869,23 @@ async function provisionBrowserObserver(){
   const agentBindings = agentInputs.filter(input => input.checked).map(input => d.enabled_agents[Number(input.dataset.observerAgent)]);
   const taskIds = taskInputs.filter(input => input.checked).map(input => d.tasks[Number(input.dataset.observerTask)].task_id);
   if (!agentBindings.length && !taskIds.length) return;
-  const scope = { server_id: d.server_id, workspace_id: d.workspace_id, project_root: window.__easyMcpProject, task_ids: taskIds, agent_bindings: agentBindings };
+  if (window.__easyMcpProject !== d.project_root) { clearBrowserObserverToken(); refreshBrowserObserver(); return; }
+  const scope = { server_id: d.server_id, workspace_id: d.workspace_id, project_root: d.project_root, task_ids: taskIds, agent_bindings: agentBindings };
   const result = document.getElementById('browserObserverResult');
   try {
     const res = await fetch('/api/browser-observer/provision' + q, { method:'POST', headers:{'Content-Type':'application/json','X-Easy-Mcp-Admin':ADMIN}, body:JSON.stringify({ scope }) });
     const out = await res.json();
     if (!res.ok) throw new Error(out.error || 'Provisioning failed');
     result.style.display = 'block';
-    result.innerHTML = '<div style="color:var(--ok);font-weight:600;">Created. Save this token now; it will not be shown again.</div><div class="t-desc" style="margin-top:6px;">Server: <code>' + esc(out.server_id) + '</code> · Workspace: <code>' + esc(out.workspace_id) + '</code> · Subscription: <code>' + esc(out.subscription_id) + '</code></div><textarea readonly style="width:100%;margin-top:8px;min-height:54px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);padding:8px;">' + esc(out.observer_token) + '</textarea>';
+    result.innerHTML = '<div style="color:var(--ok);font-weight:600;">Created. Save this token now; it will not be shown again.</div><div class="t-desc" style="margin-top:6px;">Server: <code>' + esc(out.server_id) + '</code> · Workspace: <code>' + esc(out.workspace_id) + '</code> · Subscription: <code>' + esc(out.subscription_id) + '</code></div><textarea readonly style="width:100%;margin-top:8px;min-height:54px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);padding:8px;">' + esc(out.observer_token) + '</textarea><button class="btn" style="margin-top:8px;padding:4px 10px;font-size:11px;" data-observer-dismiss>Dismiss token</button>';
     refreshBrowserObserver();
   } catch (e) { result.style.display='block'; result.textContent = e.message; }
+}
+
+function clearBrowserObserverToken(){
+  const result = document.getElementById('browserObserverResult');
+  result.textContent = '';
+  result.style.display = 'none';
 }
 
 async function revokeBrowserObserver(subscriptionId){
@@ -964,6 +978,7 @@ async function tick(){
     const previousProject = window.__easyMcpProject;
     window.__easyMcpProject = d.project;
     if (previousProject !== d.project || document.getElementById('browserObserverChoices').dataset.project !== d.project) {
+      clearBrowserObserverToken();
       refreshBrowserObserver();
     } else if (!document.getElementById('browserObserverChoices').dataset.options) refreshBrowserObserver();
 

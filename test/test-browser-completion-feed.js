@@ -56,7 +56,7 @@ test('synthetic validated task result produces scoped durable event and replay g
 function request(port, route, { method = 'GET', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ hostname: '127.0.0.1', port, path: route, method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers } }, res => {
-    let text = ''; res.on('data', chunk => { text += chunk; }); res.on('end', () => resolve({ status: res.statusCode, body: text ? (String(res.headers['content-type'] || '').includes('application/json') ? JSON.parse(text) : text) : null }));
+    let text = ''; res.on('data', chunk => { text += chunk; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: text ? (String(res.headers['content-type'] || '').includes('application/json') ? JSON.parse(text) : text) : null }));
     });
     req.on('error', reject); if (body) req.end(JSON.stringify(body)); else req.end();
   });
@@ -70,9 +70,12 @@ test('HTTP observer authorization and replay contract are explicit', async () =>
   await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('server start timeout')), 5000); server.stdout.on('data', data => { if (data.toString().includes('Easy MCP server on')) { clearTimeout(timer); resolve(); } }); server.on('error', reject); });
   try {
     const taskId = '22222222-2222-4222-8222-222222222222';
+    const httpTaskRoot = path.join(httpStorage, 'tasks'); fs.mkdirSync(httpTaskRoot, { recursive: true });
+    fs.writeFileSync(path.join(httpTaskRoot, 'registry.json'), JSON.stringify([{ task_id: taskId, request_id: 'http-request', agent_id: 'http-agent', project_root: fs.realpathSync(project), result_path: path.join(httpTaskRoot, `${taskId}.json`), created_ms: Date.now(), state: 'submitted', accepted: null, snapshots: [], verification: null }]));
     const scope = { server_id: 'fixture-http-server', workspace_id: feed.workspaceId(project), project_root: fs.realpathSync(project), task_ids: [taskId] };
     const provision = await request(port, '/api/browser-observer/provision', { method: 'POST', headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' }, body: { scope } });
     assert.equal(provision.status, 200);
+    assert.equal(provision.headers['cache-control'], 'no-store');
     const token = provision.body.observer_token;
     const unauthorized = await request(port, '/browser/completions?after_cursor=0', { headers: { Authorization: 'Bearer wrong-token' } });
     assert.equal(unauthorized.status, 401);
@@ -80,9 +83,15 @@ test('HTTP observer authorization and replay contract are explicit', async () =>
     assert.equal(empty.status, 200);
     assert.equal(empty.body.protocol_version, 1);
     assert.equal(empty.body.replay_gap, false);
+    const invalidLimit = await request(port, '/browser/completions?after_cursor=0&limit=0', { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(invalidLimit.status, 400);
+    assert.equal(invalidLimit.body.error, 'browser_observer_invalid_limit');
     const dashboard = await request(port, '/', { headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' } });
     assert.equal(dashboard.status, 200);
     assert.match(String(dashboard.body), /Browser Completion Observer/);
+    const dashboardSource = fs.readFileSync(path.join(__dirname, '..', 'lib', 'dashboard.html'), 'utf8');
+    assert.match(dashboardSource, /data-observer-revoke/);
+    assert.match(dashboardSource, /addEventListener\('click', \(\) => revokeBrowserObserver/);
     const options = await request(port, '/api/browser-observer/options', { headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' } });
     assert.equal(options.status, 200);
     assert.equal(Object.prototype.hasOwnProperty.call(options.body, 'observer_token'), false);
@@ -111,11 +120,12 @@ test('durable emission authority prevents repeats after eviction and reload', ()
     events.push({ event_id: `completion-${String(i + 1).padStart(24, '0')}`, cursor: i + 1, subscription_scope: { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root }, task_id: taskId, agent_id: `tab:${i + 1}/pane:1`, outcome: 'completed', event_kind: 'completion', server_observed_at: new Date().toISOString(), verification_status: 'unverified', revision });
     emissions.push({ task_id: taskId, identity: { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root }, terminal_revision: revision, verification_status: 'unverified', last_cursor: i + 1 });
   }
+  fs.writeFileSync(path.join(storage, 'tasks', 'registry.json'), JSON.stringify(ids.slice(5, 100).map(taskId => ({ task_id: taskId, request_id: taskId, agent_id: 'agent', project_root: root, result_path: path.join(storage, 'tasks', `${taskId}.json`), created_ms: Date.now(), state: 'completed', accepted: { result_contract_version: 2, task_id: taskId, state: 'completed', summary: 'capacity fixture', artifacts: [] }, snapshots: [], verification: null }))));
   fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 502, retained_from_cursor: 2, identity: { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root }, events: events.slice(-500), emissions }));
   fs.rmSync(feed.CREDENTIALS_FILE, { force: true });
   const state = { browserCompletionFeedEnabled: true, browserServerId: 'many-server' };
   const subscriptions = [];
-  const scope = { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: ids.slice(0, 100) };
+  const scope = { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: ids.slice(5, 100) };
   const provisioned = feed.provision({ state, projectRoot: project, scope });
   subscriptions.push({ principal: feed.authenticate(provisioned.observer_token, state), project });
   assert.throws(() => feed.poll({ state, principal: subscriptions[0].principal, projectRoot: project, afterCursor: 0 }), /browser_completion_feed_capacity/);
@@ -132,6 +142,7 @@ test('pagination advances only through matching events and empty pages do not sk
   const otherId = '44444444-4444-4444-8444-444444444444';
   const events = [];
   for (let cursor = 1; cursor <= 100; cursor += 1) events.push({ event_id: `completion-${cursor}`, cursor, subscription_scope: { server_id: 'page-server', workspace_id: feed.workspaceId(project), project_root: root }, task_id: cursor % 2 === 0 ? matchingId : otherId, agent_id: 'agent', outcome: 'completed', event_kind: 'completion', server_observed_at: new Date().toISOString(), verification_status: 'unverified', revision: `r-${cursor}` });
+  fs.writeFileSync(path.join(storage, 'tasks', 'registry.json'), JSON.stringify([matchingId, otherId, '55555555-5555-4555-8555-555555555555'].map(taskId => ({ task_id: taskId, request_id: taskId, agent_id: 'agent', project_root: root, result_path: path.join(storage, 'tasks', `${taskId}.json`), created_ms: Date.now(), state: 'submitted', accepted: null, snapshots: [], verification: null }))));
   fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 101, retained_from_cursor: 1, identity: { server_id: 'page-server', workspace_id: feed.workspaceId(project), project_root: root }, events, emissions: [] }));
   const state = { browserCompletionFeedEnabled: true, browserServerId: 'page-server' };
   const provisioned = feed.provision({ state, projectRoot: project, scope: { server_id: 'page-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: [matchingId] } });
@@ -169,8 +180,37 @@ test('future monitoring requires exact server-owned target continuity', () => {
   const state = { browserCompletionFeedEnabled: true, browserServerId: 'binding-server' };
   const scope = { server_id: 'binding-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: [], agent_bindings: [{ agent_id: 'agent-1', session_id: 'session-1', pane_identity: 'pane-1' }] };
   const provisioned = feed.provision({ state, projectRoot: project, scope, validateTarget: binding => ({ ...binding }) });
+  assert.throws(() => feed.provision({ state, projectRoot: project, scope: { ...scope, task_ids: [good] }, validateTarget: binding => ({ ...binding }) }), /browser_observer_scope_mismatch/);
+  assert.throws(() => feed.provision({ state, projectRoot: project, scope: { ...scope, task_ids: ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'], agent_bindings: null } }), /browser_observer_task_not_found/);
   const result = feed.poll({ state, principal: feed.authenticate(provisioned.observer_token, state), projectRoot: project, afterCursor: 0 });
   assert.deepEqual(result.events.map(event => event.task_id), [good]);
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('authority cap rejects an append atomically at the global limit', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-cap-'));
+  const root = fs.realpathSync(project);
+  const taskId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const secondTaskId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const identity = { server_id: 'cap-server', workspace_id: feed.workspaceId(project), project_root: root };
+  const emissions = [];
+  for (let i = 0; i < 99; i += 1) emissions.push({ task_id: `${String(i + 1).padStart(8, '0')}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`, identity, terminal_revision: `r-${i}`, verification_status: 'unverified', last_cursor: i + 1 });
+  fs.mkdirSync(path.join(storage, 'tasks'), { recursive: true });
+  const records = [taskId, secondTaskId].map((id, index) => {
+    const resultPath = path.join(storage, 'tasks', `${id}.json`);
+    const accepted = { result_contract_version: 2, task_id: id, state: 'completed', summary: `cap append ${index}`, artifacts: [] };
+    fs.writeFileSync(resultPath, JSON.stringify(accepted));
+    return { task_id: id, request_id: id, agent_id: 'cap-agent', project_root: root, result_path: resultPath, created_ms: Date.now() + index, state: 'completed', accepted, snapshots: [], verification: null };
+  });
+  fs.writeFileSync(path.join(storage, 'tasks', 'registry.json'), JSON.stringify(records));
+  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 101, retained_from_cursor: 1, events: [], emissions }));
+  const before = fs.readFileSync(feed.EVENTS_FILE, 'utf8');
+  const state = { browserCompletionFeedEnabled: true, browserServerId: 'cap-server' };
+  const provisioned = feed.provision({ state, projectRoot: project, scope: { ...identity, task_ids: [taskId, secondTaskId] } });
+  assert.throws(() => feed.poll({ state, principal: feed.authenticate(provisioned.observer_token, state), projectRoot: project, afterCursor: 0 }), /browser_completion_feed_capacity/);
+  assert.equal(fs.readFileSync(feed.EVENTS_FILE, 'utf8'), before);
+  fs.rmSync(feed.EVENTS_FILE, { force: true });
+  fs.rmSync(feed.CREDENTIALS_FILE, { force: true });
   fs.rmSync(project, { recursive: true, force: true });
 });
 
@@ -206,6 +246,7 @@ test('foreign workspace authority survives A to B to A polling', () => {
     { task_id: idA, identity: identityA, terminal_revision: 'revision-1', verification_status: 'unverified', last_cursor: 1 },
     { task_id: idB, identity: identityB, terminal_revision: 'revision-2', verification_status: 'unverified', last_cursor: 2 }
   ] }));
+  fs.writeFileSync(path.join(storage, 'tasks', 'registry.json'), JSON.stringify([idA, idB].map((taskId, index) => ({ task_id: taskId, request_id: taskId, agent_id: `agent-${index}`, project_root: index === 0 ? rootA : rootB, result_path: path.join(storage, 'tasks', `${taskId}.json`), created_ms: Date.now(), state: 'submitted', accepted: null, snapshots: [], verification: null }))));
   const state = { browserCompletionFeedEnabled: true, browserServerId: 'multi-server' };
   const a = feed.provision({ state, projectRoot: projectA, scope: { ...identityA, task_ids: [idA] } });
   const b = feed.provision({ state, projectRoot: projectB, scope: { ...identityB, task_ids: [idB] } });
