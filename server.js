@@ -149,7 +149,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, feed);
       } catch (err) {
         const status = err.message === 'browser_observer_scope_mismatch' ? 403 : ['browser_observer_invalid_cursor', 'browser_observer_cursor_ahead'].includes(err.message) ? 400 : 503;
-        return sendJson(res, status, { error: status === 403 ? 'browser_observer_scope_mismatch' : status === 400 ? err.message : 'browser_completion_feed_unavailable' });
+        return sendJson(res, status, { error: status === 403 ? 'browser_observer_scope_mismatch' : status === 400 ? err.message : err.message === 'browser_completion_feed_capacity' ? err.message : 'browser_completion_feed_unavailable' });
       }
     }
 
@@ -329,7 +329,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const body = JSON.parse(await readBody(req) || '{}');
         return sendJson(res, 200, browserFeed.provision({ state, projectRoot: state.projectRoot, scope: body.scope || {} }));
-      } catch (err) { return sendJson(res, err.message === 'browser_completion_feed_unavailable' ? 503 : 400, { success: false, error: err.message }); }
+      } catch (err) { return sendJson(res, ['browser_completion_feed_unavailable', 'browser_observer_capacity'].includes(err.message) ? 503 : 400, { success: false, error: err.message }); }
     }
 
     if (req.method === 'POST' && url.pathname === '/api/browser-observer/revoke') {

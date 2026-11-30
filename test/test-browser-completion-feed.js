@@ -108,13 +108,58 @@ test('durable emission authority prevents repeats after eviction and reload', ()
   const scope = { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: ids.slice(0, 100) };
   const provisioned = feed.provision({ state, projectRoot: project, scope });
   subscriptions.push({ principal: feed.authenticate(provisioned.observer_token, state), project });
-  const first = feed.poll({ state, principal: subscriptions[0].principal, projectRoot: project, afterCursor: 0 });
-  assert.equal(first.replay_gap, true);
-  assert.equal(first.events.some(event => event.task_id === ids[0]), false);
+  assert.throws(() => feed.poll({ state, principal: subscriptions[0].principal, projectRoot: project, afterCursor: 0 }), /browser_completion_feed_capacity/);
   delete require.cache[require.resolve('../lib/browser-completion-feed')];
   const reloaded = require('../lib/browser-completion-feed');
-  const afterRestart = reloaded.poll({ state, principal: subscriptions[0].principal, projectRoot: project, afterCursor: 0 });
-  assert.equal(afterRestart.events.some(event => event.task_id === ids[0]), false);
-  assert.equal(afterRestart.next_cursor, first.next_cursor);
+  assert.throws(() => reloaded.poll({ state, principal: subscriptions[0].principal, projectRoot: project, afterCursor: 0 }), /browser_completion_feed_capacity/);
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('pagination advances only through matching events and empty pages do not skip', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-pagination-'));
+  const root = fs.realpathSync(project);
+  const matchingId = '33333333-3333-4333-8333-333333333333';
+  const otherId = '44444444-4444-4444-8444-444444444444';
+  const events = [];
+  for (let cursor = 1; cursor <= 100; cursor += 1) events.push({ event_id: `completion-${cursor}`, cursor, subscription_scope: { server_id: 'page-server', workspace_id: feed.workspaceId(project), project_root: root }, task_id: cursor % 2 === 0 ? matchingId : otherId, agent_id: 'agent', outcome: 'completed', event_kind: 'completion', server_observed_at: new Date().toISOString(), verification_status: 'unverified', revision: `r-${cursor}` });
+  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 101, retained_from_cursor: 1, events, emissions: [] }));
+  const state = { browserCompletionFeedEnabled: true, browserServerId: 'page-server' };
+  const provisioned = feed.provision({ state, projectRoot: project, scope: { server_id: 'page-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: [matchingId] } });
+  const principal = feed.authenticate(provisioned.observer_token, state);
+  const first = feed.poll({ state, principal, projectRoot: project, afterCursor: 0, limit: 10 });
+  assert.equal(first.events.length, 10);
+  assert.equal(first.events.at(-1).cursor, 20);
+  assert.equal(first.next_cursor, 20);
+  const second = feed.poll({ state, principal, projectRoot: project, afterCursor: first.next_cursor, limit: 50 });
+  assert.equal(second.events.at(-1).cursor, 100);
+  assert.equal(second.next_cursor, 100);
+  const emptyProvision = feed.provision({ state, projectRoot: project, scope: { server_id: 'page-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: ['55555555-5555-4555-8555-555555555555'] } });
+  const empty = feed.poll({ state, principal: feed.authenticate(emptyProvision.observer_token, state), projectRoot: project, afterCursor: 0 });
+  assert.equal(empty.events.length, 0);
+  assert.equal(empty.next_cursor, 0);
+  fs.writeFileSync(feed.EVENTS_FILE, '{not-json');
+  assert.throws(() => feed.poll({ state, principal, projectRoot: project, afterCursor: 0 }), /Unexpected token|JSON/);
+  fs.rmSync(feed.EVENTS_FILE, { force: true });
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('future monitoring requires exact server-owned target continuity', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-binding-'));
+  const root = fs.realpathSync(project);
+  const taskRoot = path.join(storage, 'tasks'); fs.mkdirSync(taskRoot, { recursive: true });
+  const good = '66666666-6666-4666-8666-666666666666';
+  const bad = '77777777-7777-4777-8777-777777777777';
+  const records = [good, bad].map((taskId, index) => {
+    const resultPath = path.join(taskRoot, `${taskId}.json`);
+    const accepted = { result_contract_version: 2, task_id: taskId, state: 'completed', summary: `fixture-${index}`, artifacts: [] };
+    fs.writeFileSync(resultPath, JSON.stringify(accepted));
+    return { task_id: taskId, request_id: `request-${index}`, agent_id: 'agent-1', project_root: root, result_path: resultPath, created_ms: Date.now() + index, state: 'completed', accepted, target: { session_id: 'session-1', pane_identity: index === 0 ? 'pane-1' : 'pane-replaced' }, snapshots: [], verification: null };
+  });
+  fs.writeFileSync(path.join(taskRoot, 'registry.json'), JSON.stringify(records));
+  const state = { browserCompletionFeedEnabled: true, browserServerId: 'binding-server' };
+  const scope = { server_id: 'binding-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: [], agent_bindings: [{ agent_id: 'agent-1', session_id: 'session-1', pane_identity: 'pane-1' }] };
+  const provisioned = feed.provision({ state, projectRoot: project, scope });
+  const result = feed.poll({ state, principal: feed.authenticate(provisioned.observer_token, state), projectRoot: project, afterCursor: 0 });
+  assert.deepEqual(result.events.map(event => event.task_id), [good]);
   fs.rmSync(project, { recursive: true, force: true });
 });

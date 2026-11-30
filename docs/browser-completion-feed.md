@@ -15,9 +15,12 @@ Human provisioning and revocation use the local admin routes:
 Provisioning returns the observer token once. It is never written to event
 records, URLs, logs, prompts, or page/content-script messages. A subscription
 is pinned to a nonempty server ID, canonical project root and derived workspace
-ID, and requires an explicit bounded task-ID allowlist (optional bounded agent
-IDs further narrow it). This milestone observes only exact approved task IDs;
-it does not monitor a pane or same-named replacement. The observer credential is read-only;
+ID. It requires either an explicit bounded task-ID allowlist or an explicit
+bounded `agent_bindings` allowlist containing the server-owned `agent_id`,
+`session_id`, and `pane_identity` returned for a verified target. A binding
+matches only future tasks whose submitted task record contains that exact
+target identity; it does not authorize an agent ID alone, a pane lookup, or a
+recycled pane. The observer credential is read-only;
 it cannot enable agents, submit tasks, access supervisor tools, or use the
 native event feed.
 
@@ -63,14 +66,22 @@ heartbeat/terminal availability and other non-result changes do not create an
 event. A durable per-task emission authority survives event eviction and
 restart, so repeated polling cannot recreate an older completion.
 
-The durable event store retains a bounded history with a global cursor
+The durable event store retains a bounded history with a global numeric cursor
 high-water and retention boundary. A cursor older than that boundary returns
-`replay_gap=true` even when the subscription has no matching retained event;
-`next_cursor` advances to the high-water so empty scopes do not loop. Cursor
-values must be nonnegative integers, and a server-ID/workspace mismatch is
-rejected. The client must show a gap explicitly rather than inventing
-notifications. Server restart preserves
+`replay_gap=true` even when the subscription has no matching retained event.
+When a page is full and matching events remain, `next_cursor` is the last
+delivered matching cursor; otherwise it is the global high-water. An empty
+matching page leaves `next_cursor` at the requested cursor, so unrelated
+events cannot be skipped. Cursor values must be nonnegative integers, and a
+server-ID/workspace mismatch is rejected. The client must show a gap explicitly
+rather than inventing notifications. Server restart preserves
 credentials and events under the private Easy MCP storage root. Revocation and
 scope mismatch fail closed. No live extension is installed or configured by
 this implementation; draft preparation and ChatGPT UI integration remain the
 separate browser workstream.
+
+The event envelope identity is the tuple `server_id`, `workspace_id`,
+`subscription_id`, and numeric `cursor`; each event additionally carries a
+stable `event_id`, strict UUID `task_id`, `event_kind`, and `revision`.
+Credential and emission registries fail closed at capacity; active credentials
+and retained task authority are never silently evicted.
