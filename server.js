@@ -91,7 +91,10 @@ const server = http.createServer(async (req, res) => {
     url.pathname = '/mcp';
   }
   const browserToken = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '';
-  const browserPrincipal = browserFeed.authenticate(browserToken, state);
+  const browserRoute = url.pathname === '/browser/completions' && req.method === 'GET';
+  const browserPrincipal = browserRoute ? browserFeed.authenticate(browserToken, state) : null;
+  const presentedBrowserPrincipal = browserToken ? browserFeed.authenticate(browserToken, state) : null;
+  if (presentedBrowserPrincipal && !browserRoute) return sendJson(res, 403, { error: 'browser_observer_endpoint_only' });
   let principal = browserPrincipal || coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
   if (principal && ['agent', 'observer'].includes(principal.role) && state.nativeAgentInterfacesSupported !== true) principal = null;
   if (principal?.role === 'agent' && principal.target) {
@@ -137,9 +140,17 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/browser/completions' && req.method === 'GET') {
+      res.setHeader('Cache-Control', 'no-store');
+      if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 503, { error: 'browser_completion_feed_unavailable' });
       if (!browserPrincipal) return sendJson(res, 401, { error: 'browser_observer_unauthorized' });
-      const feed = browserFeed.poll({ state, principal: browserPrincipal, projectRoot: state.projectRoot, afterCursor: Number(url.searchParams.get('after_cursor') || 0), limit: Number(url.searchParams.get('limit') || 50) });
-      return sendJson(res, 200, feed);
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const feed = browserFeed.poll({ state, principal: browserPrincipal, projectRoot: state.projectRoot, afterCursor: url.searchParams.get('after_cursor') ?? '0', limit: Number(url.searchParams.get('limit') || 50) });
+        return sendJson(res, 200, feed);
+      } catch (err) {
+        const status = err.message === 'browser_observer_scope_mismatch' ? 403 : ['browser_observer_invalid_cursor', 'browser_observer_cursor_ahead'].includes(err.message) ? 400 : 503;
+        return sendJson(res, status, { error: status === 403 ? 'browser_observer_scope_mismatch' : status === 400 ? err.message : 'browser_completion_feed_unavailable' });
+      }
     }
 
     const isAdminRoute = url.pathname === '/' || url.pathname === '/dashboard' || url.pathname.startsWith('/api/');

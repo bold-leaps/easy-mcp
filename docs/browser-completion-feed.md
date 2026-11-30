@@ -9,13 +9,15 @@ The capability is off unless `EASY_MCP_ENABLE_BROWSER_COMPLETION_FEED=1` is
 explicitly supplied and a pinned `EASY_MCP_BROWSER_SERVER_ID` is configured.
 Human provisioning and revocation use the local admin routes:
 
-- `POST /api/browser-observer/provision` with an optional scope object;
+- `POST /api/browser-observer/provision` with an explicit scope object;
 - `POST /api/browser-observer/revoke` with `subscription_id`.
 
 Provisioning returns the observer token once. It is never written to event
 records, URLs, logs, prompts, or page/content-script messages. A subscription
-is pinned to the server ID, canonical project root and derived workspace ID,
-with optional task and agent allowlists. The observer credential is read-only;
+is pinned to a nonempty server ID, canonical project root and derived workspace
+ID, and requires an explicit bounded task-ID allowlist (optional bounded agent
+IDs further narrow it). This milestone observes only exact approved task IDs;
+it does not monitor a pane or same-named replacement. The observer credential is read-only;
 it cannot enable agents, submit tasks, access supervisor tools, or use the
 native event feed.
 
@@ -36,6 +38,7 @@ native event feed.
     "task_id": "…",
     "agent_id": "tab:…/pane:…",
     "outcome": "completed",
+    "event_kind": "completion",
     "server_observed_at": "…",
     "verification_status": "unverified",
     "revision": "…"
@@ -53,11 +56,20 @@ by `agent-tasks`; pane capture, idle state, atime, prompts and summaries never
 create an event. Supervisor verification is reported separately as
 `verification_status`, and is never inferred from the task outcome. Invalid,
 missing, legacy-orphan or nonterminal results are withheld. Corrected accepted
-results receive a new bounded revision event; duplicate polling does not.
+results receive one `event_kind=correction` revision event. A verification-only
+change receives `event_kind=verification_update` with the same completion
+revision; it does not create another “done” completion. Observed timestamps,
+heartbeat/terminal availability and other non-result changes do not create an
+event. A durable per-task emission authority survives event eviction and
+restart, so repeated polling cannot recreate an older completion.
 
-The durable event store retains a bounded history. A cursor older than the
-retained scoped history returns `replay_gap=true`; the client must show that
-loss explicitly rather than inventing notifications. Server restart preserves
+The durable event store retains a bounded history with a global cursor
+high-water and retention boundary. A cursor older than that boundary returns
+`replay_gap=true` even when the subscription has no matching retained event;
+`next_cursor` advances to the high-water so empty scopes do not loop. Cursor
+values must be nonnegative integers, and a server-ID/workspace mismatch is
+rejected. The client must show a gap explicitly rather than inventing
+notifications. Server restart preserves
 credentials and events under the private Easy MCP storage root. Revocation and
 scope mismatch fail closed. No live extension is installed or configured by
 this implementation; draft preparation and ChatGPT UI integration remain the

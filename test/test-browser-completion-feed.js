@@ -11,6 +11,7 @@ const { spawn } = require('child_process');
 const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-feed-'));
 process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
 const feed = require('../lib/browser-completion-feed');
+const { correctTaskResult, verifyTask } = require('../lib/agent-tasks');
 
 test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
 
@@ -22,14 +23,25 @@ test('synthetic validated task result produces scoped durable event and replay g
   fs.writeFileSync(resultPath, JSON.stringify({ result_contract_version: 2, task_id: taskId, state: 'completed', summary: 'secret summary must not escape', artifacts: [] }));
   fs.writeFileSync(path.join(taskRoot, 'registry.json'), JSON.stringify([{ task_id: taskId, request_id: 'request', agent_id: 'tab:1/pane:2', project_root: fs.realpathSync(project), result_path: resultPath, created_ms: Date.now(), state: 'submitted', accepted: null, snapshots: [], verification: null }]));
   const state = { browserCompletionFeedEnabled: true, browserServerId: 'fixture-server' };
-  const provisioned = feed.provision({ state, projectRoot: project, scope: {} });
+  const scope = { server_id: 'fixture-server', workspace_id: feed.workspaceId(project), project_root: fs.realpathSync(project), task_ids: [taskId] };
+  const provisioned = feed.provision({ state, projectRoot: project, scope });
   const principal = feed.authenticate(provisioned.observer_token, state);
   const first = feed.poll({ state, principal, projectRoot: project, afterCursor: 0 });
   assert.equal(first.events.length, 1);
   assert.equal(first.events[0].outcome, 'completed');
   assert.equal(Object.prototype.hasOwnProperty.call(first.events[0], 'summary'), false);
   assert.equal(feed.poll({ state, principal, projectRoot: project, afterCursor: first.next_cursor }).events.length, 0);
-  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 600, events: [{ ...first.events[0], cursor: 500 }] }));
+  fs.writeFileSync(resultPath, JSON.stringify({ result_contract_version: 2, task_id: taskId, state: 'completed', summary: 'corrected fixture summary', artifacts: [] }));
+  correctTaskResult(taskId, project, ['tab:1/pane:2'], null);
+  const correction = feed.poll({ state, principal, projectRoot: project, afterCursor: first.next_cursor });
+  assert.equal(correction.events.length, 1);
+  assert.equal(correction.events[0].event_kind, 'correction');
+  verifyTask(taskId, project, ['tab:1/pane:2'], null, { outcome: 'verified', evidence: 'synthetic fixture verification' });
+  const verification = feed.poll({ state, principal, projectRoot: project, afterCursor: correction.next_cursor });
+  assert.equal(verification.events.length, 1);
+  assert.equal(verification.events[0].event_kind, 'verification_update');
+  assert.equal(verification.events[0].revision, correction.events[0].revision);
+  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 501, retained_from_cursor: 500, emissions: [{ task_id: taskId, terminal_revision: first.events[0].revision, verification_status: 'unverified', last_cursor: 500 }], events: [{ ...first.events[0], cursor: 500, subscription_scope: { server_id: 'fixture-server', workspace_id: feed.workspaceId(project), project_root: fs.realpathSync(project) } }] }));
   const gap = feed.poll({ state, principal, projectRoot: project, afterCursor: 1 });
   assert.equal(gap.replay_gap, true);
   feed.revoke({ state, subscriptionId: provisioned.subscription_id });
@@ -53,7 +65,9 @@ test('HTTP observer authorization and replay contract are explicit', async () =>
   const server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env: { ...process.env, EASY_MCP_PORT: String(port), EASY_MCP_TOKEN: 'fixture-master-token', EASY_MCP_ADMIN_SECRET: 'fixture-admin-secret', EASY_MCP_PROJECT: project, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: httpStorage, EASY_MCP_ENABLE_BROWSER_COMPLETION_FEED: '1', EASY_MCP_BROWSER_SERVER_ID: 'fixture-http-server' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('server start timeout')), 5000); server.stdout.on('data', data => { if (data.toString().includes('Easy MCP server on')) { clearTimeout(timer); resolve(); } }); server.on('error', reject); });
   try {
-    const provision = await request(port, '/api/browser-observer/provision', { method: 'POST', headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' }, body: { scope: {} } });
+    const taskId = '22222222-2222-4222-8222-222222222222';
+    const scope = { server_id: 'fixture-http-server', workspace_id: feed.workspaceId(project), project_root: fs.realpathSync(project), task_ids: [taskId] };
+    const provision = await request(port, '/api/browser-observer/provision', { method: 'POST', headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' }, body: { scope } });
     assert.equal(provision.status, 200);
     const token = provision.body.observer_token;
     const unauthorized = await request(port, '/browser/completions?after_cursor=0', { headers: { Authorization: 'Bearer wrong-token' } });
@@ -62,9 +76,45 @@ test('HTTP observer authorization and replay contract are explicit', async () =>
     assert.equal(empty.status, 200);
     assert.equal(empty.body.protocol_version, 1);
     assert.equal(empty.body.replay_gap, false);
+    for (const [route, method, body] of [['/mcp', 'POST', {}], ['/sse', 'GET', null], ['/messages', 'POST', {}], ['/call', 'POST', { name: 'ping', arguments: {} }], ['/api/browser-observer/provision', 'POST', { scope }], ['/oauth/token', 'POST', {}]]) {
+      const blocked = await request(port, route, { method, headers: { Authorization: `Bearer ${token}`, ...(route.startsWith('/api/') ? { 'X-Easy-Mcp-Admin': 'not-the-admin' } : {}) }, body });
+      assert.equal(blocked.status, 403, `${method} ${route} accepted browser credential`);
+      assert.equal(blocked.body.error, 'browser_observer_endpoint_only');
+    }
     const revoked = await request(port, '/api/browser-observer/revoke', { method: 'POST', headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' }, body: { subscription_id: provision.body.subscription_id } });
     assert.equal(revoked.status, 200);
     const afterRevoke = await request(port, '/browser/completions?after_cursor=0', { headers: { Authorization: `Bearer ${token}` } });
     assert.equal(afterRevoke.status, 401);
   } finally { server.kill('SIGTERM'); fs.rmSync(project, { recursive: true, force: true }); fs.rmSync(httpStorage, { recursive: true, force: true }); }
+});
+
+test('durable emission authority prevents repeats after eviction and reload', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-many-'));
+  const root = fs.realpathSync(project);
+  const ids = [];
+  const events = [];
+  const emissions = [];
+  for (let i = 0; i < 501; i += 1) {
+    const taskId = `${String(i + 1).padStart(8, '0')}-1111-4111-8111-111111111111`;
+    ids.push(taskId);
+    const revision = `revision-${i}`;
+    events.push({ event_id: `completion-${String(i + 1).padStart(24, '0')}`, cursor: i + 1, subscription_scope: { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root }, task_id: taskId, agent_id: `tab:${i + 1}/pane:1`, outcome: 'completed', event_kind: 'completion', server_observed_at: new Date().toISOString(), verification_status: 'unverified', revision });
+    emissions.push({ task_id: taskId, terminal_revision: revision, verification_status: 'unverified', last_cursor: i + 1 });
+  }
+  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 502, retained_from_cursor: 2, events: events.slice(-500), emissions }));
+  fs.rmSync(feed.CREDENTIALS_FILE, { force: true });
+  const state = { browserCompletionFeedEnabled: true, browserServerId: 'many-server' };
+  const subscriptions = [];
+  const scope = { server_id: 'many-server', workspace_id: feed.workspaceId(project), project_root: root, task_ids: ids.slice(0, 100) };
+  const provisioned = feed.provision({ state, projectRoot: project, scope });
+  subscriptions.push({ principal: feed.authenticate(provisioned.observer_token, state), project });
+  const first = feed.poll({ state, principal: subscriptions[0].principal, projectRoot: project, afterCursor: 0 });
+  assert.equal(first.replay_gap, true);
+  assert.equal(first.events.some(event => event.task_id === ids[0]), false);
+  delete require.cache[require.resolve('../lib/browser-completion-feed')];
+  const reloaded = require('../lib/browser-completion-feed');
+  const afterRestart = reloaded.poll({ state, principal: subscriptions[0].principal, projectRoot: project, afterCursor: 0 });
+  assert.equal(afterRestart.events.some(event => event.task_id === ids[0]), false);
+  assert.equal(afterRestart.next_cursor, first.next_cursor);
+  fs.rmSync(project, { recursive: true, force: true });
 });
