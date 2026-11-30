@@ -8,6 +8,10 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
+const TEST_STORAGE = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-storage-test-'));
+process.env.EASY_MCP_AGENT_STORAGE_DIR = TEST_STORAGE;
+test.after(() => fs.rmSync(TEST_STORAGE, { recursive: true, force: true }));
+
 const { createZellijController, parsePanes, stripAnsi, statusResult } = require('../lib/zellij');
 const { createTools, toolList } = require('../lib/tools');
 const { handleRpc } = require('../lib/mcp');
@@ -359,6 +363,24 @@ test('zellij: safe delivery lifecycle refuses busy panes and detects replacement
     assert.ok(calls.some(args => args.some(value => String(value).includes('imperative instructions'))));
     const status = controller.getDeliveryStatus(sent.request_id);
     assert.strictEqual(status.delivery_state, 'submitted');
+    const callsBeforeReplay = calls.length;
+    const replay = await controller.sendMessage(agentId, [agentId], 'do the task', {
+      correlation_key: 'delivery-replay-test',
+      project_root: '/tmp/project'
+    });
+    assert.strictEqual(replay.delivery_state, 'submitted');
+    const callsAfterFirstCorrelatedSend = calls.length;
+    const second = await controller.sendMessage(agentId, [agentId], 'do the task', {
+      correlation_key: 'delivery-replay-test',
+      project_root: '/tmp/project'
+    });
+    assert.strictEqual(second.request_id, replay.request_id);
+    assert.strictEqual(calls.length, callsAfterFirstCorrelatedSend);
+    assert.ok(callsAfterFirstCorrelatedSend > callsBeforeReplay);
+    await assert.rejects(() => controller.sendMessage(agentId, [agentId], 'different task', {
+      correlation_key: 'delivery-replay-test',
+      project_root: '/tmp/project'
+    }), /different payload/);
     panes = paneJson.replace('{"id":1,', '{"id":9,').replace('"title":"Codex"', '"title":"replacement"');
     const replaced = controller.getDeliveryStatus(sent.request_id);
     assert.strictEqual(replaced.delivery_state, 'target_replaced');
