@@ -8,7 +8,8 @@
  * Usage:
  *   node easy-mcp.js [project-folder] [--project DIR] [--port 9494] [--public-url URL] [--log-dir DIR] [--log-verbosity LEVEL] [--funnel] [--no-tunnel] [--no-open]
  *                    [--tui] [--read-only] [--enable-shell] [--token <token>]
- *                    [--dangerously-skip-jail]  (no folder jail: whole machine)
+ *                    [--keep-tunnel] [--tunnel-id ID] [--dangerously-skip-jail]
+ *                    [--list-tunnels] [--terminate-tunnel ID] [--terminate-all-tunnels]
  */
 'use strict';
 
@@ -28,6 +29,7 @@ const {
   killOldInstances
 } = require('./lib/launcher');
 const { startTui } = require('./lib/tui');
+const { listTunnels, findTunnel, terminateTunnel, terminateAllTunnels } = require('./lib/tunnel-registry');
 
 let VERSION = '0.0.0';
 try {
@@ -38,6 +40,19 @@ const args = process.argv.slice(2);
 function argValue(name, fallback) {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
+}
+
+if (args.includes('--list-tunnels')) {
+  console.log(JSON.stringify(listTunnels(), null, 2));
+  process.exit(0);
+}
+if (args.includes('--terminate-all-tunnels')) {
+  console.log(JSON.stringify(terminateAllTunnels(), null, 2));
+  process.exit(0);
+}
+if (args.includes('--terminate-tunnel')) {
+  console.log(JSON.stringify(terminateTunnel(argValue('--terminate-tunnel', '')), null, 2));
+  process.exit(0);
 }
 
 let PORT = Number(argValue('--port', '9494'));
@@ -67,6 +82,8 @@ function loadToken() {
 
 const TOKEN = loadToken();
 const NO_TUNNEL = args.includes('--no-tunnel');
+const TUNNEL_ID = argValue('--tunnel-id', process.env.EASY_MCP_TUNNEL_ID || '');
+const KEEP_TUNNEL = args.includes('--keep-tunnel') || process.env.EASY_MCP_KEEP_TUNNEL === '1' || Boolean(TUNNEL_ID);
 const PUBLIC_URL = argValue('--public-url', process.env.EASY_MCP_PUBLIC_URL || '').replace(/\/+$/, '');
 const LOG_DIR = argValue('--log-dir', process.env.EASY_MCP_LOG_DIR || '');
 const LOG_VERBOSITY = argValue('--log-verbosity', process.env.EASY_MCP_LOG_VERBOSITY || '');
@@ -78,9 +95,16 @@ const SKIP_JAIL = args.includes('--dangerously-skip-jail');
 const projectDir = path.resolve(argValue('--project', projectArg || process.env.EASY_MCP_PROJECT || (SKIP_JAIL ? path.parse(process.cwd()).root : process.cwd())));
 
 async function main() {
-  killOldInstances(PORT);
+  const configuredUrl = args.includes('--cloudflare') ? '' : PUBLIC_URL;
+  const knownTunnels = KEEP_TUNNEL ? listTunnels() : [];
+  const reusableTunnel = KEEP_TUNNEL
+    ? (findTunnel({ id: TUNNEL_ID || undefined, url: TUNNEL_ID ? undefined : configuredUrl || undefined }) || (!TUNNEL_ID && knownTunnels.length === 1 ? knownTunnels[0] : null))
+    : null;
+  const requestedUrl = reusableTunnel ? reusableTunnel.url : (KEEP_TUNNEL ? '' : configuredUrl);
+  if (reusableTunnel) PORT = reusableTunnel.port;
+  killOldInstances(PORT, { preserveTunnelPids: reusableTunnel ? [reusableTunnel.pid] : [] });
   await new Promise(r => setTimeout(r, 400));
-  PORT = await findFreePort(PORT);
+  if (!reusableTunnel) PORT = await findFreePort(PORT);
   if (!fs.existsSync(projectDir)) {
     console.error(`Project folder does not exist: ${projectDir}`);
     process.exit(1);
@@ -97,7 +121,9 @@ async function main() {
       EASY_MCP_PORT: String(PORT),
       EASY_MCP_TOKEN: TOKEN,
       EASY_MCP_PROJECT: projectDir,
-      ...(PUBLIC_URL ? { EASY_MCP_PUBLIC_URL: PUBLIC_URL } : {}),
+      EASY_MCP_PUBLIC_URL: reusableTunnel ? reusableTunnel.url : requestedUrl,
+      EASY_MCP_KEEP_TUNNEL: KEEP_TUNNEL ? '1' : '0',
+      EASY_MCP_TUNNEL_ID: reusableTunnel ? reusableTunnel.id : TUNNEL_ID,
       ...(LOG_DIR ? { EASY_MCP_LOG_DIR: LOG_DIR } : {}),
       ...(LOG_VERBOSITY ? { EASY_MCP_LOG_VERBOSITY: LOG_VERBOSITY } : {}),
       ...(TUNNEL_MODE ? { EASY_MCP_TUNNEL: TUNNEL_MODE } : {})

@@ -69,6 +69,9 @@ async function main() {
     if (logDir) serverArgs.push('--log-dir', logDir);
     const logVerbosity = argValue('--log-verbosity', process.env.EASY_MCP_LOG_VERBOSITY || '');
     if (logVerbosity) serverArgs.push('--log-verbosity', logVerbosity);
+    if (args.includes('--keep-tunnel') || process.env.EASY_MCP_KEEP_TUNNEL === '1') serverArgs.push('--keep-tunnel');
+    const tunnelId = argValue('--tunnel-id', process.env.EASY_MCP_TUNNEL_ID || '');
+    if (tunnelId) serverArgs.push('--tunnel-id', tunnelId);
     if (configuredProject) serverArgs.push('--project', configuredProject);
     if (args.includes('--read-only')) serverArgs.push('--read-only');
     if (args.includes('--enable-shell')) serverArgs.push('--enable-shell');

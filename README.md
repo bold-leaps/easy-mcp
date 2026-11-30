@@ -91,6 +91,7 @@ All file access is jailed to the project folder. Shell tools (`execute_command`,
 node easy-mcp.js [folder] [--project DIR] [--port 9494] [--public-url URL] [--no-tunnel] [--no-open]
                           [--read-only] [--enable-shell] [--token <token>]
                           [--log-dir DIR] [--log-verbosity error|warn|info|debug]
+                          [--keep-tunnel] [--tunnel-id ID]
 ```
 
 - `--read-only` — block file writes.
@@ -99,6 +100,9 @@ node easy-mcp.js [folder] [--project DIR] [--port 9494] [--public-url URL] [--no
 - `--no-tunnel` — local only, no public link.
 - `--project DIR` — select the project root explicitly. `EASY_MCP_PROJECT` provides the equivalent environment setting; the CLI option takes precedence. The existing positional folder argument remains supported.
 - `--public-url URL` — use an existing public MCP URL and do not start a new tunnel. The same setting can be provided as `EASY_MCP_PUBLIC_URL` in the environment or `.env`; the CLI option takes precedence. Full URLs such as `https://host.example/mcp/<token>` are supported.
+- `--keep-tunnel` — keep a newly created Cloudflare quick tunnel alive when Easy MCP exits. Its process and local port are registered so a later invocation can reuse it. `EASY_MCP_KEEP_TUNNEL=1` is equivalent.
+- `--tunnel-id ID` — select a registered kept tunnel to reuse. Use `node easy-mcp.js --list-tunnels` to find IDs.
+- `--list-tunnels`, `--terminate-tunnel ID`, `--terminate-all-tunnels` — inspect or terminate only tunnels managed by Easy MCP.
 - `--no-open` — don't open the browser.
 
 Supported environment variables are listed in [`.env.example`](.env.example). A local `.env` is loaded automatically and ignored by Git.
