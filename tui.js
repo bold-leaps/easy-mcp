@@ -26,7 +26,7 @@ function argValue(name, fallback) {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 }
 
-const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--admin-secret', ''), argValue('--public-url', '')].includes(a));
+const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--admin-secret', ''), argValue('--public-url', ''), argValue('--log-dir', ''), argValue('--log-verbosity', '')].includes(a));
 
 function checkServer(port) {
   return new Promise((resolve) => {
@@ -64,6 +64,10 @@ async function main() {
     const serverArgs = [path.join(__dirname, 'server.js'), '--port', String(port)];
     const publicUrl = argValue('--public-url', process.env.EASY_MCP_PUBLIC_URL || '');
     if (publicUrl) serverArgs.push('--public-url', publicUrl);
+    const logDir = argValue('--log-dir', process.env.EASY_MCP_LOG_DIR || '');
+    if (logDir) serverArgs.push('--log-dir', logDir);
+    const logVerbosity = argValue('--log-verbosity', process.env.EASY_MCP_LOG_VERBOSITY || '');
+    if (logVerbosity) serverArgs.push('--log-verbosity', logVerbosity);
     if (projectArg) serverArgs.push(projectArg);
     if (args.includes('--read-only')) serverArgs.push('--read-only');
     if (args.includes('--enable-shell')) serverArgs.push('--enable-shell');

@@ -90,6 +90,7 @@ All file access is jailed to the project folder. Shell tools (`execute_command`,
 ```
 node easy-mcp.js [folder] [--port 9494] [--public-url URL] [--no-tunnel] [--no-open]
                           [--read-only] [--enable-shell] [--token <token>]
+                          [--log-dir DIR] [--log-verbosity error|warn|info|debug]
 ```
 
 - `--read-only` — block file writes.
@@ -100,6 +101,8 @@ node easy-mcp.js [folder] [--port 9494] [--public-url URL] [--no-tunnel] [--no-o
 - `--no-open` — don't open the browser.
 
 Supported environment variables are listed in [`.env.example`](.env.example). A local `.env` is loaded automatically and ignored by Git.
+
+Audit logs are written as one process file per start. The default is `playground/logs/YYYY-MM-DD_HH-MM-SS.log`; configure the directory with `--log-dir` or `EASY_MCP_LOG_DIR`, and verbosity with `--log-verbosity` or `EASY_MCP_LOG_VERBOSITY`. Logs contain request/tool metadata only, not prompts, arguments, file contents, tokens, or authorization headers.
 
 MCP clients that support dynamic catalogs receive `notifications/tools/list_changed` when human settings change. Other clients should refresh `tools/list` after reconnecting or when a tool reports that it is disabled. Read-only mode blocks file writes, shell commands, job starts/stops, deletes, and agent task delivery; the folder jail is path enforcement rather than an OS sandbox, and shell/agents retain the server user's permissions.
 

@@ -37,6 +37,7 @@ const {
 } = require('./lib/security');
 const { sendJson, readBody } = require('./lib/http-helpers');
 const { getStats } = require('./lib/stats');
+const { write: logEvent } = require('./lib/logger');
 const { jobs, killJob } = require('./lib/jobs');
 const { createTools, callTool } = require('./lib/tools');
 const { createZellijController } = require('./lib/zellij');
@@ -69,6 +70,8 @@ const TOOLS = createTools(state, setProject, ZELLIJ);
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
+  const requestPath = url.pathname.replace(/^\/mcp\/[^/]+$/, '/mcp/:token');
+  logEvent('info', 'http_request', { method: req.method, route: requestPath });
 
   // Token-in-path form: /mcp/<token> (one-paste link, no '?' for strict URL fields)
   const pathTokenMatch = url.pathname.match(/^\/mcp\/([^/]+)$/);
@@ -80,10 +83,12 @@ const server = http.createServer(async (req, res) => {
   // Browser-to-localhost hardening: block Private Network Access preflights,
   // DNS-rebinding Host headers, and cross-site form/fetch posts to loopback.
   if (req.headers['access-control-request-private-network'] === 'true') {
+    logEvent('warn', 'http_rejected', { method: req.method, route: requestPath, reason: 'private_network_preflight' });
     res.writeHead(403);
     return res.end();
   }
   if (!hostAllowed(req, PORT, state.publicUrl)) {
+    logEvent('warn', 'http_rejected', { method: req.method, route: requestPath, reason: 'host_not_allowed' });
     res.writeHead(403);
     return res.end();
   }
@@ -328,6 +333,7 @@ const server = http.createServer(async (req, res) => {
       }
       const outs = [];
       for (const m of messages) {
+        logEvent('info', 'mcp_request', { method: m?.method || 'unknown', tool: m?.method === 'tools/call' ? m?.params?.name : undefined, transport: 'streamable_http' });
         const out = await handleRpc(m, { tools: TOOLS, state, version: VERSION });
         if (out) outs.push(out);
       }
@@ -421,6 +427,7 @@ const server = http.createServer(async (req, res) => {
       const sessionId = url.searchParams.get('sessionId');
       const sse = sseSessions.get(sessionId);
       const msg = JSON.parse(await readBody(req) || '{}');
+      logEvent('info', 'mcp_request', { method: msg?.method || 'unknown', tool: msg?.method === 'tools/call' ? msg?.params?.name : undefined, transport: 'sse' });
       const out = await handleRpc(msg, { tools: TOOLS, state, version: VERSION });
       if (out && sse) sse.write(`event: message\ndata: ${JSON.stringify(out)}\n\n`);
       res.writeHead(202);
@@ -429,6 +436,7 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 404, { error: 'Not found' });
   } catch (err) {
+    logEvent('error', 'request_error', { method: req.method, route: requestPath, error_type: err?.name || 'Error' });
     return sendJson(res, 500, { error: err.message });
   }
 });
@@ -443,6 +451,7 @@ let shuttingDown = false;
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  logEvent('info', 'server_stopping', { reason: 'signal' });
   cleanupMeta();
   try { require('./lib/tunnel').stopTunnel(state); } catch {}
   const forceExit = setTimeout(() => process.exit(0), 1500);
@@ -473,6 +482,7 @@ server.listen(PORT, '127.0.0.1', () => {
     }, null, 2) + '\n', { mode: 0o600 });
   } catch {}
   console.log(`Easy MCP server on http://127.0.0.1:${PORT} — project: ${state.projectRoot}`);
+  logEvent('info', 'server_started', { port: PORT, version: VERSION });
   startTunnel(state.tunnelMode, PORT, TOKEN, state).catch(err => { state.tunnelError = err.message; });
   if (state.skipJail) console.log('WARNING: --dangerously-skip-jail is ON. The AI can access the whole machine.');
 });
