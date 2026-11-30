@@ -56,7 +56,8 @@ const {
   sseSessions,
   sseSessionTokens,
   mcpSessions,
-  notifyToolsChanged
+  notifyToolsChanged,
+  CATALOG_REVISION
 } = require('./lib/mcp');
 const { renderDashboardHtml, dashboardData } = require('./lib/dashboard');
 
@@ -334,7 +335,7 @@ const server = http.createServer(async (req, res) => {
       const outs = [];
       for (const m of messages) {
         logEvent('info', 'mcp_request', { method: m?.method || 'unknown', tool: m?.method === 'tools/call' ? m?.params?.name : undefined, transport: 'streamable_http' });
-        const out = await handleRpc(m, { tools: TOOLS, state, version: VERSION });
+        const out = await handleRpc(m, { tools: TOOLS, state, version: VERSION, catalogRevision: CATALOG_REVISION });
         if (out) outs.push(out);
       }
       if (!outs.length) {
@@ -362,6 +363,7 @@ const server = http.createServer(async (req, res) => {
           status: 'online',
           service: 'Easy MCP',
           protocolVersion: '2025-03-26',
+          catalogRevision: CATALOG_REVISION,
           toolsCount: TOOLS.length,
           tools: TOOLS.map(t => t.name)
         });
@@ -428,7 +430,7 @@ const server = http.createServer(async (req, res) => {
       const sse = sseSessions.get(sessionId);
       const msg = JSON.parse(await readBody(req) || '{}');
       logEvent('info', 'mcp_request', { method: msg?.method || 'unknown', tool: msg?.method === 'tools/call' ? msg?.params?.name : undefined, transport: 'sse' });
-      const out = await handleRpc(msg, { tools: TOOLS, state, version: VERSION });
+      const out = await handleRpc(msg, { tools: TOOLS, state, version: VERSION, catalogRevision: CATALOG_REVISION });
       if (out && sse) sse.write(`event: message\ndata: ${JSON.stringify(out)}\n\n`);
       res.writeHead(202);
       return res.end();

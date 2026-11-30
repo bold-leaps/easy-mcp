@@ -17,6 +17,7 @@ const { createTools, toolList } = require('../lib/tools');
 const { handleRpc } = require('../lib/mcp');
 const { ROOT: TASK_ROOT, getTask } = require('../lib/agent-tasks');
 const { configure, getLoggerSettings } = require('../lib/logger');
+const deliveryStore = require('../lib/delivery-store');
 
 const paneJson = JSON.stringify([
   { id: 0, tab_id: 0, tab_name: 'Work', title: 'shell', pane_command: 'bash', pane_cwd: '/tmp', is_focused: false, is_plugin: false, is_exited: false, exited: false, is_suppressed: false, is_selectable: true },
@@ -118,6 +119,8 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.strictEqual(sendTool.inputSchema.properties.agent_id.type, 'string');
   assert.strictEqual(readTool.inputSchema.properties.lines.maximum, 1000);
   assert.strictEqual(deliveryTool.inputSchema.properties.request_id.type, 'string');
+  assert.strictEqual(sendTool.inputSchema.properties.correlation_key.type, 'string');
+  assert.strictEqual(taskToolImpl.inputSchema.properties.correlation_key.type, 'string');
   state.enabledAgents = ['tab:1/pane:1'];
   const listResponse = await handleRpc({ id: 7, method: 'tools/call', params: { name: 'list_agents', arguments: {} } }, { tools, state });
   assert.ok(listResponse.result.structuredContent && Array.isArray(listResponse.result.structuredContent.agents));
@@ -387,6 +390,40 @@ test('zellij: safe delivery lifecycle refuses busy panes and detects replacement
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('zellij: delivery status separates temporary pane loss from verified replacement', () => {
+  const requestId = '00000000-0000-4000-8000-000000000077';
+  const target = { name: 'Codex', tab_name: 'Work', pane_id: 1, tab_id: 1 };
+  deliveryStore.upsert({ request_id: requestId, agent_id: 'tab:1/pane:1', target_signature: 'tab:1/pane:1', target, delivery_state: 'submitted', transport_state: 'submitted', evidence: [{ state: 'enter_accepted' }] });
+  const make = snapshots => {
+    let remaining = [...snapshots];
+    return createZellijController({
+      env: { ZELLIJ: '1' },
+      execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : (remaining.length ? remaining.shift() : snapshots[snapshots.length - 1]),
+      exec: async () => ({ stdout: '', stderr: '' })
+    });
+  };
+  const temporarilyMissing = make(['[]', '{partial']);
+  const uncertain = temporarilyMissing.getDeliveryStatus(requestId);
+  assert.strictEqual(uncertain.delivery_state, 'submitted');
+  assert.strictEqual(uncertain.availability.state, 'temporarily_missing');
+  assert.match(uncertain.availability.reason, /incomplete|empty/);
+
+  const replacementJson = paneJson.replace('{"id":1,', '{"id":9,').replace('"title":"Codex"', '"title":"replacement"');
+  const replaced = make([replacementJson]).getDeliveryStatus(requestId);
+  assert.strictEqual(replaced.delivery_state, 'target_replaced');
+  assert.strictEqual(replaced.availability.state, 'target_replaced');
+
+  const renamedJson = paneJson.replace('"title":"Codex"', '"title":"new title"');
+  const renamed = make([renamedJson]).getDeliveryStatus(requestId);
+  assert.strictEqual(renamed.delivery_state, 'submitted');
+  assert.strictEqual(renamed.availability.state, 'available');
+
+  const unavailable = createZellijController({ env: {}, execSync: () => { throw new Error('zellij unavailable'); } });
+  const unavailableStatus = unavailable.getDeliveryStatus(requestId);
+  assert.strictEqual(unavailableStatus.delivery_state, 'target_unavailable');
+  assert.strictEqual(unavailableStatus.availability.reason, 'zellij_unavailable');
 });
 
 test('zellij: Codex working editor accepts non-interrupting auto steering', async () => {
