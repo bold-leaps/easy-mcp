@@ -108,18 +108,21 @@ async function main() {
     if (!USE_TUI) process.stderr.write(d);
   });
 
+  let stopping = false;
   const stop = () => {
-    try { server.kill(); } catch {}
-    process.exit(0);
+    if (stopping) return;
+    stopping = true;
+    try { server.kill('SIGTERM'); } catch {}
+    setTimeout(() => process.exit(0), 1500).unref();
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
-  server.on('exit', (code) => process.exit(code ?? 0));
+  server.on('exit', (code) => { if (!stopping) process.exit(code ?? 0); });
 
   if (USE_TUI) {
     // Launch TUI in the active terminal
     setTimeout(() => {
-      startTui({ port: PORT, token: TOKEN });
+      startTui({ port: PORT, token: TOKEN, onExit: stop });
     }, 500);
   } else {
     const localDashboard = `http://127.0.0.1:${PORT}/?token=${TOKEN}`;

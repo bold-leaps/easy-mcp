@@ -437,9 +437,20 @@ const serverMetaFile = path.join(require('os').homedir(), '.easy-mcp', 'server.j
 const cleanupMeta = () => {
   try { fs.unlinkSync(serverMetaFile); } catch {}
 };
-process.on('SIGINT', cleanupMeta);
-process.on('SIGTERM', cleanupMeta);
 process.on('exit', cleanupMeta);
+
+let shuttingDown = false;
+function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  cleanupMeta();
+  try { require('./lib/tunnel').stopTunnel(state); } catch {}
+  const forceExit = setTimeout(() => process.exit(0), 1500);
+  forceExit.unref();
+  server.close(() => process.exit(0));
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
