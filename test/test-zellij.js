@@ -167,13 +167,13 @@ test('agent tasks: migrates orphan result and survives a fresh module load', () 
   }), { mode: 0o600 });
   try {
     const migrated = getTask(taskId, '/tmp', [], null);
-    assert.strictEqual(migrated.state, 'completed');
+    assert.strictEqual(migrated.state, 'unknown');
     assert.strictEqual(migrated.agent_id, 'legacy-unknown');
-    assert.strictEqual(migrated.evidence, 'agent_result_file');
-    assert.deepStrictEqual(migrated.result.artifacts, []);
+    assert.strictEqual(migrated.evidence, 'legacy_result_present_without_trustworthy_provenance');
+    assert.strictEqual(migrated.result, null);
     const child = spawnSync(process.execPath, ['-e', `const { getTask } = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'agent-tasks.js'))}); process.stdout.write(JSON.stringify(getTask(${JSON.stringify(taskId)}, '/tmp', [], null)));`], { encoding: 'utf8' });
     assert.strictEqual(child.status, 0, child.stderr);
-    assert.strictEqual(JSON.parse(child.stdout).state, 'completed');
+    assert.strictEqual(JSON.parse(child.stdout).state, 'unknown');
   } finally {
     fs.rmSync(resultPath, { force: true });
   }

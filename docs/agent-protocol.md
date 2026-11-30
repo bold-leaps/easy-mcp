@@ -141,6 +141,25 @@ reconstructed after an in-memory-only server restart.
 project root, and target signature. An agent result cannot set verification;
 verification never changes the agent lifecycle.
 
+`agent_task_status` is the unified recovery surface. In addition to the
+monotonic `state`, it may return `delivery` (durable preparation, paste/Enter
+transport, or `unknown` after an ambiguous failure), `instruction_consumption`
+(`unknown` or an observed result-file state), `agent_state`, `availability`,
+and `readiness`. Every observation has an `observed_at` timestamp and a
+reason/source where applicable. A file access time is never treated as an
+acknowledgement. `availability` and `readiness` are fresh best-effort terminal
+observations and may be `unknown`, `unavailable`, or timeout-like when the pane
+cannot be observed. The client must not inspect the private instruction or
+result files and must not resend after an ambiguous transport result.
+
+Task identity and authorization scope are persisted before paste/Enter. A
+server restart can therefore recover a task as submitted or unknown without
+re-executing it. Standalone message delivery records are also persisted with
+bounded retention. Legacy result files without trustworthy project, agent,
+request, and pane provenance are exposed only as a redacted diagnostic;
+their result content and artifacts cannot be retrieved or verified by assuming
+the caller's current project.
+
 ## Capability and permission semantics
 
 `get_capabilities` distinguishes `discoverable_tools` (shown by `tools/list`)

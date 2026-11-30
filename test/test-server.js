@@ -92,6 +92,23 @@ test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
   assert.ok(structuredRes.result.content[0].text.includes('callable_tools'));
 });
 
+test('mcp: structured outputs and bounded binary file round trip', async () => {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'easy-mcp-binary-'));
+  const state = { projectRoot: root, recentProjects: [], readOnly: false, disableShell: true, skipJail: false, publicUrl: '', tunnelMode: 'none', tunnelError: '', startedAt: Date.now(), disabledTools: [], enabledAgents: [] };
+  const tools = createTools(state, () => {});
+  try {
+    const bytes = Buffer.from([0, 1, 2, 250, 255]);
+    const written = JSON.parse(await callTool(tools, 'write_file_binary', { path: 'icon.bin', data: bytes.toString('base64') }, state));
+    assert.strictEqual(written.bytes, bytes.length);
+    const read = JSON.parse(await callTool(tools, 'read_file_binary', { path: 'icon.bin' }, state));
+    assert.deepStrictEqual(Buffer.from(read.data, 'base64'), bytes);
+    await assert.rejects(() => callTool(tools, 'write_file_binary', { path: 'bad.bin', data: 'not base64!' }, state), /strict base64/);
+    const output = await handleRpc({ id: 5, method: 'tools/call', params: { name: 'get_capabilities', arguments: {} } }, { tools, state });
+    assert.ok(output.result.structuredContent && typeof output.result.structuredContent === 'object');
+    assert.ok(!Array.isArray(output.result.structuredContent));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 const net = require('node:net');
 
 function getFreePort() {
