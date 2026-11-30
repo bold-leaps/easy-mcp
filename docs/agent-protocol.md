@@ -25,6 +25,19 @@ implementation, and no catalog revision can force a third-party connector to
 discard a cached catalog; refresh `tools/list` after reconnecting or when the
 revision changes.
 
+## Safe local Git commits
+
+`git_commit_preview`, `git_commit`, and `git_commit_status` are a separate
+human-controlled capability, independent of Shell and agent onboarding. The
+permission is off by default. Preview requires an explicit repository and
+nonempty literal file list; commit is bound to the short-lived preview and
+rechecks the branch, content, index, role, and permission. The implementation
+uses a temporary index and compare-and-swap ref update, never pushes or runs
+arbitrary Git commands, and refuses unsupported executable hooks, filters,
+signing, external diff/textconv, fsmonitor, and uncertain repository states.
+An ambiguous operation is reconciled with `git_commit_status`; it is never
+retried automatically.
+
 ## Agent identity and observation
 
 An `agent_id` is `tab:<zellij-tab-id>/pane:<zellij-pane-id>`. It identifies a
