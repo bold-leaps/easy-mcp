@@ -113,6 +113,33 @@ Audit logs are written as one process file per start. The default is `playground
 
 MCP clients that support dynamic catalogs receive `notifications/tools/list_changed` when human settings change. Other clients should refresh `tools/list` after reconnecting or when a tool reports that it is disabled. Read-only mode blocks file writes, shell commands, job starts/stops, deletes, and agent task delivery; the folder jail is path enforcement rather than an OS sandbox, and shell/agents retain the server user's permissions.
 
+### Structured agent tasks
+
+`agent_task` delivers imperative instructions to an enabled Zellij pane and
+returns a durable `task_id`. The agent writes a bounded JSON result to the
+private task directory in `/tmp`; the lifecycle is monotonic:
+`submitted` → `acknowledged` → `running` → one terminal state
+(`completed`, `failed`, or `cancelled`). Agents may skip intermediate states,
+but cannot move a task backwards. The server accepts only schema-valid results
+bound to the original task, project root, and pane identity, and ignores
+replays after a terminal result. Missing, malformed, oversized, unsafe, or
+future-dated result files remain `unknown`; transport acceptance is never
+treated as agent acknowledgement, execution, or completion.
+
+`agent_task_status` exposes accepted snapshots and observation evidence;
+`agent_task_result` returns only an explicit terminal agent result;
+`agent_task_verify` records a separate supervisor outcome (`verified` or
+`rejected`) with independent evidence, timestamp, scope, project root, and
+target identity. An agent result cannot set supervisor verification. Task
+registry state is atomically and durably persisted with private permissions,
+bounded retention, corrupt-registry recovery, and safe result-file cleanup.
+Artifact paths are interpreted relative to the task's original canonical
+project root and symlink escapes are rejected. Switching projects, disabling
+the target, or replacing its Zellij pane prevents access to that task. Since
+the server and terminal agents normally share one Unix account, this identity
+binding is application-level isolation, not an OS-level privilege boundary;
+another process with that account can still access the files.
+
 ## Security model
 
 - Every request needs the token (`Authorization: Bearer <token>` or `?token=<token>`); a fresh random token is generated per run unless `--token` / `EASY_MCP_TOKEN` is set.

@@ -81,6 +81,7 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.ok(names.includes('agent_task'));
   assert.ok(names.includes('agent_task_status'));
   assert.ok(names.includes('agent_task_result'));
+  assert.ok(names.includes('agent_task_verify'));
   const listTool = listed.find(tool => tool.name === 'list_agents');
   const statusTool = listed.find(tool => tool.name === 'agent_status');
   const sendTool = listed.find(tool => tool.name === 'send_agent_message');
@@ -90,6 +91,7 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   const deliveryToolImpl = tools.find(tool => tool.name === 'agent_message_status');
   const taskToolImpl = tools.find(tool => tool.name === 'agent_task');
   const taskStatusToolImpl = tools.find(tool => tool.name === 'agent_task_status');
+  const taskVerifyToolImpl = tools.find(tool => tool.name === 'agent_task_verify');
   const readFileTool = listed.find(tool => tool.name === 'read_file');
   const commandTool = listed.find(tool => tool.name === 'execute_command');
   assert.match(readFileTool.description, /Easy MCP/);
@@ -115,6 +117,32 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   const task = JSON.parse(await taskToolImpl.run({ agent_id: 'tab:1/pane:1', text: 'do task' }));
   assert.strictEqual(task.state, 'submitted');
   assert.strictEqual(JSON.parse(await taskStatusToolImpl.run({ task_id: task.task_id })).state, 'submitted');
+  fs.writeFileSync(task.result_path, JSON.stringify({
+    task_id: task.task_id,
+    state: 'completed',
+    summary: 'done',
+    timestamps: { completed: new Date().toISOString() },
+    artifacts: []
+  }));
+  const completed = JSON.parse(await taskStatusToolImpl.run({ task_id: task.task_id }));
+  assert.strictEqual(completed.state, 'completed');
+  fs.writeFileSync(task.result_path, JSON.stringify({
+    task_id: task.task_id,
+    state: 'running',
+    summary: 'replay attempt',
+    timestamps: { running: new Date().toISOString() },
+    artifacts: []
+  }));
+  assert.strictEqual(JSON.parse(await taskStatusToolImpl.run({ task_id: task.task_id })).state, 'completed');
+  const verification = JSON.parse(await taskVerifyToolImpl.run({ task_id: task.task_id, outcome: 'verified', evidence: 'Independent test evidence', scope: 'unit test' }));
+  assert.strictEqual(verification.verification.outcome, 'verified');
+  assert.strictEqual(verification.verification.project_root, '/tmp');
+  fs.rmSync(task.result_path, { force: true });
+
+  state.enabledAgents = [];
+  const capability = JSON.parse(tools.find(tool => tool.name === 'get_capabilities').run());
+  assert.ok(capability.callable_tools.includes('list_agents'));
+  assert.strictEqual(capability.unavailable_reasons.agent_task, 'no_enabled_agents');
 });
 
 test('zellij: status classifier separates prompt, work, compaction, and uncertainty', () => {
@@ -212,6 +240,44 @@ test('zellij: safe delivery lifecycle refuses busy panes and detects replacement
     panes = paneJson.replace('{"id":1,', '{"id":9,').replace('"title":"Codex"', '"title":"replacement"');
     const replaced = controller.getDeliveryStatus(sent.request_id);
     assert.strictEqual(replaced.delivery_state, 'target_replaced');
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('zellij: per-agent send lock recovers after concurrent success and failure', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-lock-test-'));
+  let pasteCount = 0;
+  let active = 0;
+  let maximum = 0;
+  const controller = createZellijController({
+    env: { ZELLIJ: '1' },
+    tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"codex"'),
+    exec: async (file, args) => {
+      if (args.includes('dump-screen')) return { stdout: '› Ask Codex to do anything', stderr: '' };
+      if (args.includes('paste')) {
+        pasteCount += 1;
+        active += 1;
+        maximum = Math.max(maximum, active);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        active -= 1;
+        if (pasteCount === 1) throw new Error('simulated paste failure');
+      }
+      return { stdout: '', stderr: '' };
+    }
+  });
+  try {
+    const agentId = 'tab:1/pane:1';
+    const results = await Promise.allSettled([
+      controller.sendMessage(agentId, [agentId], 'first'),
+      controller.sendMessage(agentId, [agentId], 'second')
+    ]);
+    assert.strictEqual(results[0].status, 'rejected');
+    assert.strictEqual(results[1].status, 'fulfilled');
+    assert.strictEqual(maximum, 1);
+    const third = await controller.sendMessage(agentId, [agentId], 'third');
+    assert.strictEqual(third.delivery_state, 'submitted');
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
