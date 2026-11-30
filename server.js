@@ -193,7 +193,8 @@ const server = http.createServer(async (req, res) => {
         toolsCount: TOOLS.filter(t => !(state.disabledTools || []).includes(t.name)).length,
         sseSessions: sseSessions.size,
         uptimeSec: Math.floor((Date.now() - state.startedAt) / 1000),
-        version: VERSION
+        version: VERSION,
+        serverGeneration: `${process.pid}-${state.startedAt}`
       });
     }
 

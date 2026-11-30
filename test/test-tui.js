@@ -197,6 +197,7 @@ test('tui: failed refresh retains last verified dashboard and never overlaps pol
       if (calls > 1) throw Object.assign(new Error('fixture timeout'), { code: 'ETIMEDOUT' });
       return { status: 200, data: {
         status: 'online', project: '/verified/project', mcpUrl: 'https://stable.example/mcp/token',
+        dashboardUrl: 'http://127.0.0.1:9494/', readOnly: false, disableShell: true, skipJail: false,
         toolsCount: 1, tools: [{ name: 'read_file', description: 'Read files', enabled: true }],
         jobs: [], recentCalls: [], totalCalls: 1, totalErrors: 0, uptimeSec: 1, sseSessions: 0
       } };
@@ -215,6 +216,12 @@ test('tui: failed refresh retains last verified dashboard and never overlaps pol
 
 test('tui: HTTP and schema failures are rejected instead of reported as success', async () => {
   const server = require('node:http').createServer((req, res) => {
+    if (req.url === '/slow') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"partial":');
+      setTimeout(() => res.end('true}'), 250);
+      return;
+    }
     res.writeHead(req.url === '/error' ? 500 : 200, { 'Content-Type': 'application/json' });
     res.end(req.url === '/error' ? JSON.stringify({ error: 'nope' }) : JSON.stringify({ partial: true }));
   });
@@ -224,7 +231,44 @@ test('tui: HTTP and schema failures are rejected instead of reported as success'
     const client = new TuiClient({ port });
     await assert.rejects(() => client.request('/error'), error => error.code === 'HTTP_ERROR' && error.status === 500);
     await assert.rejects(() => client.getDashboard(), error => error.code === 'SCHEMA_ERROR');
+    await assert.rejects(() => client.request('/slow', 'GET', null, { timeoutMs: 100 }), error => error.code === 'ETIMEDOUT');
   } finally {
+    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test('tui: stale snapshots refuse consequential actions and normal frames avoid full clears', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const writes = [];
+  const stdout = new EventEmitter();
+  stdout.columns = 100;
+  stdout.rows = 30;
+  stdout.write = value => { writes.push(String(value)); return true; };
+  let dashboardCalls = 0;
+  let settingsCalls = 0;
+  const snapshot = {
+    status: 'online', project: '/verified/project', mcpUrl: 'https://stable.example/mcp/token', dashboardUrl: 'http://127.0.0.1:9494/',
+    readOnly: false, disableShell: true, skipJail: false, toolsCount: 1, totalCalls: 0, totalErrors: 0,
+    tools: [{ name: 'read_file', description: 'Read files', enabled: true }], recentCalls: [], jobs: [], sseSessions: 0
+  };
+  const client = {
+    request: async () => {
+      dashboardCalls++;
+      if (dashboardCalls > 1) throw Object.assign(new Error('fixture offline'), { code: 'ETIMEDOUT' });
+      return { status: 200, data: snapshot };
+    },
+    setSettings: async () => { settingsCalls++; return { success: true }; },
+    getAgentStatuses: async () => ({ agents: [] })
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 5, onExit: () => {} });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  stdin.emit('data', 'r');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.strictEqual(settingsCalls, 0);
+  const initialFrame = writes.findIndex(frame => frame.includes('\u001b[2J\u001b[H'));
+  assert.ok(initialFrame >= 0);
+  assert.ok(writes.slice(initialFrame + 1).every(frame => !frame.includes('\u001b[2J')));
+  tui.stop();
 });

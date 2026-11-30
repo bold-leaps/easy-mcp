@@ -35,6 +35,26 @@ test('zellij: parses terminal panes and disambiguates duplicate tab names', () =
   assert.strictEqual(stripAnsi('\u001b[31mred\u001b[0m'), 'red');
 });
 
+test('zellij: display snapshot remains immediate during delayed pane capture', async () => {
+  let captureStarted = false;
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'latency-fixture' },
+    execSync: () => 'zellij 0.40',
+    exec: async () => {
+      captureStarted = true;
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      return { stdout: paneJson, stderr: '' };
+    }
+  });
+  const started = Date.now();
+  const snapshot = controller.snapshot({ displayOnly: true, enabledAgents: [] });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 100, `display snapshot took ${elapsed}ms`);
+  assert.strictEqual(snapshot.inventory.state, 'uninitialized');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.strictEqual(captureStarted, true);
+});
+
 test('zellij: remembered enablement requires exact session and pane identity', () => {
   const make = (session, panes) => createZellijController({
     env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: session },
