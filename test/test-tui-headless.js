@@ -216,7 +216,14 @@ await waitFor(163, () => {
       return msg.includes('Stopped job');
     });
 
-    // 9. Test help screen toggle ('?')
+    // 9. Test copy MCP link hotkey ('c')
+    fakeStdin.write('c');
+    await waitFor('Copy status message', () => {
+      const msg = tuiHandle.getStatusMsg();
+      return msg.includes('Copied') || msg.includes('copy') || msg.includes('MCP link');
+    });
+
+    // 10. Test help screen toggle ('?')
     fakeStdin.write('?');
     await waitFor('Help overlay open', () => tuiHandle.isHelpMode());
     await waitFor('Help overlay text', () => getTerminalText(term).includes('Keyboard Shortcuts & Help'));
