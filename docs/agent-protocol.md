@@ -1,5 +1,39 @@
 # Easy MCP agent protocol
 
+## Plan 02 agent onboarding and roles
+
+The existing master token and OAuth access tokens remain supervisor
+credentials. Agent and observer credentials are separate, role-scoped tokens
+created only after an explicit loopback-admin pairing approval. Pairings are
+single-use, project-scoped, optionally pane/observer-scoped, expire quickly,
+and can be revoked immediately. Tokens are stored as hashes; they are never
+written to logs, prompts, result files, or event payloads. New onboarding is
+`terminal_only` by default. Easy MCP does not install packages, edit a client
+configuration, enable outbound access, or restart an active client. The
+dashboard/TUI exposes the policy and manual configuration guidance; native
+client setup remains an approved human action.
+
+MCP catalogs are filtered server-side by role. Unclassified tools, including
+new mutation tools, are supervisor-only by default. Agent credentials see
+only registration, heartbeat, own-task status/progress/completion, and own
+assignment tools. Observer credentials see only the bounded read-only event
+feed, with summaries/evidence redacted unless their explicit scope permits
+them. Revocation is checked on every request.
+
+Agent adapters use a versioned manifest contract covering family, version
+probe, transport/auth support, configuration scope, setup/reload guidance,
+registration hook, and capabilities. The built-in manifests are deliberately
+unverified hypotheses and return safe manual fallback instructions; they do
+not claim that a particular Codex, Pi, PiG, or Claude version is installed.
+
+Agent reports are durable journal events with server receipt timestamps,
+server-assigned event IDs, cursors, bounded payloads, optional idempotency
+keys, and monotonic per-session sequences. Replay reports gaps explicitly.
+`run_finished`, idle, heartbeat, and status events never complete a task.
+Only an explicit completion report is a completion assertion, and it remains
+untrusted until independent supervisor verification. Observer feeds are
+scoped and read-only.
+
 This document defines the values exposed by `agent_status`, `list_agents`,
 `send_agent_message`, `agent_message_status`, and the structured task tools.
 The same definitions are included in the MCP tool descriptions and output
