@@ -34,6 +34,26 @@ test('verification updates are retained as evidence but never enqueue another co
   await coordinator.ingest('binding-1', fixture); const update = { ...fixture, next_cursor: 4, events: [{ ...fixture.events[0], event_id: 'event-2', cursor: 3, event_kind: 'verification_update', verification_status: 'verified' }] };
   const result = await coordinator.ingest('binding-1', update); assert.equal(result.events_added, 0); const snapshot = await coordinator.snapshot(); assert.equal(snapshot.queue.length, 1); assert.equal(Object.keys(snapshot.events).length, 2);
 });
+test('tombstones are binding-scoped and corrections after handling requeue evidence', async () => {
+  const store = new MemoryStore({ tombstones: { 'event-1': { cancelled_at: 'legacy', queue_id: 'old' } } });
+  const coordinator = new CompletionCoordinator(store);
+  const first = binding();
+  const second = { ...binding(), binding_id: 'binding-2', server_id: 'server-two', workspace_id: 'workspace-two', subscription_id: 'subscription-two', server_key: serverKey({ serverId: 'server-two', origin: 'https://mcp.two.test' }), workspace_key: 'server-two/workspace-two' };
+  await coordinator.addBinding(first); await coordinator.addBinding(second);
+  await coordinator.ingest(first.binding_id, fixture);
+  const firstItem = (await coordinator.snapshot(first.conversation_key)).queue[0];
+  await coordinator.setState(firstItem.queue_id, 'cancel');
+  await coordinator.ingest(second.binding_id, { ...fixture, server_id: 'server-two', workspace_id: 'workspace-two', subscription_id: 'subscription-two' });
+  let snapshot = await coordinator.snapshot();
+  assert.equal(snapshot.queue.filter(item => item.binding_id === second.binding_id).length, 1);
+  const handled = snapshot.queue.find(item => item.binding_id === second.binding_id);
+  await coordinator.markHandled(handled.queue_id, handled.revision);
+  await coordinator.ingest(second.binding_id, { ...fixture, next_cursor: 4, server_id: 'server-two', workspace_id: 'workspace-two', subscription_id: 'subscription-two', events: [{ ...fixture.events[0], event_id: 'event-2', cursor: 3, event_kind: 'correction', revision: 'revision-2' }] });
+  snapshot = await coordinator.snapshot();
+  const corrected = snapshot.queue.filter(item => item.binding_id === second.binding_id);
+  assert.equal(corrected.length, 2);
+  assert.ok(corrected.some(item => item.source_revision === 'revision-2'));
+});
 test('corrections update unedited notifications but preserve user edits', async () => {
   const store = new MemoryStore(); const coordinator = new CompletionCoordinator(store); await coordinator.addBinding(binding()); await coordinator.ingest('binding-1', fixture); let item = (await coordinator.snapshot()).queue[0]; const correction = { ...fixture, next_cursor: 4, events: [{ ...fixture.events[0], event_id: 'event-correction', cursor: 3, event_kind: 'correction', outcome: 'failed', revision: 'revision-2' }] }; await coordinator.ingest('binding-1', correction); item = (await coordinator.snapshot()).queue[0]; assert.match(item.message_text, /failed/); await coordinator.edit(item.queue_id, 'Human reviewed text', item.revision); await coordinator.ingest('binding-1', { ...correction, next_cursor: 6, events: [{ ...correction.events[0], event_id: 'event-correction-2', cursor: 5, outcome: 'completed', revision: 'revision-3' }] }); assert.equal((await coordinator.snapshot()).queue[0].message_text, 'Human reviewed text');
 });
