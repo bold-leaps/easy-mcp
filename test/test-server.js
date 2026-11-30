@@ -1,0 +1,170 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const { resolveInProject, assertNotGitInternal, isPrivateHost } = require('../lib/security');
+const { createTools, toolList, callTool } = require('../lib/tools');
+const { handleRpc } = require('../lib/mcp');
+
+test('security: resolveInProject jails properly', () => {
+  const root = path.resolve(__dirname, '..');
+  assert.strictEqual(resolveInProject('package.json', root, false), path.join(root, 'package.json'));
+  assert.throws(() => resolveInProject('../../../etc/passwd', root, false), /Path escapes project folder/);
+});
+
+test('security: git internals blocked when shell disabled', () => {
+  const root = path.resolve(__dirname, '..');
+  assert.throws(() => assertNotGitInternal(path.join(root, '.git/config'), root, true), /Writing git internals is blocked/);
+  assert.doesNotThrow(() => assertNotGitInternal(path.join(root, '.git/config'), root, false));
+});
+
+test('security: isPrivateHost detects local and private IP addresses', () => {
+  assert.strictEqual(isPrivateHost('localhost'), true);
+  assert.strictEqual(isPrivateHost('127.0.0.1'), true);
+  assert.strictEqual(isPrivateHost('10.0.0.1'), true);
+  assert.strictEqual(isPrivateHost('192.168.1.1'), true);
+  assert.strictEqual(isPrivateHost('example.com'), false);
+});
+
+test('tools: basic read, list, and mcp toolList work', async () => {
+  const state = {
+    projectRoot: path.resolve(__dirname, '..'),
+    recentProjects: [],
+    readOnly: false,
+    disableShell: true,
+    skipJail: false,
+    publicUrl: '',
+    tunnelMode: 'none',
+    tunnelError: '',
+    startedAt: Date.now()
+  };
+  const tools = createTools(state, () => {});
+  const list = toolList(tools, state.skipJail);
+  assert.ok(list.some(t => t.name === 'read_file'));
+  assert.ok(list.some(t => t.name === 'list_directory'));
+
+  const result = await callTool(tools, 'read_file', { path: 'package.json' }, state);
+  assert.ok(result.includes('easy-mcp'));
+});
+
+test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
+  const state = {
+    projectRoot: path.resolve(__dirname, '..'),
+    recentProjects: [],
+    readOnly: false,
+    disableShell: true,
+    skipJail: false,
+    publicUrl: '',
+    tunnelMode: 'none',
+    tunnelError: '',
+    startedAt: Date.now()
+  };
+  const tools = createTools(state, () => {});
+
+  const initRes = await handleRpc({ id: 1, method: 'initialize', params: {} }, { tools, state, version: '2.3.1' });
+  assert.strictEqual(initRes.result.serverInfo.name, 'Easy MCP');
+
+  const pingRes = await handleRpc({ id: 2, method: 'ping' }, { tools, state });
+  assert.deepStrictEqual(pingRes.result, {});
+
+  const listRes = await handleRpc({ id: 3, method: 'tools/list' }, { tools, state });
+  assert.ok(listRes.result.tools.length > 5);
+});
+
+test('server: full HTTP server integration', async () => {
+  const TEST_PORT = 19495;
+  const TEST_TOKEN = 'testtoken1234567890abcdef12345678';
+  const serverPath = path.join(__dirname, '..', 'server.js');
+
+  const srv = spawn(process.execPath, [serverPath, '--no-tunnel'], {
+    env: {
+      ...process.env,
+      EASY_MCP_PORT: String(TEST_PORT),
+      EASY_MCP_TOKEN: TEST_TOKEN,
+      EASY_MCP_PROJECT: path.resolve(__dirname, '..'),
+      EASY_MCP_TUNNEL: 'none'
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  // Wait for server to start
+  await new Promise((resolve, reject) => {
+    srv.stdout.on('data', d => {
+      if (d.toString().includes('Easy MCP server on')) resolve();
+    });
+    srv.stderr.on('data', d => console.error('stderr:', d.toString()));
+    srv.on('error', reject);
+    setTimeout(() => reject(new Error('Server start timeout')), 5000);
+  });
+
+  try {
+    // 1. Test GET / dashboard
+    const dashRes = await new Promise((resolve, reject) => {
+      http.get(`http://127.0.0.1:${TEST_PORT}/`, (res) => {
+        let body = '';
+        res.on('data', d => body += d);
+        res.on('end', () => resolve({ status: res.statusCode, body }));
+      }).on('error', reject);
+    });
+    assert.strictEqual(dashRes.status, 200);
+    assert.ok(dashRes.body.includes('Easy MCP'));
+
+    // 2. Test GET /.well-known/oauth-authorization-server
+    const wellKnownRes = await new Promise((resolve, reject) => {
+      http.get(`http://127.0.0.1:${TEST_PORT}/.well-known/oauth-authorization-server`, (res) => {
+        let body = '';
+        res.on('data', d => body += d);
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+      }).on('error', reject);
+    });
+    assert.strictEqual(wellKnownRes.status, 200);
+    assert.strictEqual(wellKnownRes.body.token_endpoint_auth_methods_supported.includes('client_secret_post'), true);
+
+    // 3. Test POST /mcp JSON-RPC initialize
+    const rpcInitRes = await new Promise((resolve, reject) => {
+      const req = http.request(`http://127.0.0.1:${TEST_PORT}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${TEST_TOKEN}`
+        }
+      }, (res) => {
+        let body = '';
+        res.on('data', d => body += d);
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+      });
+      req.on('error', reject);
+      req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }));
+    });
+    assert.strictEqual(rpcInitRes.status, 200);
+    assert.strictEqual(rpcInitRes.body.result.serverInfo.name, 'Easy MCP');
+
+    // 4. Test POST /call convenience tool call
+    const callRes = await new Promise((resolve, reject) => {
+      const req = http.request(`http://127.0.0.1:${TEST_PORT}/call`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${TEST_TOKEN}`
+        }
+      }, (res) => {
+        let body = '';
+        res.on('data', d => body += d);
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+      });
+      req.on('error', reject);
+      req.end(JSON.stringify({ name: 'read_file', arguments: { path: 'package.json' } }));
+    });
+    assert.strictEqual(callRes.status, 200);
+    assert.strictEqual(callRes.body.success, true);
+    assert.ok(callRes.body.result.includes('easy-mcp'));
+
+  } finally {
+    srv.kill('SIGKILL');
+  }
+});
