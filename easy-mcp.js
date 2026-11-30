@@ -8,7 +8,7 @@
  * Usage:
  *   node easy-mcp.js [project-folder] [--project DIR] [--port 9494] [--public-url URL] [--log-dir DIR] [--log-verbosity LEVEL] [--funnel] [--no-tunnel] [--no-open]
  *                    [--tui] [--read-only] [--enable-shell] [--token <token>]
- *                    [--keep-tunnel] [--tunnel-id ID] [--dangerously-skip-jail]
+ *                    [--keep-tunnel] [--tunnel-id ID] [--cloudflare-protocol PROTOCOL] [--dangerously-skip-jail]
  *                    [--list-tunnels] [--terminate-tunnel ID] [--terminate-all-tunnels]
  */
 'use strict';
@@ -86,9 +86,11 @@ function loadToken() {
 }
 
 const TOKEN = loadToken();
+const ADMIN_SECRET = process.env.EASY_MCP_ADMIN_SECRET || crypto.randomBytes(32).toString('hex');
 const NO_TUNNEL = args.includes('--no-tunnel');
 const TUNNEL_ID = argValue('--tunnel-id', process.env.EASY_MCP_TUNNEL_ID || '');
 const KEEP_TUNNEL = args.includes('--keep-tunnel') || process.env.EASY_MCP_KEEP_TUNNEL === '1' || Boolean(TUNNEL_ID);
+const CLOUDFLARED_PROTOCOL = argValue('--cloudflare-protocol', process.env.EASY_MCP_CLOUDFLARED_PROTOCOL || 'http2');
 const PUBLIC_URL = argValue('--public-url', process.env.EASY_MCP_PUBLIC_URL || '').replace(/\/+$/, '');
 const TUNNEL_MODE = NO_TUNNEL ? 'none' : args.includes('--funnel') ? 'funnel' : args.includes('--cloudflare') ? 'cloudflare' : '';
 // Keeping a quick tunnel is an explicit request to run Cloudflare mode. Do
@@ -148,10 +150,12 @@ async function main() {
       ...process.env,
       EASY_MCP_PORT: String(PORT),
       EASY_MCP_TOKEN: TOKEN,
+      EASY_MCP_ADMIN_SECRET: ADMIN_SECRET,
       EASY_MCP_PROJECT: projectDir,
       EASY_MCP_PUBLIC_URL: reusableTunnel ? reusableTunnel.url : requestedUrl,
       EASY_MCP_KEEP_TUNNEL: KEEP_TUNNEL ? '1' : '0',
       EASY_MCP_TUNNEL_ID: reusableTunnel ? reusableTunnel.id : TUNNEL_ID,
+      EASY_MCP_CLOUDFLARED_PROTOCOL: CLOUDFLARED_PROTOCOL,
       ...(LOG_DIR ? { EASY_MCP_LOG_DIR: LOG_DIR } : {}),
       ...(LOG_VERBOSITY ? { EASY_MCP_LOG_VERBOSITY: LOG_VERBOSITY } : {}),
       ...(EFFECTIVE_TUNNEL_MODE ? { EASY_MCP_TUNNEL: EFFECTIVE_TUNNEL_MODE } : {})
@@ -180,7 +184,7 @@ async function main() {
   if (USE_TUI) {
     // Launch TUI in the active terminal
     setTimeout(() => {
-      startTui({ port: PORT, token: TOKEN, onExit: stop });
+      startTui({ port: PORT, token: TOKEN, adminSecret: ADMIN_SECRET, onExit: stop });
     }, 500);
   } else {
     const localDashboard = `http://127.0.0.1:${PORT}/?token=${TOKEN}`;

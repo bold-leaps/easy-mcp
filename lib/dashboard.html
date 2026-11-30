@@ -564,6 +564,7 @@
           Copy Link
         </button>
       </div>
+      <div id="tunnelNotice" style="display:none; margin-top:12px; padding:12px 14px; border:2px solid #f0a000; border-radius:8px; color:#ffd166; background:rgba(240,160,0,.14); font-weight:700;">⚠ <span></span></div>
 
       <div style="display:flex; align-items:center; gap:10px; margin-top:12px; flex-wrap:wrap;">
         <span style="font-size:12px; color:var(--muted);">Tunnel:</span>
@@ -865,6 +866,12 @@ async function tick(){
     }
     const te = document.getElementById('tunError');
     if (te) te.textContent = d.tunnelError || '';
+    const tn = document.getElementById('tunnelNotice');
+    if (tn) {
+      tn.style.display = d.tunnelNotice ? 'block' : 'none';
+      const span = tn.querySelector('span');
+      if (span) span.textContent = d.tunnelNotice || '';
+    }
     
     const pp = document.getElementById('projectPath');
     if (document.activeElement !== pp) pp.value = d.project;

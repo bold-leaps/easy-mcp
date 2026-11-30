@@ -101,6 +101,7 @@ node easy-mcp.js [folder] [--project DIR] [--port 9494] [--public-url URL] [--no
 - `--project DIR` — select the project root explicitly. `EASY_MCP_PROJECT` provides the equivalent environment setting; the CLI option takes precedence. The existing positional folder argument remains supported.
 - `--public-url URL` — use an existing public MCP URL and do not start a new tunnel. The same setting can be provided as `EASY_MCP_PUBLIC_URL` in the environment or `.env`; the CLI option takes precedence. Full URLs such as `https://host.example/mcp/<token>` are supported.
 - `--keep-tunnel` — keep a newly created Cloudflare quick tunnel alive when Easy MCP exits. Its process and local port are registered so a later invocation can reuse it. `EASY_MCP_KEEP_TUNNEL=1` is equivalent.
+- `--cloudflare-protocol PROTOCOL` — select Cloudflare transport (`http2`, `quic`, or `auto`); defaults to `http2`. `EASY_MCP_CLOUDFLARED_PROTOCOL` provides the equivalent environment setting.
 - `--tunnel-id ID` — select a registered kept tunnel to reuse. Use `node easy-mcp.js --list-tunnels` to find IDs.
 - `--list-tunnels`, `--terminate-tunnel ID`, `--terminate-all-tunnels` — inspect or terminate only tunnels managed by Easy MCP.
 
