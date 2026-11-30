@@ -1,0 +1,104 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const { renderTuiView, TuiClient } = require('../lib/tui');
+
+test('tui: renderTuiView renders all dashboard fields correctly', () => {
+  const mockData = {
+    status: 'online',
+    version: '2.3.1',
+    project: '/root/test-project',
+    mcpUrl: 'https://test.trycloudflare.com/mcp/secret123',
+    dashboardUrl: 'http://127.0.0.1:9494/?token=secret123',
+    readOnly: true,
+    disableShell: false,
+    skipJail: false,
+    tunnelMode: 'cloudflare',
+    totalCalls: 42,
+    totalErrors: 1,
+    uptimeSec: 3665,
+    sseSessions: 2,
+    toolsCount: 16,
+    jobs: [
+      { id: 'job-1', command: 'npm run dev', status: 'running' }
+    ],
+    recentCalls: [
+      { ts: '2026-11-30T12:00:00.000Z', tool: 'read_file', ok: true, ms: 12 }
+    ]
+  };
+
+  const output = renderTuiView(mockData, 80, 24, 'Settings updated', '');
+  const clean = output.replace(/\x1b\[[0-9;]*m/g, '');
+  assert.ok(clean.includes('Easy MCP v2.3.1'));
+  assert.ok(clean.includes('Online'));
+  assert.ok(clean.includes('/root/test-project'));
+  assert.ok(clean.includes('https://test.trycloudflare.com/mcp/secret123'));
+  assert.ok(clean.includes('[x] Read-Only'));
+  assert.ok(clean.includes('[x] Shell Allowed'));
+  assert.ok(clean.includes('[x] Folder Jailed'));
+  assert.ok(clean.includes('Total Calls:'));
+  assert.ok(clean.includes('42'));
+  assert.ok(clean.includes('01:01:05'));
+  assert.ok(clean.includes('job-1'));
+  assert.ok(clean.includes('read_file'));
+  assert.ok(clean.includes('Settings updated'));
+});
+
+test('tui: TuiClient integrates with server API', async () => {
+  const TEST_PORT = 19496;
+  const TEST_TOKEN = 'testtuitoken1234567890abcdef123';
+  const TEST_ADMIN_SECRET = 'testadminsecret1234567890abcdef123';
+  const serverPath = path.join(__dirname, '..', 'server.js');
+
+  const srv = spawn(process.execPath, [serverPath, '--no-tunnel'], {
+    env: {
+      ...process.env,
+      EASY_MCP_PORT: String(TEST_PORT),
+      EASY_MCP_TOKEN: TEST_TOKEN,
+      EASY_MCP_ADMIN_SECRET: TEST_ADMIN_SECRET,
+      EASY_MCP_PROJECT: path.resolve(__dirname, '..'),
+      EASY_MCP_TUNNEL: 'none'
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  // Wait for server to start
+  await new Promise((resolve, reject) => {
+    srv.stdout.on('data', d => {
+      if (d.toString().includes('Easy MCP server on')) resolve();
+    });
+    srv.on('error', reject);
+    setTimeout(() => reject(new Error('Server start timeout')), 5000);
+  });
+
+  try {
+    const client = new TuiClient({ port: TEST_PORT, adminSecret: TEST_ADMIN_SECRET, token: TEST_TOKEN });
+
+    // 1. Test getDashboard()
+    const data = await client.getDashboard();
+    assert.strictEqual(data.status, 'online');
+    assert.strictEqual(typeof data.toolsCount, 'number');
+
+    // 2. Test setSettings()
+    const updateRes = await client.setSettings({ readOnly: true, disableShell: false });
+    assert.strictEqual(updateRes.success, true);
+    assert.strictEqual(updateRes.readOnly, true);
+    assert.strictEqual(updateRes.disableShell, false);
+
+    // 3. Test setTunnel()
+    const tunnelRes = await client.setTunnel('none');
+    assert.strictEqual(tunnelRes.tunnelMode, 'none');
+
+    // 4. Verify updated dashboard reflects settings
+    const updatedData = await client.getDashboard();
+    assert.strictEqual(updatedData.readOnly, true);
+    assert.strictEqual(updatedData.disableShell, false);
+
+  } finally {
+    srv.kill('SIGKILL');
+  }
+});

@@ -3,12 +3,11 @@
  * Easy MCP — launcher
  *
  * Starts the MCP server, opens a Cloudflare quick tunnel, and opens the
- * web dashboard in your browser. No terminal UI — everything happens on
- * the web page.
+ * web dashboard in your browser or a terminal UI (TUI).
  *
  * Usage:
  *   node easy-mcp.js [project-folder] [--port 9494] [--funnel] [--no-tunnel] [--no-open]
- *                    [--read-only] [--enable-shell] [--token <token>]
+ *                    [--tui] [--read-only] [--enable-shell] [--token <token>]
  *                    [--dangerously-skip-jail]  (no folder jail: whole machine)
  */
 'use strict';
@@ -25,6 +24,7 @@ const {
   findFreePort,
   killOldInstances
 } = require('./lib/launcher');
+const { startTui } = require('./lib/tui');
 
 let VERSION = '0.0.0';
 try {
@@ -60,7 +60,8 @@ function loadToken() {
 const TOKEN = loadToken();
 const NO_TUNNEL = args.includes('--no-tunnel');
 const TUNNEL_MODE = NO_TUNNEL ? 'none' : args.includes('--funnel') ? 'funnel' : args.includes('--cloudflare') ? 'cloudflare' : '';
-const NO_OPEN = args.includes('--no-open');
+const USE_TUI = args.includes('--tui');
+const NO_OPEN = args.includes('--no-open') || USE_TUI;
 const projectArg = args.find(a => !a.startsWith('--') && a !== argValue('--port', '') && a !== argValue('--token', ''));
 const SKIP_JAIL = args.includes('--dangerously-skip-jail');
 const projectDir = path.resolve(projectArg || (SKIP_JAIL ? path.parse(process.cwd()).root : process.cwd()));
@@ -87,20 +88,15 @@ async function main() {
       EASY_MCP_PROJECT: projectDir,
       ...(TUNNEL_MODE ? { EASY_MCP_TUNNEL: TUNNEL_MODE } : {})
     },
-    stdio: ['ignore', 'pipe', 'pipe']
+    stdio: USE_TUI ? ['ignore', 'ignore', 'pipe'] : ['ignore', 'pipe', 'pipe']
   });
-  server.stdout.on('data', d => process.stdout.write(d));
-  server.stderr.on('data', d => process.stderr.write(d));
 
-  const localDashboard = `http://127.0.0.1:${PORT}/?token=${TOKEN}`;
-  console.log(`Easy MCP v${VERSION}`);
-  console.log(`Project:   ${projectDir}`);
-  checkForUpdate(VERSION);
-  if (SKIP_JAIL) console.log('WARNING: --dangerously-skip-jail is ON. The AI can read, write and run commands anywhere on this machine.');
-  console.log(`Dashboard: ${localDashboard}`);
-
-  if (!NO_OPEN) setTimeout(() => openBrowser(localDashboard), 800);
-  console.log('Press Ctrl+C to stop.');
+  if (!USE_TUI) {
+    server.stdout.on('data', d => process.stdout.write(d));
+  }
+  server.stderr.on('data', d => {
+    if (!USE_TUI) process.stderr.write(d);
+  });
 
   const stop = () => {
     try { server.kill(); } catch {}
@@ -109,6 +105,23 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   server.on('exit', (code) => process.exit(code ?? 0));
+
+  if (USE_TUI) {
+    // Launch TUI in the active terminal
+    setTimeout(() => {
+      startTui({ port: PORT, token: TOKEN });
+    }, 500);
+  } else {
+    const localDashboard = `http://127.0.0.1:${PORT}/?token=${TOKEN}`;
+    console.log(`Easy MCP v${VERSION}`);
+    console.log(`Project:   ${projectDir}`);
+    checkForUpdate(VERSION);
+    if (SKIP_JAIL) console.log('WARNING: --dangerously-skip-jail is ON. The AI can read, write and run commands anywhere on this machine.');
+    console.log(`Dashboard: ${localDashboard}`);
+
+    if (!NO_OPEN) setTimeout(() => openBrowser(localDashboard), 800);
+    console.log('Press Ctrl+C to stop.');
+  }
 }
 
 main().catch(err => { console.error(err.message); process.exit(1); });
