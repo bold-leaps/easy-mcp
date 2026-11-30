@@ -97,9 +97,16 @@ const projectDir = path.resolve(argValue('--project', projectArg || process.env.
 async function main() {
   const configuredUrl = args.includes('--cloudflare') ? '' : PUBLIC_URL;
   const knownTunnels = KEEP_TUNNEL ? listTunnels() : [];
+  const projectTunnels = knownTunnels.filter(tunnel => tunnel.project && tunnel.project === projectDir);
   const reusableTunnel = KEEP_TUNNEL
-    ? (findTunnel({ id: TUNNEL_ID || undefined, url: TUNNEL_ID ? undefined : configuredUrl || undefined }) || (!TUNNEL_ID && knownTunnels.length === 1 ? knownTunnels[0] : null))
+    ? (findTunnel({ id: TUNNEL_ID || undefined, url: TUNNEL_ID ? undefined : configuredUrl || undefined }) || (!TUNNEL_ID && projectTunnels.length === 1 ? projectTunnels[0] : (!TUNNEL_ID && !projectTunnels.length && knownTunnels.length === 1 ? knownTunnels[0] : null)))
     : null;
+  if (KEEP_TUNNEL && TUNNEL_ID && !reusableTunnel) {
+    console.warn(`Warning: requested quick tunnel ${TUNNEL_ID} is no longer available; creating a new quick tunnel.`);
+  }
+  if (KEEP_TUNNEL && !TUNNEL_ID && projectTunnels.length > 1 && !reusableTunnel) {
+    console.warn(`Warning: multiple kept quick tunnels belong to ${projectDir}; use --tunnel-id ID to select one. Creating a new quick tunnel.`);
+  }
   const requestedUrl = reusableTunnel ? reusableTunnel.url : (KEEP_TUNNEL ? '' : configuredUrl);
   if (reusableTunnel) PORT = reusableTunnel.port;
   killOldInstances(PORT, { preserveTunnelPids: reusableTunnel ? [reusableTunnel.pid] : [] });

@@ -103,6 +103,8 @@ node easy-mcp.js [folder] [--project DIR] [--port 9494] [--public-url URL] [--no
 - `--keep-tunnel` — keep a newly created Cloudflare quick tunnel alive when Easy MCP exits. Its process and local port are registered so a later invocation can reuse it. `EASY_MCP_KEEP_TUNNEL=1` is equivalent.
 - `--tunnel-id ID` — select a registered kept tunnel to reuse. Use `node easy-mcp.js --list-tunnels` to find IDs.
 - `--list-tunnels`, `--terminate-tunnel ID`, `--terminate-all-tunnels` — inspect or terminate only tunnels managed by Easy MCP.
+
+With `EASY_MCP_KEEP_TUNNEL=1`, the simplest repeatable workflow is `node easy-mcp.js --tui`: the first invocation creates a kept quick tunnel, and the next invocation automatically reuses the kept tunnel registered for the same project. If multiple kept tunnels belong to that project, use `--tunnel-id ID`; if an explicitly configured ID no longer exists, Easy MCP creates a replacement and prints a warning.
 - `--no-open` — don't open the browser.
 
 Supported environment variables are listed in [`.env.example`](.env.example). A local `.env` is loaded automatically and ignored by Git.
