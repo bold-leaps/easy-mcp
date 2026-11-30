@@ -34,7 +34,8 @@ const {
   isLoopbackHost,
   isLocalAdminRequest,
   hostAllowed,
-  bearerOf
+  bearerOf,
+  realpathOrAncestor
 } = require('./lib/security');
 const { sendJson, readBody } = require('./lib/http-helpers');
 const { getStats } = require('./lib/stats');
@@ -88,7 +89,20 @@ const server = http.createServer(async (req, res) => {
     req._pathToken = decodeURIComponent(pathTokenMatch[1]);
     url.pathname = '/mcp';
   }
-  const principal = coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
+  let principal = coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
+  if (principal && principal.role !== 'supervisor' && principal.project_root !== realpathOrAncestor(state.projectRoot)) {
+    const revokedInstanceId = principal.agent_instance_id;
+    coordination.revoke({ agentInstanceId: revokedInstanceId });
+    principal = null;
+  }
+  if (principal?.role === 'agent' && principal.target) {
+    let target = null;
+    try { target = ZELLIJ.authorizationTarget(principal.agent_id, state.enabledAgents); } catch {}
+    if (!coordination.continuityMatches(principal, target)) {
+      coordination.revoke({ agentInstanceId: principal.agent_instance_id });
+      principal = null;
+    }
+  }
 
   // Browser-to-localhost hardening: block Private Network Access preflights,
   // DNS-rebinding Host headers, and cross-site form/fetch posts to loopback.
@@ -286,6 +300,8 @@ const server = http.createServer(async (req, res) => {
         readOnly: state.readOnly,
         disableShell: state.disableShell,
         gitCommitEnabled: state.gitCommitEnabled,
+        gitCommitSupported: state.gitCommitSupported,
+        agentTaskReportingEnabled: state.agentTaskReportingEnabled,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
@@ -303,7 +319,11 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/agent-pairing') {
       const body = JSON.parse(await readBody(req) || '{}');
       if (body.role === 'agent' && !state.enabledAgents.includes(body.agent_id)) return sendJson(res, 400, { success: false, error: 'Agent must be enabled in the TUI before pairing' });
-      try { return sendJson(res, 200, { success: true, ...coordination.createPairing({ role: body.role, agentId: body.agent_id, projectRoot: body.project_root || state.projectRoot, scopes: body.scopes, mode: body.mode || 'terminal_only', clientFamily: body.client_family }) }); } catch (err) { return sendJson(res, 400, { success: false, error: err.message }); }
+      if (body.project_root && path.resolve(body.project_root) !== path.resolve(state.projectRoot)) return sendJson(res, 400, { success: false, error: 'Pairing project must be the active project' });
+      try {
+        const target = body.role === 'agent' ? ZELLIJ.authorizationTarget(body.agent_id, state.enabledAgents) : null;
+        return sendJson(res, 200, { success: true, ...coordination.createPairing({ role: body.role, agentId: body.agent_id, projectRoot: state.projectRoot, scopes: body.scopes, mode: body.mode || 'terminal_only', clientFamily: body.client_family, target }) });
+      } catch (err) { return sendJson(res, 400, { success: false, error: err.message }); }
     }
 
     if (req.method === 'POST' && url.pathname === '/api/agent-revoke') {
@@ -325,7 +345,9 @@ const server = http.createServer(async (req, res) => {
         state.disabledTools = [...new Set(body.disabledTools.filter(name => typeof name === 'string' && names.has(name)))];
       }
       if (Array.isArray(body.enabledAgents)) {
+        const previous = new Set(state.enabledAgents);
         state.enabledAgents = body.enabledAgents.length ? ZELLIJ.validEnabledAgents(body.enabledAgents) : [];
+        for (const agentId of previous) if (!state.enabledAgents.includes(agentId)) coordination.revoke({ agentId });
       }
       if (typeof body.rememberEnabledAgents === 'boolean') state.rememberEnabledAgents = body.rememberEnabledAgents;
       if (state.rememberEnabledAgents) {
@@ -341,6 +363,8 @@ const server = http.createServer(async (req, res) => {
         readOnly: state.readOnly,
         disableShell: state.disableShell,
         gitCommitEnabled: state.gitCommitEnabled,
+        gitCommitSupported: state.gitCommitSupported,
+        agentTaskReportingEnabled: state.agentTaskReportingEnabled,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
@@ -348,7 +372,12 @@ const server = http.createServer(async (req, res) => {
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot(state.enabledAgents),
         agentOnboarding: { policy: state.agentOnboardingPolicy, registrations: coordination.listRegistrations() },
-        tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) }))
+        tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({
+          name: tool.name,
+          description: tool.description,
+          enabled: !state.disabledTools.includes(tool.name) && !(tool.requiresGitCommit && !state.gitCommitSupported) && !(tool.requiresAgentTaskReporting && !state.agentTaskReportingEnabled),
+          unavailable_reason: tool.requiresGitCommit && !state.gitCommitSupported ? 'git_commit_transaction_unavailable' : tool.requiresAgentTaskReporting && !state.agentTaskReportingEnabled ? 'agent_task_reporting_unavailable' : null
+        }))
       });
     }
 
