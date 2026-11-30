@@ -64,6 +64,7 @@ const {
 const { renderDashboardHtml, dashboardData } = require('./lib/dashboard');
 const coordination = require('./lib/agent-coordination');
 const browserFeed = require('./lib/browser-completion-feed');
+const { listTaskStatuses } = require('./lib/agent-tasks');
 
 let VERSION = '2.3.1';
 try {
@@ -228,6 +229,26 @@ const server = http.createServer(async (req, res) => {
         version: VERSION,
         zellij: ZELLIJ
       }));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/browser-observer/options') {
+      const targets = [];
+      for (const agentId of state.enabledAgents || []) {
+        try { targets.push(ZELLIJ.authorizationTarget(agentId, state.enabledAgents)); } catch {}
+      }
+      let tasks = [];
+      try {
+        tasks = listTaskStatuses(state.projectRoot).map(item => ({ task_id: item.task_id, agent_id: item.agent_id, state: item.state, target: item.target && item.target.session_id && item.target.pane_identity ? { session_id: item.target.session_id, pane_identity: item.target.pane_identity } : null }));
+      } catch {}
+      return sendJson(res, 200, {
+        enabled: state.browserCompletionFeedEnabled === true && Boolean(state.browserServerId),
+        configured: state.browserCompletionFeedEnabled === true,
+        server_id: state.browserServerId || null,
+        workspace_id: browserFeed.workspaceId(state.projectRoot),
+        enabled_agents: targets,
+        tasks,
+        subscriptions: browserFeed.listSubscriptions()
+      });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/status') {

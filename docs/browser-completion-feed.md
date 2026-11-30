@@ -12,6 +12,14 @@ Human provisioning and revocation use the local admin routes:
 - `POST /api/browser-observer/provision` with an explicit scope object;
 - `POST /api/browser-observer/revoke` with `subscription_id`.
 
+The local dashboard exposes the same workflow without shell commands: it shows
+whether the feed is explicitly enabled, lists fresh server-verified enabled
+agent targets and retained exact task IDs, and lets the human select a scope.
+The one-time observer token is displayed only in that local dashboard response;
+the options/status endpoints return server, workspace, subscription, and
+revocation metadata but never the token. No live provisioning or remote admin
+workflow is enabled.
+
 Provisioning returns the observer token once. It is never written to event
 records, URLs, logs, prompts, or page/content-script messages. A subscription
 is pinned to a nonempty server ID, canonical project root and derived workspace
@@ -91,3 +99,9 @@ is exhausted, revoke an existing subscription before provisioning another; a
 revoked credential cannot be reused, so reprovisioning returns a new token and
 subscription. Changing the server identity against an existing feed store is
 also rejected rather than reusing its emission authority.
+
+Retention is global across workspaces and server identities, so one busy feed
+can exhaust the bounded authority/event store for all feeds. Agent-binding
+monitoring remains limited to the exact server-owned session and pane identity
+verified at human provisioning; a missing, replaced, or recycled target does
+not authorize a new task. Exact task scopes remain the safest option.

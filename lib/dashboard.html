@@ -702,6 +702,19 @@
       </div>
     </div>
 
+    <!-- Browser observer provisioning: local human control only -->
+    <div class="card span-full" id="browserObserverCard">
+      <div class="card-header">
+        <div class="card-title">Browser Completion Observer</div>
+        <span id="browserObserverStatus" class="tag">DISABLED</span>
+      </div>
+      <div id="browserObserverHelp" class="t-desc">Disabled until the reviewed browser completion feed is explicitly enabled. Provisioning is local-only and requires human selection.</div>
+      <div id="browserObserverChoices" style="margin-top:12px;"></div>
+      <button class="btn" id="browserObserverProvision" onclick="provisionBrowserObserver()" disabled style="margin-top:12px;">Provision observer</button>
+      <div id="browserObserverResult" style="display:none;margin-top:12px;"></div>
+      <div id="browserObserverSubscriptions" style="margin-top:14px;"></div>
+    </div>
+
     <!-- Card 5: Background Jobs (Conditionally shown) -->
     <div class="card span-full jobs-panel" id="jobsCard">
       <div class="card-header">
@@ -820,6 +833,52 @@ async function saveSetting(key, value){
   }
 }
 
+async function refreshBrowserObserver(){
+  const status = document.getElementById('browserObserverStatus');
+  const choices = document.getElementById('browserObserverChoices');
+  const provision = document.getElementById('browserObserverProvision');
+  try {
+    const res = await fetch('/api/browser-observer/options' + q, { headers: { 'X-Easy-Mcp-Admin': ADMIN } });
+    const d = await res.json();
+    status.textContent = d.enabled ? 'ENABLED' : 'DISABLED';
+    status.style.color = d.enabled ? 'var(--ok)' : 'var(--muted)';
+    provision.disabled = !d.enabled;
+    choices.innerHTML = '<div class="t-desc">Server: <code>' + esc(d.server_id || 'not configured') + '</code> · Workspace: <code>' + esc(d.workspace_id || '') + '</code></div>' +
+      '<div style="margin-top:10px;font-weight:600;">Enabled agents (fresh verified target bindings)</div>' +
+      (d.enabled_agents || []).map((a, i) => '<label style="display:block;margin-top:6px;"><input type="checkbox" data-observer-agent="' + i + '"> ' + esc(a.agent_id) + '</label>').join('') +
+      '<div style="margin-top:10px;font-weight:600;">Exact approved tasks</div>' +
+      ((d.tasks || []).length ? d.tasks.map((t, i) => '<label style="display:block;margin-top:6px;"><input type="checkbox" data-observer-task="' + i + '"> <code>' + esc(t.task_id) + '</code> · ' + esc(t.state) + '</label>').join('') : '<div class="t-desc" style="margin-top:6px;">No retained structured tasks.</div>');
+    choices.dataset.options = JSON.stringify(d);
+    choices.dataset.project = window.__easyMcpProject || '';
+    document.getElementById('browserObserverSubscriptions').innerHTML = '<div style="font-weight:600;">Subscriptions</div>' + ((d.subscriptions || []).filter(s => !s.revoked_at).map(s => '<div style="margin-top:6px;"><code>' + esc(s.subscription_id) + '</code> <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="revokeBrowserObserver(' + JSON.stringify(s.subscription_id) + ')">Revoke</button></div>').join('') || '<div class="t-desc" style="margin-top:6px;">None.</div>');
+  } catch (e) { status.textContent = 'UNAVAILABLE'; provision.disabled = true; }
+}
+
+async function provisionBrowserObserver(){
+  const choices = document.getElementById('browserObserverChoices');
+  const d = JSON.parse(choices.dataset.options || '{}');
+  const agentInputs = [...choices.querySelectorAll('[data-observer-agent]')];
+  const taskInputs = [...choices.querySelectorAll('[data-observer-task]')];
+  const agentBindings = agentInputs.filter(input => input.checked).map(input => d.enabled_agents[Number(input.dataset.observerAgent)]);
+  const taskIds = taskInputs.filter(input => input.checked).map(input => d.tasks[Number(input.dataset.observerTask)].task_id);
+  if (!agentBindings.length && !taskIds.length) return;
+  const scope = { server_id: d.server_id, workspace_id: d.workspace_id, project_root: window.__easyMcpProject, task_ids: taskIds, agent_bindings: agentBindings };
+  const result = document.getElementById('browserObserverResult');
+  try {
+    const res = await fetch('/api/browser-observer/provision' + q, { method:'POST', headers:{'Content-Type':'application/json','X-Easy-Mcp-Admin':ADMIN}, body:JSON.stringify({ scope }) });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || 'Provisioning failed');
+    result.style.display = 'block';
+    result.innerHTML = '<div style="color:var(--ok);font-weight:600;">Created. Save this token now; it will not be shown again.</div><div class="t-desc" style="margin-top:6px;">Server: <code>' + esc(out.server_id) + '</code> · Workspace: <code>' + esc(out.workspace_id) + '</code> · Subscription: <code>' + esc(out.subscription_id) + '</code></div><textarea readonly style="width:100%;margin-top:8px;min-height:54px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);padding:8px;">' + esc(out.observer_token) + '</textarea>';
+    refreshBrowserObserver();
+  } catch (e) { result.style.display='block'; result.textContent = e.message; }
+}
+
+async function revokeBrowserObserver(subscriptionId){
+  await fetch('/api/browser-observer/revoke' + q, { method:'POST', headers:{'Content-Type':'application/json','X-Easy-Mcp-Admin':ADMIN}, body:JSON.stringify({subscription_id:subscriptionId}) });
+  refreshBrowserObserver();
+}
+
 async function toggleJail(checked){
   if (checked) {
     const yes = confirm(
@@ -902,6 +961,11 @@ async function tick(){
     document.getElementById('stErrors').textContent = d.totalErrors;
     document.getElementById('stSessions').textContent = d.sseSessions;
     document.getElementById('stTools').textContent = d.toolsCount;
+    const previousProject = window.__easyMcpProject;
+    window.__easyMcpProject = d.project;
+    if (previousProject !== d.project || document.getElementById('browserObserverChoices').dataset.project !== d.project) {
+      refreshBrowserObserver();
+    } else if (!document.getElementById('browserObserverChoices').dataset.options) refreshBrowserObserver();
 
     // Background jobs
     const jobsCard = document.getElementById('jobsCard');

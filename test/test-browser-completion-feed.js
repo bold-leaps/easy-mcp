@@ -56,7 +56,7 @@ test('synthetic validated task result produces scoped durable event and replay g
 function request(port, route, { method = 'GET', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ hostname: '127.0.0.1', port, path: route, method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers } }, res => {
-      let text = ''; res.on('data', chunk => { text += chunk; }); res.on('end', () => resolve({ status: res.statusCode, body: text ? JSON.parse(text) : null }));
+    let text = ''; res.on('data', chunk => { text += chunk; }); res.on('end', () => resolve({ status: res.statusCode, body: text ? (String(res.headers['content-type'] || '').includes('application/json') ? JSON.parse(text) : text) : null }));
     });
     req.on('error', reject); if (body) req.end(JSON.stringify(body)); else req.end();
   });
@@ -80,6 +80,12 @@ test('HTTP observer authorization and replay contract are explicit', async () =>
     assert.equal(empty.status, 200);
     assert.equal(empty.body.protocol_version, 1);
     assert.equal(empty.body.replay_gap, false);
+    const dashboard = await request(port, '/', { headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' } });
+    assert.equal(dashboard.status, 200);
+    assert.match(String(dashboard.body), /Browser Completion Observer/);
+    const options = await request(port, '/api/browser-observer/options', { headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' } });
+    assert.equal(options.status, 200);
+    assert.equal(Object.prototype.hasOwnProperty.call(options.body, 'observer_token'), false);
     for (const [route, method, body] of [['/mcp', 'POST', {}], ['/sse', 'GET', null], ['/messages', 'POST', {}], ['/call', 'POST', { name: 'ping', arguments: {} }], ['/api/browser-observer/provision', 'POST', { scope }], ['/oauth/token', 'POST', {}]]) {
       const blocked = await request(port, route, { method, headers: { Authorization: `Bearer ${token}`, ...(route.startsWith('/api/') ? { 'X-Easy-Mcp-Admin': 'not-the-admin' } : {}) }, body });
       assert.equal(blocked.status, 403, `${method} ${route} accepted browser credential`);
@@ -186,4 +192,28 @@ test('server identity changes cannot reuse task emission authority', () => {
   const second = feed.provision({ state, projectRoot: project, scope: secondScope });
   assert.throws(() => feed.poll({ state, principal: feed.authenticate(second.observer_token, state), projectRoot: project, afterCursor: 0 }), /browser_completion_feed_identity_changed/);
   fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('foreign workspace authority survives A to B to A polling', () => {
+  const projectA = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-a-'));
+  const projectB = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-b-'));
+  const rootA = fs.realpathSync(projectA); const rootB = fs.realpathSync(projectB);
+  const idA = '99999999-9999-4999-8999-999999999999'; const idB = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const identityA = { server_id: 'multi-server', workspace_id: feed.workspaceId(projectA), project_root: rootA };
+  const identityB = { server_id: 'multi-server', workspace_id: feed.workspaceId(projectB), project_root: rootB };
+  const event = (id, identity, cursor) => ({ protocol_version: 1, event_id: `completion-${cursor}`, cursor, subscription_scope: identity, task_id: id, agent_id: 'agent', outcome: 'completed', event_kind: 'completion', server_observed_at: new Date().toISOString(), verification_status: 'unverified', revision: `revision-${cursor}` });
+  fs.writeFileSync(feed.EVENTS_FILE, JSON.stringify({ next_cursor: 3, retained_from_cursor: 1, events: [event(idA, identityA, 1), event(idB, identityB, 2)], emissions: [
+    { task_id: idA, identity: identityA, terminal_revision: 'revision-1', verification_status: 'unverified', last_cursor: 1 },
+    { task_id: idB, identity: identityB, terminal_revision: 'revision-2', verification_status: 'unverified', last_cursor: 2 }
+  ] }));
+  const state = { browserCompletionFeedEnabled: true, browserServerId: 'multi-server' };
+  const a = feed.provision({ state, projectRoot: projectA, scope: { ...identityA, task_ids: [idA] } });
+  const b = feed.provision({ state, projectRoot: projectB, scope: { ...identityB, task_ids: [idB] } });
+  const firstA = feed.poll({ state, principal: feed.authenticate(a.observer_token, state), projectRoot: projectA, afterCursor: 0 });
+  const firstB = feed.poll({ state, principal: feed.authenticate(b.observer_token, state), projectRoot: projectB, afterCursor: 0 });
+  const secondA = feed.poll({ state, principal: feed.authenticate(a.observer_token, state), projectRoot: projectA, afterCursor: 0 });
+  assert.deepEqual(firstA.events.map(item => item.task_id), [idA]);
+  assert.deepEqual(firstB.events.map(item => item.task_id), [idB]);
+  assert.deepEqual(secondA.events.map(item => item.task_id), [idA]);
+  fs.rmSync(projectA, { recursive: true, force: true }); fs.rmSync(projectB, { recursive: true, force: true });
 });
