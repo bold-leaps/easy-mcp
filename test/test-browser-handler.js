@@ -33,5 +33,5 @@ test('popup mutation cannot omit scope to reach another conversation', async () 
 
 test('permission request is initiated by the control-center form and packaged assets are present', () => {
   const control = fs.readFileSync(require('node:path').join(__dirname, '../integrations/browser/src/control-center.js'), 'utf8'); assert.match(control, /permissions\?\.request/); assert.match(control, /binding-form/); assert.match(control, /\.onsubmit/);
-  for (const browser of ['chrome', 'firefox']) { const manifest = JSON.parse(fs.readFileSync(require('node:path').join(__dirname, `../integrations/browser/dist/${browser}/manifest.json`), 'utf8')); assert.equal(manifest.manifest_version, 3); assert.ok(fs.existsSync(require('node:path').join(__dirname, `../integrations/browser/dist/${browser}/icon.svg`))); }
+  for (const browser of ['chrome', 'firefox']) { const dir = require('node:path').join(__dirname, `../integrations/browser/dist/${browser}`); const manifest = JSON.parse(fs.readFileSync(require('node:path').join(dir, 'manifest.json'), 'utf8')); assert.equal(manifest.manifest_version, 3); assert.equal(manifest.content_scripts, undefined); assert.ok(fs.existsSync(require('node:path').join(dir, 'icon.png'))); assert.equal(fs.existsSync(require('node:path').join(dir, 'content.js')), false); }
 });

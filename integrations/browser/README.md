@@ -6,7 +6,7 @@ The build has a reviewed read-only GET transport but no live server credentials 
 
 ## Contract
 
-`contract-v1.json` is the shared fixture. The proposed endpoint returns `protocol_version`, `next_cursor`, `replay_gap`, `server_time`, and bounded terminal events with stable `event_id`, `task_id`, agent display identity, outcome, observation time, and verification status. The browser deduplicates by binding plus event ID before advancing its cursor. Invalid or unsupported responses are unavailable errors, not empty success.
+`contract-v1.json` is the shared fixture for Ken's `GET /browser/completions` endpoint. The endpoint returns `protocol_version`, numeric `next_cursor`, `replay_gap`, `server_time`, exact server/workspace/subscription identity, and bounded terminal events with stable `event_id`, UUIDv4 `task_id`, validated agent ID, outcome, event kind, revision, observation time, and verification status. The browser deduplicates by binding plus event ID before advancing its cursor. Invalid or unsupported responses are unavailable errors, not empty success.
 
 The server-side legacy feed may evolve independently, but it must preserve these assumptions at the version boundary. No changes were made to the independent `ken/browser-completion-feed` worktree.
 
@@ -18,9 +18,9 @@ Chrome: open `chrome://extensions`, enable Developer mode, choose **Load unpacke
 
 Firefox: open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `integrations/browser/dist/firefox/manifest.json`.
 
-The optional host permissions are placeholders for a future exact origin grant and are not used by the mock build. A production build must replace them with the approved Easy MCP origin and ChatGPT origins. Credentials belong only in background storage; this build stores none.
+The host permissions are optional so the user can grant only the exact approved Easy MCP origin from the Control Center. The extension includes no credentials; a user-provided observer bearer is stored only in background IndexedDB after that gesture. The packaged builds do not request ChatGPT host permission because draft insertion is disabled.
 
-The Control Center requests the exact Easy MCP origin permission from its Save-binding user gesture; the background verifies that permission before accepting the binding. Binding records in the coordinator state are authoritative. A destination or subscription cannot be changed in place; create a new binding so its cursor and queue identity cannot be reused. Chrome and Firefox builds include the packaged notification SVG used by the badge notification path.
+The Control Center requests the exact Easy MCP origin permission from its Save-binding user gesture; the background verifies that permission before accepting the binding. Binding records in the coordinator state are authoritative. A destination or subscription cannot be changed in place; create a new binding so its cursor and queue identity cannot be reused. Chrome and Firefox builds include a packaged PNG notification icon and do not load a content script.
 
 ## Local server provisioning
 
@@ -38,6 +38,7 @@ Provisioning is local-admin-only and no live credential or automatic browser pro
 - Busy, non-empty, disabled, changed, or unknown composers fail closed.
 - Browser alarms are best-effort wakeups and do not survive restart; cursor, bindings, events, and queue state are stored before a future transport acknowledges progress.
 - Queue edits use revisions, cancellation leaves event tombstones, and batching is bounded by item count and UTF-8 bytes.
+- Copying does not claim delivery. The user can explicitly mark an item handled, archive it, and reclaim bounded terminal records; replay gaps remain sticky until explicitly acknowledged.
 - Real ChatGPT UI smoke testing, live credentials, automatic submission, private APIs, and production origin approval remain deferred pending review. The candidate's server-to-extension contract is covered by a local fixture test using an actual HTTP server response.
 
 Browser API references checked on 2026-11-30:
