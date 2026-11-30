@@ -64,8 +64,8 @@ async function handleMessage(message, sender) {
   if (message.type === 'control_snapshot') { if (page !== 'control') throw new Error('Global snapshot is control-center only'); return coordinator.snapshot(); }
   const popupScope = page === 'popup';
   if (message.type === 'queue_edit') { await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision); }
-  if (message.type === 'queue_manual') { await requireBindingRevision(message, popupScope); return coordinator.addManual(message.bindingId, message.text); }
-  if (message.type === 'queue_state') { await requireBindingRevision(message, popupScope); return coordinator.setState(message.queueId, message.action); }
+  if (message.type === 'queue_manual') { await requireBindingRevision(message, popupScope); const result = await coordinator.addManual(message.bindingId, message.text); await updateBadge(); return result; }
+  if (message.type === 'queue_state') { await requireBindingRevision(message, popupScope); const result = await coordinator.setState(message.queueId, message.action); await updateBadge(); return result; }
   if (message.type === 'queue_handled') { await requireBindingRevision(message, popupScope); const result = await coordinator.markHandled(message.queueId, message.revision); await updateBadge(); return result; }
   if (message.type === 'queue_archive') { await requireBindingRevision(message, popupScope); const result = await coordinator.archive(message.queueId, message.revision); await updateBadge(); return result; }
   if (message.type === 'queue_reorder') { await requireBindingRevision(message, popupScope); return coordinator.reorder(message.queueId, message.direction); }
@@ -97,6 +97,7 @@ async function pollBindings() {
   if (pollFlight) return pollFlight; pollFlight = serializeBindingWork(async () => {
   const [bindingSnapshot, credentialRecords] = await Promise.all([coordinator.snapshot(), credentialStore.all()]); const credentials = Object.fromEntries(credentialRecords.map(record => [record.binding_id, record]));
   for (const binding of bindingSnapshot.bindings) {
+    if (binding.status === 'revoked') continue;
     const credential = credentials[binding.binding_id]; if (!credential) { await coordinator.setHealth(binding.binding_id, { state: 'disconnected', last_error: 'Observer credential unavailable' }); continue; }
     const retry = retryState.get(binding.binding_id); if (retry && retry.next > Date.now()) continue;
     try { const snapshot = await coordinator.snapshot(); const bound = snapshot.bindings.find(item => item.binding_id === binding.binding_id); const cursor = Number.isSafeInteger(snapshot.cursorByBinding?.[binding.binding_id]) ? snapshot.cursorByBinding[binding.binding_id] : 0; const feed = await core.fetchCompletionPage({ origin: credential.origin, token: credential.token, afterCursor: cursor }); const latest = await coordinator.snapshot(); const current = latest.bindings.find(item => item.binding_id === binding.binding_id); if (!bound || !current || bound.revision !== current.revision || bound.server_key !== current.server_key || current.status === 'revoked') continue; const result = await coordinator.ingest(binding.binding_id, feed); const after = await coordinator.snapshot(); const stickyGap = Boolean(after.gapByBinding?.[binding.binding_id]?.active); await coordinator.setHealth(binding.binding_id, { state: stickyGap ? 'replay_gap' : 'online', last_success: new Date().toISOString(), error: null }); retryState.delete(binding.binding_id); await updateBadge(); if (result.events_added) await notifyCompletion(); }
