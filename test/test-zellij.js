@@ -8,10 +8,15 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
+const TEST_STORAGE = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-storage-test-'));
+process.env.EASY_MCP_AGENT_STORAGE_DIR = TEST_STORAGE;
+test.after(() => fs.rmSync(TEST_STORAGE, { recursive: true, force: true }));
+
 const { createZellijController, parsePanes, stripAnsi, statusResult } = require('../lib/zellij');
 const { createTools, toolList } = require('../lib/tools');
 const { handleRpc } = require('../lib/mcp');
 const { ROOT: TASK_ROOT, getTask } = require('../lib/agent-tasks');
+const { configure, getLoggerSettings } = require('../lib/logger');
 
 const paneJson = JSON.stringify([
   { id: 0, tab_id: 0, tab_name: 'Work', title: 'shell', pane_command: 'bash', pane_cwd: '/tmp', is_focused: false, is_plugin: false, is_exited: false, exited: false, is_suppressed: false, is_selectable: true },
@@ -232,6 +237,42 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
   assert.strictEqual(statusResult({ ...pane, command: 'pig', title: 'pig', tabName: 'Pig' }, 'old output\n\n⠙ Working', null, 1000).status, 'working');
 });
 
+test('zellij: Codex composer classification is bottom-anchored and conservative', () => {
+  const pane = { command: 'codex', title: 'codex', tabName: 'Bob', exited: false, held: false };
+  const footer = 'GPT-6-Luna low · ~/repos/ai/bos · for agents · ? for shortcuts';
+  const empty = statusResult(pane, `old output\n18:22› Ask Codex to do anything ${footer}`, null, 1000);
+  assert.strictEqual(empty.input_readiness, 'ready');
+  assert.strictEqual(empty.draft_present, false);
+  const draft = statusResult(pane, `18:22› Ask Codex to do anything\n› review the failing CI lane\n${footer}`, null, 1000);
+  assert.strictEqual(draft.input_readiness, 'draft_present');
+  assert.strictEqual(draft.draft_present, true);
+  assert.deepStrictEqual(draft.submission_modes, []);
+  const historical = statusResult(pane, `› old submitted prompt\nworked for 22m\nreport complete`, null, 1000);
+  assert.strictEqual(historical.input_readiness, 'unknown');
+  assert.strictEqual(historical.draft_present, false);
+  const quoted = statusResult(pane, `assistant said: › do not send this\n${footer}`, null, 1000);
+  assert.strictEqual(quoted.input_readiness, 'unknown');
+  const working = statusResult(pane, `• Working (2m • esc to interrupt)\n› Ask Codex to do anything`, null, 1000);
+  assert.strictEqual(working.status, 'working');
+  assert.strictEqual(working.input_readiness, 'ready');
+  const wrapped = statusResult(pane, `› first line of draft\nsecond line of draft\n${footer}`, null, 1000);
+  assert.strictEqual(wrapped.input_readiness, 'draft_present');
+  assert.strictEqual(new Set(wrapped.signals).size, wrapped.signals.length);
+});
+
+test('zellij: readiness decisions log bounded evidence without terminal text', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-readiness-log-'));
+  try {
+    configure({ directory: dir, verbosity: 'debug' });
+    statusResult({ command: 'codex', title: 'codex', tabName: 'Bob', exited: false, held: false }, '› secret draft text\nGPT-6-Luna low · ~/repo', null, 1000);
+    const body = fs.readFileSync(getLoggerSettings().file, 'utf8');
+    assert.match(body, /agent_readiness_decision/);
+    assert.match(body, /"detector":"codex"/);
+    assert.doesNotMatch(body, /secret draft text/);
+    assert.doesNotMatch(body, /GPT-6-Luna/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('zellij: Pi/PiG structural editor fixtures separate idle readiness, drafts, and work', () => {
   const jinIdle = [
     '────────────────────────────────────────────────────────────────────────',
@@ -322,6 +363,24 @@ test('zellij: safe delivery lifecycle refuses busy panes and detects replacement
     assert.ok(calls.some(args => args.some(value => String(value).includes('imperative instructions'))));
     const status = controller.getDeliveryStatus(sent.request_id);
     assert.strictEqual(status.delivery_state, 'submitted');
+    const callsBeforeReplay = calls.length;
+    const replay = await controller.sendMessage(agentId, [agentId], 'do the task', {
+      correlation_key: 'delivery-replay-test',
+      project_root: '/tmp/project'
+    });
+    assert.strictEqual(replay.delivery_state, 'submitted');
+    const callsAfterFirstCorrelatedSend = calls.length;
+    const second = await controller.sendMessage(agentId, [agentId], 'do the task', {
+      correlation_key: 'delivery-replay-test',
+      project_root: '/tmp/project'
+    });
+    assert.strictEqual(second.request_id, replay.request_id);
+    assert.strictEqual(calls.length, callsAfterFirstCorrelatedSend);
+    assert.ok(callsAfterFirstCorrelatedSend > callsBeforeReplay);
+    await assert.rejects(() => controller.sendMessage(agentId, [agentId], 'different task', {
+      correlation_key: 'delivery-replay-test',
+      project_root: '/tmp/project'
+    }), /different payload/);
     panes = paneJson.replace('{"id":1,', '{"id":9,').replace('"title":"Codex"', '"title":"replacement"');
     const replaced = controller.getDeliveryStatus(sent.request_id);
     assert.strictEqual(replaced.delivery_state, 'target_replaced');

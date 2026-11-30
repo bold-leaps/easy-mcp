@@ -23,6 +23,47 @@ test('security: git internals blocked when shell disabled', () => {
   assert.throws(() => assertNotGitInternal(path.join(root, '.git/config'), root, false), /Writing git internals/);
 });
 
+test('security: nested repository data is writable while metadata stays blocked', () => {
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'easy-mcp-nested-git-'));
+  const nested = path.join(root, 'nested-repo');
+  const worktree = path.join(root, 'nested-worktree');
+  try {
+    fs.mkdirSync(path.join(nested, '.git', 'objects'), { recursive: true });
+    fs.mkdirSync(path.join(worktree, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(worktree, '.git', 'gitdir'), 'metadata');
+    fs.writeFileSync(path.join(worktree, '.git'), path.join(nested, '.git'));
+  } catch (error) {
+    // A real worktree's .git is a file; retain the ordinary nested-repo case.
+    if (error.code !== 'EISDIR') throw error;
+  }
+  try {
+    assert.doesNotThrow(() => assertNotGitInternal(path.join(nested, 'src', 'new.js'), root, true));
+    assert.doesNotThrow(() => assertNotGitInternal(path.join(nested, 'src', 'new.js'), root, false));
+    assert.throws(() => assertNotGitInternal(path.join(nested, '.git', 'config'), root, true), /git internals/);
+    assert.throws(() => assertNotGitInternal(path.join(root, '.gitmodules'), root, true), /git internals/);
+    const alias = path.join(root, 'git-alias');
+    fs.symlinkSync(path.join(nested, '.git'), alias, 'dir');
+    assert.throws(() => assertNotGitInternal(path.join(alias, 'objects', 'x'), root, true), /git internals/);
+    assert.doesNotThrow(() => assertNotGitInternal(path.join(nested, 'src', 'new.js'), root, false));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('tools: nested repository files support write, edit, binary, and delete', async () => {
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'easy-mcp-nested-tools-'));
+  fs.mkdirSync(path.join(root, 'repo', '.git'), { recursive: true });
+  const state = { projectRoot: root, recentProjects: [], readOnly: false, disableShell: true, skipJail: false, publicUrl: '', tunnelMode: 'none', tunnelError: '', startedAt: Date.now(), disabledTools: [], enabledAgents: [] };
+  const tools = createTools(state, () => {});
+  try {
+    await callTool(tools, 'write_file', { path: 'repo/src/new.txt', content: 'before' }, state);
+    await callTool(tools, 'edit_file', { path: 'repo/src/new.txt', old_text: 'before', new_text: 'after' }, state);
+    await callTool(tools, 'write_file_binary', { path: 'repo/src/data.bin', data: 'AAE=' }, state);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'repo/src/new.txt'), 'utf8'), 'after');
+    await callTool(tools, 'delete_file', { path: 'repo/src/new.txt' }, state);
+    await assert.rejects(() => callTool(tools, 'write_file', { path: 'repo/.git/config', content: 'unsafe' }, state), /git internals/);
+    await assert.rejects(() => callTool(tools, 'write_file', { path: 'repo/src/blocked.txt', content: 'no' }, { ...state, readOnly: true }), /read-only/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('security: isPrivateHost detects local and private IP addresses', () => {
   assert.strictEqual(isPrivateHost('localhost'), true);
   assert.strictEqual(isPrivateHost('127.0.0.1'), true);

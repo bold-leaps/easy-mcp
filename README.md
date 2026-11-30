@@ -112,6 +112,8 @@ Supported environment variables are listed in [`.env.example`](.env.example). A 
 
 Audit logs are written as one process file per start. The default is `playground/logs/YYYY-MM-DD_HH-MM-SS.log`; configure the directory with `--log-dir` or `EASY_MCP_LOG_DIR`, and verbosity with `--log-verbosity` or `EASY_MCP_LOG_VERBOSITY`. Logs contain request/tool metadata only, not prompts, arguments, file contents, tokens, or authorization headers.
 
+Agent readiness decisions are debug-level, privacy-safe records containing the agent identity, detector, status/readiness/safety, supported submission modes, unique evidence labels, observation time, and a bounded refusal category. Terminal output and draft text are never logged. Git protection blocks actual `.git` metadata components and the root `.gitmodules` file; ordinary files inside nested repositories and worktrees remain available under the selected project root.
+
 MCP clients that support dynamic catalogs receive `notifications/tools/list_changed` when human settings change. Other clients should refresh `tools/list` after reconnecting or when a tool reports that it is disabled. Read-only mode blocks file writes, shell commands, job starts/stops, deletes, and agent task delivery; the folder jail is path enforcement rather than an OS sandbox, and shell/agents retain the server user's permissions.
 
 ### Structured agent tasks

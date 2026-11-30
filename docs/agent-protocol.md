@@ -160,6 +160,21 @@ request, and pane provenance are exposed only as a redacted diagnostic;
 their result content and artifacts cannot be retrieved or verified by assuming
 the caller's current project.
 
+Task and standalone delivery metadata is stored beneath the private Easy MCP
+storage root (`EASY_MCP_AGENT_STORAGE_DIR` can select an isolated root for
+tests). Writes use a private directory, ownership checks, an exclusive lock,
+atomic replacement, and directory fsync where supported. Lock contention,
+ownership failures, malformed/oversized records, and capacity exhaustion fail
+closed; active or uncertain records are not evicted to make room. Older task
+registries are read for authorized records while existing in-flight result
+paths are preserved.
+
+`agent_task` and `send_agent_message` accept an optional project/agent-scoped
+`correlation_key`. The key is bound to the payload and target before terminal
+side effects. Repeating the same key with the same payload returns the durable
+record without resending; a different payload is rejected. Retained records
+are bounded and expiry/capacity may prevent reuse after cleanup.
+
 ## Capability and permission semantics
 
 `get_capabilities` distinguishes `discoverable_tools` (shown by `tools/list`)
