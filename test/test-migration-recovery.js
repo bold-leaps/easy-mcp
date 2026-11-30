@@ -78,7 +78,7 @@ test('legacy task migration preserves old result paths across real process resta
   assert.equal(statuses[2].evidence, 'result_not_written');
   assert.equal(statuses[3].evidence, 'malformed_result_json');
   assert.equal(statuses[4].evidence, 'invalid_state');
-  assert.equal(statuses[5].evidence, 'invalid_timestamp');
+  assert.equal(statuses[5].evidence, 'invalid_timestamp_claim');
   fs.rmSync(root, { recursive: true, force: true });
 });
 
