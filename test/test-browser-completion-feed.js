@@ -53,6 +53,16 @@ test('synthetic validated task result produces scoped durable event and replay g
   fs.rmSync(project, { recursive: true, force: true });
 });
 
+test('browser connection origin requires a verified tunnel or explicit safe confirmation', () => {
+  assert.equal(feed.connectionOrigin({ state: { publicUrl: 'https://tunnel.example' } }), 'https://tunnel.example');
+  assert.equal(feed.connectionOrigin({ state: {}, origin: 'http://127.0.0.1:9494', originConfirmed: true }), 'http://127.0.0.1:9494');
+  assert.throws(() => feed.connectionOrigin({ state: {}, origin: 'https://approved.example' }), /origin_confirmation_required/);
+  assert.throws(() => feed.connectionOrigin({ state: {}, origin: 'http://remote.example', originConfirmed: true }), /origin_unsafe/);
+  assert.throws(() => feed.connectionOrigin({ state: {}, origin: 'https://approved.example/mcp/secret' }), /path_confirmation_required/);
+  assert.equal(feed.connectionOrigin({ state: {}, origin: 'https://approved.example/mcp', originConfirmed: true }), 'https://approved.example');
+  assert.throws(() => feed.connectionOrigin({ state: {}, origin: 'https://approved.example/mcp?token=secret', originConfirmed: true }), /invalid_origin/);
+});
+
 function request(port, route, { method = 'GET', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ hostname: '127.0.0.1', port, path: route, method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers } }, res => {
@@ -73,10 +83,16 @@ test('HTTP observer authorization and replay contract are explicit', async () =>
     const httpTaskRoot = path.join(httpStorage, 'tasks'); fs.mkdirSync(httpTaskRoot, { recursive: true });
     fs.writeFileSync(path.join(httpTaskRoot, 'registry.json'), JSON.stringify([{ task_id: taskId, request_id: 'http-request', agent_id: 'http-agent', project_root: fs.realpathSync(project), result_path: path.join(httpTaskRoot, `${taskId}.json`), created_ms: Date.now(), state: 'submitted', accepted: null, snapshots: [], verification: null }]));
     const scope = { server_id: 'fixture-http-server', workspace_id: feed.workspaceId(project), project_root: fs.realpathSync(project), task_ids: [taskId] };
-    const provision = await request(port, '/api/browser-observer/provision', { method: 'POST', headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' }, body: { scope } });
+    const provision = await request(port, '/api/browser-observer/provision', { method: 'POST', headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' }, body: { scope, origin: `http://127.0.0.1:${port}`, origin_confirmed: true } });
     assert.equal(provision.status, 200);
     assert.equal(provision.headers['cache-control'], 'no-store');
-    const token = provision.body.observer_token;
+    assert.deepEqual(Object.keys(provision.body.configuration).sort(), ['observer_token', 'origin', 'schema', 'server_id', 'subscription_id', 'version', 'workspace_id'].sort());
+    assert.equal(provision.body.configuration.schema, 'easy-mcp-browser-connection');
+    assert.equal(provision.body.configuration.version, 1);
+    assert.equal(provision.body.configuration.origin, `http://127.0.0.1:${port}`);
+    assert.equal(Object.prototype.hasOwnProperty.call(provision.body, 'observer_token'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(provision.body.configuration, 'project_root'), false);
+    const token = provision.body.configuration.observer_token;
     const unauthorized = await request(port, '/browser/completions?after_cursor=0', { headers: { Authorization: 'Bearer wrong-token' } });
     assert.equal(unauthorized.status, 401);
     const empty = await request(port, '/browser/completions?after_cursor=0', { headers: { Authorization: `Bearer ${token}` } });
@@ -90,17 +106,19 @@ test('HTTP observer authorization and replay contract are explicit', async () =>
     assert.equal(dashboard.status, 200);
     assert.match(String(dashboard.body), /Browser Completion Observer/);
     const dashboardSource = fs.readFileSync(path.join(__dirname, '..', 'lib', 'dashboard.html'), 'utf8');
-    assert.match(dashboardSource, /data-observer-revoke/);
-    assert.match(dashboardSource, /addEventListener\('click', \(\) => revokeBrowserObserver/);
+    assert.match(dashboardSource, /Copy configuration/);
+    assert.match(dashboardSource, /Warning: this one-time JSON contains a read-only secret/);
+    assert.match(dashboardSource, /replaceChildren\(\)/);
+    assert.doesNotMatch(dashboardSource, /result\.innerHTML\s*=.*observer_token/);
     const options = await request(port, '/api/browser-observer/options', { headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' } });
     assert.equal(options.status, 200);
     assert.equal(Object.prototype.hasOwnProperty.call(options.body, 'observer_token'), false);
-    for (const [route, method, body] of [['/mcp', 'POST', {}], ['/sse', 'GET', null], ['/messages', 'POST', {}], ['/call', 'POST', { name: 'ping', arguments: {} }], ['/api/browser-observer/provision', 'POST', { scope }], ['/oauth/token', 'POST', {}]]) {
+    for (const [route, method, body] of [['/mcp', 'POST', {}], ['/sse', 'GET', null], ['/messages', 'POST', {}], ['/call', 'POST', { name: 'ping', arguments: {} }], ['/api/browser-observer/provision', 'POST', { scope, origin: `http://127.0.0.1:${port}`, origin_confirmed: true }], ['/oauth/token', 'POST', {}]]) {
       const blocked = await request(port, route, { method, headers: { Authorization: `Bearer ${token}`, ...(route.startsWith('/api/') ? { 'X-Easy-Mcp-Admin': 'not-the-admin' } : {}) }, body });
       assert.equal(blocked.status, 403, `${method} ${route} accepted browser credential`);
       assert.equal(blocked.body.error, 'browser_observer_endpoint_only');
     }
-    const revoked = await request(port, '/api/browser-observer/revoke', { method: 'POST', headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' }, body: { subscription_id: provision.body.subscription_id } });
+    const revoked = await request(port, '/api/browser-observer/revoke', { method: 'POST', headers: { 'X-Easy-Mcp-Admin': 'fixture-admin-secret' }, body: { subscription_id: provision.body.configuration.subscription_id } });
     assert.equal(revoked.status, 200);
     const afterRevoke = await request(port, '/browser/completions?after_cursor=0', { headers: { Authorization: `Bearer ${token}` } });
     assert.equal(afterRevoke.status, 401);

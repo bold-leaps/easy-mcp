@@ -127,10 +127,10 @@ test('integrated local server response feeds the browser contract and queue', as
   try {
     await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('integration server start timeout')), 5000); child.stdout.on('data', data => { if (data.toString().includes('Easy MCP server on')) { clearTimeout(timer); resolve(); } }); child.on('error', reject); });
     const scope = { server_id: 'integration-server', workspace_id: workspaceId, project_root: root, task_ids: [taskId] };
-    const provisionResponse = await fetch(`http://127.0.0.1:${port}/api/browser-observer/provision`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Easy-Mcp-Admin': 'integration-admin' }, body: JSON.stringify({ scope }) });
+    const provisionResponse = await fetch(`http://127.0.0.1:${port}/api/browser-observer/provision`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Easy-Mcp-Admin': 'integration-admin' }, body: JSON.stringify({ scope, origin: `http://127.0.0.1:${port}`, origin_confirmed: true }) });
     assert.equal(provisionResponse.status, 200);
     const provision = await provisionResponse.json();
-    const feed = await fetchCompletionPage({ origin: `http://127.0.0.1:${port}`, token: provision.observer_token, afterCursor: 0 });
+    const feed = await fetchCompletionPage({ origin: `http://127.0.0.1:${port}`, token: provision.configuration.observer_token, afterCursor: 0 });
     assert.equal(validateFeed(feed).protocol_version, 1);
     assert.equal(feed.events.length, 1);
     const store = new MemoryStore(); const coordinator = new CompletionCoordinator(store);

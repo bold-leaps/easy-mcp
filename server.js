@@ -237,10 +237,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && url.pathname === '/api/browser-observer/options') {
-      if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 200, { enabled: false, configured: state.browserCompletionFeedEnabled === true, server_id: state.browserServerId || null, workspace_id: browserFeed.workspaceId(state.projectRoot), project_root: state.projectRoot, enabled_agents: [], tasks: [], subscriptions: [] });
+      const verifiedOrigin = browserFeed.verifiedTunnelOrigin(state);
+      if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 200, { enabled: false, configured: state.browserCompletionFeedEnabled === true, server_id: state.browserServerId || null, workspace_id: browserFeed.workspaceId(state.projectRoot), project_root: state.projectRoot, verified_origin: verifiedOrigin, origin_requires_confirmation: !verifiedOrigin, enabled_agents: [], tasks: [], subscriptions: [] });
       let tasks = [];
       try {
-        tasks = listTaskStatuses(state.projectRoot).map(item => ({ task_id: item.task_id, agent_id: item.agent_id, state: item.state, target: item.target && item.target.session_id && item.target.pane_identity ? { session_id: item.target.session_id, pane_identity: item.target.pane_identity } : null }));
+        tasks = listTaskStatuses(state.projectRoot).map(item => ({ task_id: item.task_id, agent_id: typeof item.agent_id === 'string' ? item.agent_id.slice(0, 120) : '', state: typeof item.state === 'string' ? item.state.slice(0, 40) : 'unknown', target: item.target && item.target.session_id && item.target.pane_identity ? { session_id: item.target.session_id, pane_identity: item.target.pane_identity } : null }));
       } catch {}
       return sendJson(res, 200, {
         enabled: state.browserCompletionFeedEnabled === true && Boolean(state.browserServerId),
@@ -248,6 +249,8 @@ const server = http.createServer(async (req, res) => {
         server_id: state.browserServerId || null,
         workspace_id: browserFeed.workspaceId(state.projectRoot),
         project_root: state.projectRoot,
+        verified_origin: verifiedOrigin,
+        origin_requires_confirmation: !verifiedOrigin,
         enabled_agents: [],
         future_agent_monitoring: 'disabled_until_process_continuity_is_proven',
         tasks,
@@ -387,7 +390,8 @@ const server = http.createServer(async (req, res) => {
       try {
         res.setHeader('Cache-Control', 'no-store');
         const body = JSON.parse(await readBody(req) || '{}');
-        return sendJson(res, 200, browserFeed.provision({ state, projectRoot: state.projectRoot, scope: body.scope || {}, validateTarget: binding => ZELLIJ.authorizationTarget(binding.agent_id, state.enabledAgents) }));
+        const configuration = browserFeed.provisionConnection({ state, projectRoot: state.projectRoot, scope: body.scope || {}, origin: body.origin || '', originConfirmed: body.origin_confirmed === true, validateTarget: binding => ZELLIJ.authorizationTarget(binding.agent_id, state.enabledAgents) });
+        return sendJson(res, 200, { success: true, configuration });
       } catch (err) { return sendJson(res, ['browser_completion_feed_unavailable', 'browser_observer_capacity', 'browser_observer_target_validation_unavailable'].includes(err.message) ? 503 : 400, { success: false, error: err.message }); }
     }
 

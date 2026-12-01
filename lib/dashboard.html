@@ -213,6 +213,18 @@
     border-color: var(--gold);
     box-shadow: 0 0 0 2px var(--gold-glow);
   }
+  .observer-row { display: grid; gap: 6px; margin-top: 12px; }
+  .observer-row label { font-size: 12px; font-weight: 700; color: var(--text); }
+  .observer-help { font-size: 11px; line-height: 1.45; color: var(--muted); }
+  .observer-error { color: var(--err); font-size: 12px; min-height: 16px; margin-top: 8px; }
+  .observer-json { width: 100%; min-height: 150px; margin-top: 10px; padding: 10px; resize: vertical; background: var(--input-bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); font: 12px/1.45 'JetBrains Mono', monospace; }
+  .observer-task-list { display: grid; gap: 8px; }
+  .observer-task { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; padding: 9px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  .observer-task span { display: grid; gap: 2px; font-size: 12px; }
+  .observer-task small { color: var(--muted); font-size: 11px; }
+  .advanced-settings { margin-top: 4px; }
+  .advanced-settings summary { cursor: pointer; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+  .advanced-settings[open] summary { color: var(--gold); margin-bottom: 14px; }
 
   .btn {
     display: inline-flex;
@@ -636,6 +648,8 @@
         </div>
       </div>
 
+      <details class="advanced-settings">
+        <summary>Advanced security settings</summary>
       <div class="toggle-group">
         <div class="toggle-item" data-tip="The AI can read and search files but cannot write, edit or delete anything. Good for code review and Q&A sessions.">
           <div class="toggle-meta">
@@ -681,6 +695,7 @@
           </label>
         </div>
       </div>
+      </details>
 
       <div class="telemetry-row">
         <div class="telemetry-col">
@@ -708,9 +723,19 @@
         <div class="card-title">Browser Completion Observer</div>
         <span id="browserObserverStatus" class="tag">DISABLED</span>
       </div>
-      <div id="browserObserverHelp" class="t-desc">Disabled until the reviewed browser completion feed is explicitly enabled. Provisioning is local-only and requires human selection.</div>
+      <div id="browserObserverHelp" class="t-desc">Provision a read-only browser connection for exact selected tasks. The feed remains off unless explicitly enabled.</div>
       <div id="browserObserverChoices" style="margin-top:12px;"></div>
-      <button class="btn" id="browserObserverProvision" onclick="provisionBrowserObserver()" disabled style="margin-top:12px;">Provision observer</button>
+      <div class="observer-row">
+        <label for="browserObserverOrigin">Browser connection origin</label>
+        <input class="input-text" id="browserObserverOrigin" type="text" autocomplete="off" placeholder="https://approved.example">
+        <div class="observer-help" id="browserObserverOriginHelp">Use the verified HTTPS tunnel shown here. If you enter a different origin, confirm it explicitly. Never paste an MCP URL or credential here.</div>
+      </div>
+      <div class="observer-row">
+        <label><input type="checkbox" id="browserObserverOriginConfirm"> I confirm this exact origin is reachable by my browser</label>
+        <div class="observer-help">Required for an explicitly entered origin, loopback origin, or an MCP URL path that will be reduced to its origin.</div>
+      </div>
+      <div id="browserObserverError" class="observer-error" role="alert"></div>
+      <button class="btn" id="browserObserverProvision" onclick="provisionBrowserObserver()" disabled style="margin-top:12px;">Create copy-paste configuration</button>
       <div id="browserObserverResult" style="display:none;margin-top:12px;"></div>
       <div id="browserObserverSubscriptions" style="margin-top:14px;"></div>
     </div>
@@ -749,6 +774,7 @@
 <script>
 const ADMIN = '__EASY_MCP_ADMIN__';
 const q = '';
+let browserObserverOptions = null;
 
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
@@ -837,52 +863,119 @@ async function refreshBrowserObserver(){
   const status = document.getElementById('browserObserverStatus');
   const choices = document.getElementById('browserObserverChoices');
   const provision = document.getElementById('browserObserverProvision');
+  const origin = document.getElementById('browserObserverOrigin');
+  const originHelp = document.getElementById('browserObserverOriginHelp');
+  const error = document.getElementById('browserObserverError');
   try {
     const res = await fetch('/api/browser-observer/options' + q, { headers: { 'X-Easy-Mcp-Admin': ADMIN } });
     const d = await res.json();
+    browserObserverOptions = d;
     status.textContent = d.enabled ? 'ENABLED' : 'DISABLED';
     status.style.color = d.enabled ? 'var(--ok)' : 'var(--muted)';
     provision.disabled = !d.enabled;
-    choices.innerHTML = '<div class="t-desc">Server: <code>' + esc(d.server_id || 'not configured') + '</code> · Workspace: <code>' + esc(d.workspace_id || '') + '</code></div>' +
-      '<div style="margin-top:10px;font-weight:600;">Exact approved tasks only</div><div class="t-desc" style="margin-top:4px;">Future-agent monitoring is disabled until process continuity can be proven.</div>' +
-      ((d.tasks || []).length ? d.tasks.map((t, i) => '<label style="display:block;margin-top:6px;"><input type="checkbox" data-observer-task="' + i + '"> <code>' + esc(t.task_id) + '</code> · ' + esc(t.state) + '</label>').join('') : '<div class="t-desc" style="margin-top:6px;">No retained structured tasks.</div>');
-    choices.dataset.options = JSON.stringify(d);
+    choices.replaceChildren();
+    const identity = document.createElement('div');
+    identity.className = 'observer-help';
+    identity.textContent = 'Server ' + (d.server_id || 'not configured') + ' · workspace ' + (d.workspace_id || 'unavailable');
+    choices.append(identity);
+    const heading = document.createElement('div');
+    heading.style.cssText = 'margin-top:12px;font-weight:700;';
+    heading.textContent = 'Select exact approved tasks';
+    choices.append(heading);
+    const taskHelp = document.createElement('div');
+    taskHelp.className = 'observer-help';
+    taskHelp.textContent = 'Only bounded task and agent identifiers are shown. Prompts, summaries, artifacts, and terminal text are never included.';
+    choices.append(taskHelp);
+    const taskList = document.createElement('div');
+    taskList.className = 'observer-task-list';
+    taskList.style.marginTop = '8px';
+    (d.tasks || []).forEach((t, i) => {
+      const label = document.createElement('label');
+      label.className = 'observer-task';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.dataset.observerTask = String(i);
+      const text = document.createElement('span');
+      const id = document.createElement('strong');
+      id.textContent = t.task_id || 'unknown task';
+      const detail = document.createElement('small');
+      detail.textContent = (t.agent_id || 'unknown agent') + ' · ' + (t.state || 'unknown state');
+      text.append(id, detail);
+      label.append(input, text);
+      taskList.append(label);
+    });
+    if (!(d.tasks || []).length) { const empty = document.createElement('div'); empty.className = 'observer-help'; empty.textContent = 'No retained structured tasks.'; taskList.append(empty); }
+    choices.append(taskList);
+    if (document.activeElement !== origin) origin.value = d.verified_origin || '';
+    originHelp.textContent = d.verified_origin
+      ? 'Verified HTTPS tunnel origin. Leave this value unchanged to use the server-established origin.'
+      : 'No verified tunnel origin is available. Enter an HTTPS or loopback origin and confirm it explicitly. Never paste an MCP URL or credential here.';
+    error.textContent = '';
     choices.dataset.project = window.__easyMcpProject || '';
-    document.getElementById('browserObserverSubscriptions').innerHTML = '<div style="font-weight:600;">Subscriptions</div>' + ((d.subscriptions || []).filter(s => !s.revoked_at).map(s => '<div style="margin-top:6px;"><code>' + esc(s.subscription_id) + '</code> <button class="btn" style="padding:3px 8px;font-size:11px;" data-observer-revoke="' + esc(s.subscription_id) + '">Revoke</button></div>').join('') || '<div class="t-desc" style="margin-top:6px;">None.</div>');
-    document.querySelectorAll('[data-observer-revoke]').forEach(button => button.addEventListener('click', () => revokeBrowserObserver(button.dataset.observerRevoke)));
-    document.querySelectorAll('[data-observer-dismiss]').forEach(button => button.addEventListener('click', clearBrowserObserverToken));
-    document.querySelectorAll('[data-observer-task]').forEach(input => input.addEventListener('change', () => { input.checked = Boolean(input.checked); }));
-  } catch (e) { status.textContent = 'UNAVAILABLE'; provision.disabled = true; }
+    const subscriptions = document.getElementById('browserObserverSubscriptions');
+    subscriptions.replaceChildren();
+    const subscriptionHeading = document.createElement('div');
+    subscriptionHeading.style.fontWeight = '700';
+    subscriptionHeading.textContent = 'Active subscriptions';
+    subscriptions.append(subscriptionHeading);
+    const activeSubscriptions = (d.subscriptions || []).filter(s => !s.revoked_at);
+    activeSubscriptions.forEach(s => {
+      const row = document.createElement('div'); row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px;';
+      const label = document.createElement('code'); label.textContent = s.subscription_id;
+      const revoke = document.createElement('button'); revoke.className = 'btn'; revoke.style.cssText = 'padding:3px 8px;font-size:11px;'; revoke.textContent = 'Revoke'; revoke.dataset.observerRevoke = s.subscription_id; revoke.addEventListener('click', () => revokeBrowserObserver(s.subscription_id));
+      row.append(label, revoke); subscriptions.append(row);
+    });
+    if (!activeSubscriptions.length) { const empty = document.createElement('div'); empty.className = 'observer-help'; empty.style.marginTop = '6px'; empty.textContent = 'None.'; subscriptions.append(empty); }
+    choices.dataset.loaded = '1';
+  } catch (e) { browserObserverOptions = null; status.textContent = 'UNAVAILABLE'; provision.disabled = true; error.textContent = 'Could not load browser observer options.'; }
 }
 
 async function provisionBrowserObserver(){
   const choices = document.getElementById('browserObserverChoices');
-  const d = JSON.parse(choices.dataset.options || '{}');
+  const d = browserObserverOptions || {};
   const taskInputs = [...choices.querySelectorAll('[data-observer-task]')];
   const taskIds = taskInputs.filter(input => input.checked).map(input => d.tasks[Number(input.dataset.observerTask)].task_id);
-  if (!taskIds.length) return;
-  if (window.__easyMcpProject !== d.project_root) { clearBrowserObserverToken(); refreshBrowserObserver(); return; }
+  const error = document.getElementById('browserObserverError');
+  error.textContent = '';
+  if (!taskIds.length) { error.textContent = 'Select at least one exact approved task.'; return; }
+  if (window.__easyMcpProject !== d.project_root) { clearBrowserObserverToken(); browserObserverOptions = null; refreshBrowserObserver(); return; }
+  const origin = document.getElementById('browserObserverOrigin').value.trim();
+  const originConfirmed = document.getElementById('browserObserverOriginConfirm').checked;
+  if (!origin) { error.textContent = 'Enter or accept a verified browser connection origin.'; return; }
   const scope = { server_id: d.server_id, workspace_id: d.workspace_id, project_root: d.project_root, task_ids: taskIds };
   const result = document.getElementById('browserObserverResult');
   try {
-    const res = await fetch('/api/browser-observer/provision' + q, { method:'POST', headers:{'Content-Type':'application/json','X-Easy-Mcp-Admin':ADMIN}, body:JSON.stringify({ scope }) });
+    const res = await fetch('/api/browser-observer/provision' + q, { method:'POST', headers:{'Content-Type':'application/json','X-Easy-Mcp-Admin':ADMIN}, body:JSON.stringify({ scope, origin, origin_confirmed: originConfirmed }) });
     const out = await res.json();
     if (!res.ok) throw new Error(out.error || 'Provisioning failed');
+    const configuration = out.configuration;
+    if (!configuration || configuration.schema !== 'easy-mcp-browser-connection' || configuration.version !== 1) throw new Error('Server returned an unsupported configuration');
+    result.replaceChildren();
+    const warning = document.createElement('div'); warning.style.cssText = 'color:var(--err);font-weight:700;'; warning.textContent = 'Warning: this one-time JSON contains a read-only secret. Keep it private and never paste it into a chat, URL, log, or repository.';
+    const meta = document.createElement('div'); meta.className = 'observer-help'; meta.style.marginTop = '6px'; meta.textContent = 'Origin ' + configuration.origin + ' · server ' + configuration.server_id + ' · workspace ' + configuration.workspace_id + ' · subscription ' + configuration.subscription_id;
+    const json = document.createElement('textarea'); json.className = 'observer-json'; json.readOnly = true; json.setAttribute('aria-label', 'Easy MCP browser connection JSON'); json.value = JSON.stringify(configuration, null, 2);
+    const copy = document.createElement('button'); copy.className = 'btn btn-primary'; copy.style.marginTop = '8px'; copy.textContent = 'Copy configuration';
+    const dismiss = document.createElement('button'); dismiss.className = 'btn'; dismiss.style.cssText = 'margin-top:8px;margin-left:8px;'; dismiss.textContent = 'Dismiss';
+    copy.addEventListener('click', async () => { try { if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable'); await navigator.clipboard.writeText(json.value); copy.textContent = 'Copied'; } catch { copy.textContent = 'Copy unavailable'; } });
+    dismiss.addEventListener('click', clearBrowserObserverToken);
+    result.append(warning, meta, json, copy, dismiss);
     result.style.display = 'block';
-    result.innerHTML = '<div style="color:var(--ok);font-weight:600;">Created. Save this token now; it will not be shown again.</div><div class="t-desc" style="margin-top:6px;">Server: <code>' + esc(out.server_id) + '</code> · Workspace: <code>' + esc(out.workspace_id) + '</code> · Subscription: <code>' + esc(out.subscription_id) + '</code></div><textarea readonly style="width:100%;margin-top:8px;min-height:54px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);padding:8px;">' + esc(out.observer_token) + '</textarea><button class="btn" style="margin-top:8px;padding:4px 10px;font-size:11px;" data-observer-dismiss>Dismiss token</button>';
     refreshBrowserObserver();
-  } catch (e) { result.style.display='block'; result.textContent = e.message; }
+  } catch (e) { result.replaceChildren(); result.style.display='block'; error.textContent = e.message; }
 }
 
 function clearBrowserObserverToken(){
   const result = document.getElementById('browserObserverResult');
-  result.textContent = '';
+  result.replaceChildren();
   result.style.display = 'none';
 }
 
 async function revokeBrowserObserver(subscriptionId){
-  await fetch('/api/browser-observer/revoke' + q, { method:'POST', headers:{'Content-Type':'application/json','X-Easy-Mcp-Admin':ADMIN}, body:JSON.stringify({subscription_id:subscriptionId}) });
-  refreshBrowserObserver();
+  try {
+    const res = await fetch('/api/browser-observer/revoke' + q, { method:'POST', headers:{'Content-Type':'application/json','X-Easy-Mcp-Admin':ADMIN}, body:JSON.stringify({subscription_id:subscriptionId}) });
+    if (!res.ok) throw new Error('Revoke failed');
+    refreshBrowserObserver();
+  } catch { document.getElementById('browserObserverError').textContent = 'Could not revoke subscription.'; }
 }
 
 async function toggleJail(checked){
@@ -971,8 +1064,9 @@ async function tick(){
     window.__easyMcpProject = d.project;
     if (previousProject !== d.project || document.getElementById('browserObserverChoices').dataset.project !== d.project) {
       clearBrowserObserverToken();
+      browserObserverOptions = null;
       refreshBrowserObserver();
-    } else if (!document.getElementById('browserObserverChoices').dataset.options) refreshBrowserObserver();
+    } else if (!browserObserverOptions) refreshBrowserObserver();
 
     // Background jobs
     const jobsCard = document.getElementById('jobsCard');
