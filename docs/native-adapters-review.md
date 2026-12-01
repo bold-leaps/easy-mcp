@@ -38,20 +38,18 @@ The Codex CLI 0.172.0 exposes plugin add/list/remove and marketplace commands bu
 ## Human opt-in setup
 
 The production server exposes a loopback-only, telemetry-only endpoint. It is
-off unless a human creates a pairing from the local admin control plane:
+off unless a human creates a pairing from the local admin control plane. The
+repository wrapper `node scripts/native-telemetry-cli.js` performs the local
+HTTP calls so users do not need to construct raw requests:
 
-1. `POST /api/native-telemetry/pairing` with the local-admin header and
+1. Run `node scripts/native-telemetry-cli.js pair --url http://127.0.0.1:PORT --admin-secret SECRET --family codex` (or `pig`) with the local-admin header and
    `{"client_family":"codex"}` or `{"client_family":"pig"}`.
 2. Give the one-use pairing code to the local adapter, together with the exact
-   active project path. Register at `/native-telemetry/v1/register` and keep
-   the returned credential only in the temporary client home or plugin data
-   directory.
+   active project path. Run `node scripts/native-telemetry-cli.js register --url http://127.0.0.1:PORT --pairing-code CODE --project PROJECT --family codex` and keep the returned credential only in the temporary client home or plugin data directory.
 3. Configure the adapter's local URL and credential manually. No installer,
    persistent client configuration edit, restart, model call, or remote
    endpoint is performed by Easy MCP.
-4. Revoke the credential with the local-admin
-   `POST /api/native-telemetry/revoke` route. Revocation immediately rejects
-   heartbeat, replay, snapshot, and event requests.
+4. Revoke with `node scripts/native-telemetry-cli.js revoke --url http://127.0.0.1:PORT --admin-secret SECRET --token TOKEN`. Revocation immediately rejects heartbeat, replay, snapshot, and event requests.
 
 The endpoint accepts only bounded, family-specific lifecycle event names and
 the two verified source labels (`codex-hook` and `pig-extension`). Pairing is
