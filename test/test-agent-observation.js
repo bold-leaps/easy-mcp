@@ -42,6 +42,35 @@ test('historical reports do not become current execution or compaction evidence'
   assert.ok(!result.signals.includes('progress_text'));
 });
 
+test('Codex compaction remains current through blank, tip, and quota rows', () => {
+  const screen = [
+    '• Compacting context (14s • esc to interrupt)',
+    '',
+    '  └ Making room to continue.',
+    '',
+    'Weekly limit warning: usage is approaching the limit.',
+    '',
+    '› Ask Codex to do anything'
+  ].join('\n');
+  const result = statusResult(pane('codex'), screen, null, 1000);
+  assert.equal(result.status, 'compacting_context');
+  assert.equal(result.input_readiness, 'not_ready');
+  assert.ok(result.signals.includes('explicit_compaction_text'));
+});
+
+test('historical compaction prose outside the current footer window is ignored', () => {
+  const screen = [
+    '• Compacting context (14s • esc to interrupt)',
+    ...Array.from({ length: 14 }, (_, index) => `historical report row ${index + 1}`),
+    'Weekly limit warning: usage is approaching the limit.',
+    '› Ask Codex to do anything'
+  ].join('\n');
+  const result = statusResult(pane('codex'), screen, null, 1000);
+  assert.equal(result.status, 'waiting_for_input');
+  assert.equal(result.input_readiness, 'ready');
+  assert.ok(!result.signals.includes('explicit_compaction_text'));
+});
+
 test('client identity comes from pane metadata, not transcript model names', () => {
   const result = statusResult(pane('agy', 'Antigravity CLI 1.5.21', 'Agy'), 'Claude Opus and GPT-6 were mentioned in a report', null, 1000);
   assert.equal(result.client_family, 'antigravity');
