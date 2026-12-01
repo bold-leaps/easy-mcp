@@ -4,3 +4,6 @@ node_modules/
 .env.*
 !.env.example
 playground/
+release/browser-manual-v1/*.zip
+release/browser-manual-v1/SHA256SUMS
+release/browser-manual-v1/TEST-RESULTS.md
