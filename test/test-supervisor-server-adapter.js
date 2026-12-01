@@ -85,3 +85,24 @@ test('inventory rejects an observation containing an unconfigured agent', async 
     assert.equal(result.reason, 'incomplete_or_malformed_inventory');
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
+
+test('inventory does not allocate a verified target to dependency-blocked work', async () => {
+  const f = fixture();
+  const agents = ['tab:1/pane:1', 'tab:1/pane:2'];
+  f.state.enabledAgents = agents;
+  const zellij = {
+    available: true,
+    statusSnapshot: async () => ({ available: true, agents: agents.map((agent_id, index) => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', pane_signature: `${agent_id}-${index}` })) }),
+    authorizationTarget(agentId) { return { agent_id: agentId, session_id: 'session', continuity: { process_lifetime: { pid: agents.indexOf(agentId) + 10, start_time_ticks: 100 } } }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 2 }, { id: 'item-2', text: 'two', acceptance_scope: 'b', criteria_revision: 1, priority: 1, depends_on: ['item-1'] }]);
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    const first = result.snapshot.items.find(item => item.id === 'item-1');
+    const blocked = result.snapshot.items.find(item => item.id === 'item-2');
+    assert.ok(first.target_binding);
+    assert.equal(blocked.target_binding, null);
+    assert.equal(blocked.target_grant, false);
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});

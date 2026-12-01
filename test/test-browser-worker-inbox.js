@@ -21,10 +21,12 @@ test('worker inbox is separately authenticated, scoped, revisioned and durable',
     const target = { binding_id: 'binding-a', conversation_key: 'normal:https://chatgpt.com:conversation:abc' };
     const assignment = h.inbox.publish({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a', taskId: 'task-a', attemptId: 'attempt-a', target, payload: { instruction_ref: 'task/a' } });
     assert.equal(h.inbox.inbox({ principal })[0].assignment_id, assignment.assignment_id);
-    const ack = h.inbox.update({ principal, assignmentId: assignment.assignment_id, attemptId: 'attempt-a', target, revision: 1, kind: 'ack' });
+    const auth = { state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', token: connection.worker_token };
+    const ack = h.inbox.update({ ...auth, principal, assignmentId: assignment.assignment_id, attemptId: 'attempt-a', target, revision: 1, kind: 'ack' });
     assert.equal(ack.state, 'acknowledged');
-    assert.throws(() => h.inbox.update({ principal, assignmentId: assignment.assignment_id, attemptId: 'attempt-a', target, revision: 1, kind: 'result', outcome: 'completed' }), /revision/);
-    assert.equal(h.inbox.update({ principal, assignmentId: assignment.assignment_id, attemptId: 'attempt-a', target, revision: ack.revision, kind: 'result', outcome: 'completed', summary: 'done' }).state, 'completed');
+    assert.throws(() => h.inbox.update({ ...auth, principal, assignmentId: assignment.assignment_id, attemptId: 'attempt-a', target, revision: 1, kind: 'result', outcome: 'completed' }), /revision/);
+    assert.equal(h.inbox.update({ ...auth, principal, assignmentId: assignment.assignment_id, attemptId: 'attempt-a', target, revision: ack.revision, kind: 'result', outcome: 'completed', summary: 'done' }).state, 'completed');
+    assert.throws(() => h.inbox.update({ principal, assignmentId: assignment.assignment_id, attemptId: 'attempt-a', target, revision: 2, kind: 'result', outcome: 'completed' }), /fresh_auth/);
   } finally { h.cleanup(); }
 });
 test('worker inbox is default-off and rejects cross-scope or malformed writes', () => {
@@ -43,9 +45,46 @@ test('worker wakeups retain typed references and report replay gaps after bounde
   try {
     const connection = h.inbox.provision({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a' }); const principal = h.inbox.authenticate(connection.worker_token, state, { projectRoot: '/tmp/project', workspaceId: 'workspace-a' });
     for (let index = 0; index < h.inbox.MAX_WAKEUPS + 2; index += 1) {
-      const target = { binding_id: `binding-${index}`, conversation_key: `normal:https://chatgpt.com:conversation:${index}` }; const base = { state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a', taskId: `task-${index}`, attemptId: `attempt-${index}`, assignmentId: `assignment-${index}`, target, payload: { instruction_ref: `task/${index}` } }; const assignment = h.inbox.publish(base); const ack = h.inbox.update({ principal, assignmentId: assignment.assignment_id, attemptId: base.attemptId, target, revision: 1, kind: 'ack' }); h.inbox.update({ principal, assignmentId: assignment.assignment_id, attemptId: base.attemptId, target, revision: ack.revision, kind: 'result', outcome: 'completed', result: { checkpoint: `c-${index}` } });
+      const target = { binding_id: `binding-${index}`, conversation_key: `normal:https://chatgpt.com:conversation:${index}` }; const base = { state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a', taskId: `task-${index}`, attemptId: `attempt-${index}`, assignmentId: `assignment-${index}`, target, payload: { instruction_ref: `task/${index}` } }; const assignment = h.inbox.publish(base); const auth = { state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', token: connection.worker_token }; const ack = h.inbox.update({ ...auth, principal, assignmentId: assignment.assignment_id, attemptId: base.attemptId, target, revision: 1, kind: 'ack' }); h.inbox.update({ ...auth, principal, assignmentId: assignment.assignment_id, attemptId: base.attemptId, target, revision: ack.revision, kind: 'result', outcome: 'completed', result: { checkpoint: `c-${index}` } });
     }
     const feed = h.inbox.wakeups({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', afterCursor: 0 }); assert.equal(feed.replay_gap, true); assert.equal(feed.events[0].payload.result_ref.task_id, 'task-2'); assert.equal(Object.prototype.hasOwnProperty.call(feed.events[0].payload, 'result'), false);
+  } finally { h.cleanup(); }
+});
+
+test('worker wakeup high water is durable per scope across interleaving, empty retention, restart, and ahead cursors', () => {
+  const h = load();
+  try {
+    const projectRoot = '/tmp/project';
+    const a = h.inbox.provision({ state, projectRoot, workspaceId: 'workspace-a', workerId: 'worker-a' });
+    const b = h.inbox.provision({ state, projectRoot, workspaceId: 'workspace-b', workerId: 'worker-b' });
+    const finish = (connection, workspaceId, suffix) => {
+      const principal = h.inbox.authenticate(connection.worker_token, state, { projectRoot, workspaceId });
+      const target = { binding_id: `binding-${workspaceId}-${suffix}`, conversation_key: `normal:https://chatgpt.com:conversation:${workspaceId}-${suffix}` };
+      const assignment = h.inbox.publish({ state, projectRoot, workspaceId, workerId: connection.worker_id, taskId: `task-${workspaceId}-${suffix}`, attemptId: `attempt-${workspaceId}-${suffix}`, assignmentId: `assignment-${workspaceId}-${suffix}`, target, payload: { instruction_ref: suffix } });
+      const auth = { state, projectRoot, workspaceId, token: connection.worker_token, principal };
+      const ack = h.inbox.update({ ...auth, assignmentId: assignment.assignment_id, attemptId: assignment.attempt_id, target, revision: 1, kind: 'ack' });
+      return h.inbox.update({ ...auth, assignmentId: assignment.assignment_id, attemptId: assignment.attempt_id, target, revision: ack.revision, kind: 'result', outcome: 'completed', result: { suffix } });
+    };
+    finish(a, 'workspace-a', '1'); finish(b, 'workspace-b', '1'); finish(a, 'workspace-a', '2'); finish(b, 'workspace-b', '2'); finish(a, 'workspace-a', '3');
+    assert.equal(h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }).latest_cursor, 3);
+    assert.equal(h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-b', afterCursor: 0 }).latest_cursor, 2);
+    const file = path.join(h.inbox.ROOT, 'inbox.json'); const stored = JSON.parse(fs.readFileSync(file, 'utf8')); stored.wakeups = []; fs.writeFileSync(file, JSON.stringify(stored));
+    const empty = h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }); assert.equal(empty.events.length, 0); assert.equal(empty.latest_cursor, 3); assert.equal(empty.next_cursor, 3); assert.equal(empty.replay_gap, false);
+    const ahead = h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 99 }); assert.equal(ahead.cursor_ahead, true); assert.equal(ahead.next_cursor, 3);
+    delete require.cache[require.resolve('../lib/persistent-store')]; delete require.cache[require.resolve('../lib/browser-worker-inbox')]; const restarted = require('../lib/browser-worker-inbox');
+    const afterRestart = restarted.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }); assert.equal(afterRestart.latest_cursor, 3); assert.equal(afterRestart.next_cursor, 3);
+  } finally { h.cleanup(); }
+});
+
+test('legacy empty wakeup retention refuses ambiguous migration instead of resetting a known scope', () => {
+  const h = load();
+  try {
+    const connection = h.inbox.provision({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a' });
+    const target = { binding_id: 'migration-binding', conversation_key: 'normal:https://chatgpt.com:conversation:migration' };
+    const assignment = h.inbox.publish({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a', taskId: 'migration-task', attemptId: 'migration-attempt', assignmentId: 'migration-assignment', target, payload: { instruction_ref: 'migration' } });
+    const file = path.join(h.inbox.ROOT, 'inbox.json'); const stored = JSON.parse(fs.readFileSync(file, 'utf8')); delete stored.wakeup_high_water; stored.wakeups = []; fs.writeFileSync(file, JSON.stringify(stored));
+    const feed = h.inbox.wakeups({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', afterCursor: 0 }); assert.equal(feed.migration_required, true); assert.equal(feed.replay_gap, true);
+    assert.throws(() => h.inbox.update({ principal: h.inbox.authenticate(connection.worker_token, state, { projectRoot: '/tmp/project', workspaceId: 'workspace-a' }), state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', token: connection.worker_token, assignmentId: assignment.assignment_id, revision: 1, kind: 'ack', attemptId: assignment.attempt_id, target }), /migration_required/);
   } finally { h.cleanup(); }
 });
 
