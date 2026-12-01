@@ -5,6 +5,7 @@ Status: reviewed offline checkpoint; runtime activation remains disabled.
 ## Integrated evidence
 
 - Main implementation checkpoints: `17e720c07165be6abfbe07efcd097de0a20276d6` (gated contracts) and `4a75fbca3d775a5afb42393f10765e9f9f92ec21` (browser feed bounds) on `main`.
+- Follow-up checkpoints: `4769fd4f30d29c57092ff0387cc47d2e66ff2b08` (pure supervisor ledger), `50ec2e32c4d4f4db2b2d77ec11ad0c7ee2a82148` (goal/restoration production gates), and `05953a47eba3a7f757d7c063d784195afad2e94a` (default-off browser worker route).
 - Native candidate review HEAD: `76f802d6ecf7c8814388ed521b2590de90214868` (`review/native-continuity-candidate`); candidate worktree was clean when reviewed.
 - Integrated checkpoints: supervisor reconciliation `0b5c437`, retention `8865427`, native continuity merge `37128ea`, and PiG recovery `4a1a307`.
 - The pre-existing browser source/dist edits and supervisor checkpoint documents were not staged or modified by this checkpoint.
@@ -26,6 +27,8 @@ Status: reviewed offline checkpoint; runtime activation remains disabled.
 - Plan 01 now has durable action receipts and bound handover persistence in the existing scoped journal, plus `lib/context-recovery-actions.js`. Compaction, new-session and bootstrap actions require capability and explicit consent; lost responses become `uncertain` and the same idempotency key is reconciled without a second transport side effect.
 - Plan 13 now has typed, scope-checked browser envelopes and a mock worker inbox/ack/result bridge. Assignment role, task identity and worker metadata are immutable in the fixture; supervisor escalation and cross-scope envelopes are rejected.
 - Plan 07 now has a read-only exact-identity restoration reconciler. Policy-off, incomplete inventory, missing, replacement, revoked and workspace-mismatch outcomes remain distinct; it never mutates live grants.
+- Plan 13 now has a persistent worker inbox route contract behind `EASY_MCP_ENABLE_BROWSER_WORKER_BRIDGE=1`: separately provisioned worker credentials, exact server/workspace scope, immutable worker assignment metadata, revisioned acknowledgement/result transitions, bounded payloads and durable storage. The existing observer completion feed remains read-only and isolated.
+- Plan 05/08/09 audit: bounded browser response streaming, generated Chrome/Firefox artifacts, queue/manual delivery, argument-preview safety, stale-snapshot mutation gates, resize clearing and headless TUI coverage are integrated. Live browser automatic submission, private API use, native activation and extension installation remain explicitly out of scope.
 
 ## Test evidence
 
@@ -34,6 +37,7 @@ Status: reviewed offline checkpoint; runtime activation remains disabled.
 - `node --test --test-concurrency=1`: **226/226 passed**.
 - Focused new contracts plus feed bounds: **23/23 passed**.
 - Focused browser feed, delivery, handler, packaging and extension tests: **49/49 passed**.
+- Focused server, browser worker inbox, typed bridge and agent capability tests: **20/20 passed**.
 - A parallel `node --test` run was interrupted after a process-global TUI fixture interaction; its isolated assertion failure did not reproduce under the required sequential command. The intentional browser negative-fixture subprocess prints an unsafe-source stack trace while its enclosing test passes.
 
 ## Safety disposition
