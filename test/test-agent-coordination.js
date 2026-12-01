@@ -14,7 +14,7 @@ const events = require('../lib/agent-events');
 const adapters = require('../lib/agent-adapters');
 const { createTools, toolList, callTool } = require('../lib/tools');
 const { handleRpc } = require('../lib/mcp');
-const { createTask, getTask, recordAgentReport } = require('../lib/agent-tasks');
+const { createTask, getTask, recordAgentReport, initializeTaskAuthority } = require('../lib/agent-tasks');
 
 test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
 
@@ -98,6 +98,25 @@ test('agent report conflicts with an already accepted result file', async () => 
   const principal = { role: 'agent', agent_id: agentId, project_root: fs.realpathSync(project), agent_instance_id: 'fixture-instance', session_id: 'fixture-session' };
   assert.throws(() => recordAgentReport(task.task_id, project, principal, { outcome: 'failed', summary: 'conflicting event' }), /accepted result-file terminal state/);
   fs.rmSync(project, { recursive: true, force: true });
+});
+
+test('feature-gated agent task reports reconcile through one durable terminal authority', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-authority-path-'));
+  const agentId = 'tab:41/pane:42';
+  const zellij = { listPanes: () => [{ agentId, tabId: 41, id: 42 }], sendMessage: async () => ({ request_id: 'request-authority', target_signature: agentId, delivery_state: 'submitted', transport_state: 'submitted' }) };
+  try {
+    const task = await createTask({ zellij, agentId, enabledAgents: [agentId], text: 'authority task', projectRoot: project });
+    const scope = { installation_id: 'install-1', workspace_id: fs.realpathSync(project), supervisor_scope: 'supervisor-1' };
+    const binding = { principal_id: 'principal-1', agent_instance_id: 'instance-1', session_id: 'session-1', session_generation: 1, agent_id: agentId };
+    assert.equal(initializeTaskAuthority(task.task_id, project, scope, binding).enabled, true);
+    const principal = { role: 'agent', terminal_authority: true, principal_id: binding.principal_id, agent_id: agentId, project_root: fs.realpathSync(project), agent_instance_id: binding.agent_instance_id, session_id: binding.session_id, session_generation: 1 };
+    const running = recordAgentReport(task.task_id, project, principal, { outcome: 'running', summary: 'started' });
+    assert.equal(running.outcome, 'running');
+    const completed = recordAgentReport(task.task_id, project, principal, { outcome: 'completed', summary: 'done' });
+    assert.equal(completed.outcome, 'completed');
+    assert.equal(recordAgentReport(task.task_id, project, principal, { outcome: 'completed', summary: 'done' }).duplicate, true);
+    assert.throws(() => recordAgentReport(task.task_id, project, { ...principal, session_generation: 2 }, { outcome: 'completed', summary: 'done' }), /STALE_BINDING|session|generation/);
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
 });
 
 test('adapter manifests stay explicitly unverified and provide manual fallback', () => {
