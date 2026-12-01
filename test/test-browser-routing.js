@@ -43,6 +43,12 @@ test('background uses the shared parser for Project routes and rejects unsupport
   assert.equal(unsupported.ok, true); assert.equal(unsupported.result.supported, false); assert.equal(unsupported.result.reason, 'unsupported_url');
 });
 
+test('binding submission revalidates the selected source tab and rejects stale targets before storage', async () => {
+  const tab = { id: 7, windowId: 3, active: true, incognito: false, url: 'https://chatgpt.com/g/g-p-demo/c/123e4567-e89b-42d3-a456-426614174000' }; const harness = await loadBackground({ tab });
+  const result = await harness.invoke({ type: 'configure_binding', surface: 'control', binding_id: 'local-binding', server_id: 'server', workspace_id: 'workspace', subscription_id: 'subscription', origin: 'https://observer.example', token: 'token', chat_origin: 'https://chatgpt.com', conversation_id: '123e4567-e89b-42d3-a456-426614174000', profile: 'normal', source_tab_id: 7, source_conversation_key: 'normal:https://chatgpt.com:conversation:stale' }, { id: 'extension-id', url: 'chrome-extension://extension-id/control-center.html' });
+  assert.equal(result.ok, false); assert.match(result.error, /changed|target/);
+});
+
 test('background preserves normal/incognito identity and focuses an existing control-center window', async () => {
   const base = { id: 7, windowId: 3, active: true, url: 'https://chatgpt.com/g/g-p-demo/c/123e4567-e89b-42d3-a456-426614174000' };
   const normal = await loadBackground({ tab: { ...base, incognito: false } }).invoke({ type: 'popup_snapshot', tabId: 7 });

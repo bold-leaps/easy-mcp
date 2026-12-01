@@ -22,6 +22,9 @@ function conversationForTab(tab) {
   const parsed = core.parseChatConversationUrl(tab?.url || '');
   return parsed ? { ...parsed, conversationKey: core.conversationKey({ profile: profileForTab(tab), origin: parsed.origin, id: parsed.conversationId }) } : null;
 }
+function verifiedTarget(source) {
+  return { tab_id: source.tab.id, title: typeof source.tab.title === 'string' ? source.tab.title.slice(0, 200) : '', origin: source.origin, conversation_id: source.conversationId, profile: profileForTab(source.tab), conversation_key: source.conversationKey };
+}
 function senderPage(sender) {
   if (!sender || sender.id !== browserApi.runtime.id || typeof sender.url !== 'string') return null;
   const popup = browserApi.runtime.getURL('popup.html'); const control = browserApi.runtime.getURL('control-center.html');
@@ -46,12 +49,12 @@ async function openControlCenter(message = {}) {
   let targetUrl = url;
   const sourceTabId = message.tabId; const sourceConversationKey = message.conversationKey;
   if (Number.isInteger(sourceTabId) && typeof sourceConversationKey === 'string') {
-    try { const source = await activeTab(sourceTabId); if (source.conversationKey === sourceConversationKey) targetUrl += `?chat_origin=${encodeURIComponent(source.origin)}&conversation_id=${encodeURIComponent(source.conversationId)}&profile=${encodeURIComponent(profileForTab(source.tab))}`; } catch { /* Opening remains available without unsafe prefill. */ }
+    try { const source = await activeTab(sourceTabId); if (source.conversationKey === sourceConversationKey) targetUrl += `?source_tab_id=${encodeURIComponent(source.tab.id)}&source_conversation_key=${encodeURIComponent(source.conversationKey)}`; } catch { /* Opening remains available without unsafe prefill. */ }
   }
   let tabs = [];
   try { tabs = await browserApi.tabs.query({}); } catch (error) { tabs = []; }
   const existing = tabs.filter(tab => typeof tab.url === 'string' && (tab.url === url || tab.url.startsWith(`${url}?`)));
-  if (existing[0]) { if (browserApi.windows?.update && existing[0].windowId !== undefined) await browserApi.windows.update(existing[0].windowId, { focused: true }); await browserApi.tabs.update(existing[0].id, { active: true }); return existing[0].id; }
+  if (existing[0]) { if (browserApi.windows?.update && existing[0].windowId !== undefined) await browserApi.windows.update(existing[0].windowId, { focused: true }); await browserApi.tabs.update(existing[0].id, { active: true }); if (Number.isInteger(sourceTabId) && typeof sourceConversationKey === 'string' && browserApi.tabs.sendMessage) { try { await browserApi.tabs.sendMessage(existing[0].id, { type: 'source_target_candidate', source_tab_id: sourceTabId, source_conversation_key: sourceConversationKey }); } catch { /* The control page can revalidate its candidate on reload. */ } } return existing[0].id; }
   const failures = [];
   if (browserApi.windows?.create) { try { const window = await browserApi.windows.create({ url: targetUrl, type: 'popup', width: 900, height: 760 }); return window.id; } catch (error) { failures.push(`window: ${error.message}`); } }
   if (browserApi.tabs?.create) { try { const created = await browserApi.tabs.create({ url: targetUrl }); return created.id; } catch (error) { failures.push(`tab: ${error.message}`); } }
@@ -71,6 +74,8 @@ async function handleMessage(message, sender) {
   if (message.surface && message.surface !== page) throw new Error('Caller scope assertion does not match sender page');
   if (message.type === 'popup_snapshot') { if (page !== 'popup' || !Number.isInteger(message.tabId)) throw new Error('Popup tab is required'); return currentSnapshot(message.tabId); }
   if (message.type === 'open_control_center') { if (page !== 'popup' && page !== 'control') throw new Error('Control center request must originate in an extension page'); return openControlCenter(message); }
+  if (message.type === 'verify_source_target') { if (page !== 'control') throw new Error('Target verification is control-center only'); if (!Number.isInteger(message.source_tab_id) || typeof message.source_conversation_key !== 'string') throw new Error('A verified ChatGPT tab is required'); const source = await activeTab(message.source_tab_id); if (source.conversationKey !== message.source_conversation_key) throw new Error('Selected ChatGPT tab changed; choose it again'); return verifiedTarget(source); }
+  if (message.type === 'list_source_targets') { if (page !== 'control') throw new Error('Target selection is control-center only'); const tabs = await browserApi.tabs.query({}); return tabs.filter(tab => tab?.active && conversationForTab(tab)).map(tab => verifiedTarget({ tab, ...conversationForTab(tab) })); }
   if (message.type === 'control_snapshot') { if (page !== 'control') throw new Error('Global snapshot is control-center only'); return coordinator.snapshot(); }
   const popupScope = page === 'popup';
   if (message.type === 'queue_edit') { const binding = await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision, binding.binding_id, binding.revision); }
@@ -91,12 +96,16 @@ function configureBinding(message) {
   const origin = core.allowedObserverOrigin(message.origin); if (!origin || typeof message.token !== 'string' || !message.token) throw new Error('Approved HTTPS or loopback origin and observer token are required');
   const permission = browserApi.permissions?.contains ? browserApi.permissions.contains({ origins: [`${origin}/*`] }).then(granted => { if (!granted) throw new Error('Origin permission is not granted'); }) : Promise.resolve();
   return permission.then(() => serializeBindingWork(async () => {
+    let source = null;
+    if (message.source_tab_id !== undefined || message.source_conversation_key !== undefined) { if (!Number.isInteger(message.source_tab_id) || typeof message.source_conversation_key !== 'string') throw new Error('A verified ChatGPT tab is required'); source = await activeTab(message.source_tab_id); if (source.conversationKey !== message.source_conversation_key || source.origin !== message.chat_origin || source.conversationId !== message.conversation_id || profileForTab(source.tab) !== message.profile) throw new Error('Selected ChatGPT tab changed; review the target and connect again'); }
     const prior = await coordinator.snapshot(); const existing = prior.bindings.find(item => item.binding_id === message.binding_id); const queued = prior.queue.filter(item => item.binding_id === message.binding_id && !['cancelled', 'failed'].includes(item.delivery_state));
     const binding = { binding_id: message.binding_id, server_id: message.server_id, workspace_id: message.workspace_id, subscription_id: message.subscription_id, server_key: core.serverKey({ serverId: message.server_id, origin }), workspace_key: `${message.server_id}/${message.workspace_id}`, conversation_key: core.conversationKey({ profile: message.profile || 'normal', origin: message.chat_origin, id: message.conversation_id }) };
     if (!binding.binding_id || !binding.server_key || !binding.conversation_key || !message.workspace_id || !message.subscription_id) throw new Error('Complete explicit binding destination is required');
     if (existing?.status === 'revoked') throw new Error('Revoked bindings cannot be reused; create a new binding');
     if (existing && (existing.server_id !== binding.server_id || existing.workspace_id !== binding.workspace_id || existing.subscription_id !== binding.subscription_id || existing.server_key !== binding.server_key || existing.workspace_key !== binding.workspace_key || existing.conversation_key !== binding.conversation_key)) throw new Error('Binding destination is immutable; create a new binding for a new target');
     if (queued.some(item => item.conversation_key !== binding.conversation_key || item.source_server_key !== binding.server_key || item.workspace_key !== binding.workspace_key)) throw new Error('Cannot silently rebind queued work; cancel or drain it first');
+    const feed = await core.fetchCompletionPage({ origin, token: message.token, afterCursor: 0 });
+    if (feed.server_id !== binding.server_id || feed.workspace_id !== binding.workspace_id || feed.subscription_id !== binding.subscription_id) throw new Error('Observer credential does not match the selected server, workspace, or subscription');
     const configured = { ...binding, revision: (existing?.revision || 0) + 1, delivery_mode: existing?.delivery_mode || 'prepare_draft', paused: existing?.paused || false };
     await credentialStore.put({ binding_id: binding.binding_id, origin, token: message.token }); return coordinator.addBinding(configured);
   })).then(async result => { await pollBindings(); return result; });
