@@ -11,6 +11,9 @@ Status: reviewed offline checkpoint; runtime activation remains disabled.
 - The pre-existing browser source/dist edits and supervisor checkpoint documents were not staged or modified by this checkpoint.
 - No live pairing, client installation, restart, credential change, permission change, push, or native capability activation was performed.
 - Current review increment (working tree): Plan 07 restoration identity now uses a typed canonical tuple, an explicit scoped inventory envelope, fresh complete inventory, bounded grants/revocations/items/attempts, per-item freshness, and per-agent unsupported results; duplicate/conflicting grants fail closed before revocation reconciliation. Recovery rejects invalid new-session bindings before acknowledging; the receiver fence binds immutable intent contents to its durable receipt; the explicit pilot transport remains opt-in and default-off; stale prepared supervisor intents are quarantined. No actual installed-client goal/recovery transport was enabled because available Codex/PiG integrations provide telemetry only and no verified native goal/recovery transport is present.
+- Current review increment: Ken `a667b77` was integrated selectively into the pilot composition. Task-evidence projection is restricted to the current plan scope and rechecks the plan before ledger writes; concurrent evidence races become explicit blocked results; stale prepared intents from another scope are left untouched; target deduplication uses stable `agent_instance_id` across session reconnects. The pilot remains default-off.
+- Browser continuation evidence: the disposable worker inbox remains separately authenticated and durable, while the Chrome and Firefox production bundles were rebuilt successfully from the allowlisted sources. Focused worker, queue, routing, packaging, and delivery tests pass; no browser assignment is auto-sent. The remaining limitation is that no live browser/installed-client acceptance or private conversation transport is claimed.
+- Production restoration evidence: the server's dashboard and TUI surfaces expose `enablementRestore` from the display-only Zellij inventory path; restoration remains read-only and grant mutation is still gated. Current restoration, Zellij, server, TUI/headless, and native capability tests pass offline.
 
 ## Plan matrix
 
@@ -51,12 +54,13 @@ Status: reviewed offline checkpoint; runtime activation remains disabled.
 
 - `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v integrations/pig-native-telemetry/test_outbox.py`: **17/17 passed**.
 - `node --test test/test-native-telemetry.js test/test-native-telemetry-http.js test/test-native-telemetry-retention.js test/test-native-adapters.js test/test-context-recovery.js`: **32/32 passed**.
-- `node --test --test-concurrency=1`: **298/298 passed**.
+- `node --test --test-concurrency=1`: **316/316 passed**.
 - Ken authority/reconciliation/storage focused tests: **32/32 passed**; storage/terminal-authority prerequisite tests: **9/9 passed**.
 - Focused new contracts plus feed bounds: **23/23 passed**.
 - Focused browser feed, delivery, handler, packaging and extension tests: **49/49 passed**.
 - Focused server, browser worker inbox, typed bridge and agent capability tests: **20/20 passed**.
 - A parallel `node --test` run was interrupted after a process-global TUI fixture interaction; its isolated assertion failure did not reproduce under the required sequential command. The intentional browser negative-fixture subprocess prints an unsafe-source stack trace while its enclosing test passes.
+- This checkpoint does not claim live browser worker delivery, installed Chrome/Firefox behavior, native goal actions for Codex/PiG, or live supervisor activation. Those remain explicit acceptance gates.
 
 ## Safety disposition
 
