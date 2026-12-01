@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createGoalController, createMockGoalAdapter, validateGoalText } = require('../lib/native-goals');
+const { createGoalController, createMockGoalAdapter, createVerifiedGoalAdapter, probeGoalCapability, validateGoalText } = require('../lib/native-goals');
 
 test('native goals stay capability-gated when disabled', () => {
   const controller = createGoalController();
@@ -45,4 +45,16 @@ test('goal status is agent scoped and correlation retries are idempotent', () =>
   assert.throws(() => controller.status({ agentId: 'agent-b', goalId: first.goal_id }), /goal_not_found/);
   const cleared = controller.control({ agentId: 'agent-a', goalId: first.goal_id, action: 'clear', expectedRevision: first.revision });
   assert.throws(() => controller.control({ agentId: 'agent-a', goalId: first.goal_id, action: 'resume', expectedRevision: cleared.revision }), /state/);
+});
+
+test('goal capability probe is explicit and verified transport never falls back to terminal input', () => {
+  const binding = { session_id: 'session-1', agent_id: 'agent-a', pane_identity: 'pane-1' };
+  assert.equal(probeGoalCapability({ clientFamily: 'codex', clientVersion: 'unknown', advertised: { supported: true, operations: ['set'] }, verified: false, sessionBinding: binding }).supported, false);
+  const verified = probeGoalCapability({ clientFamily: 'codex', clientVersion: 'fixture-1', advertised: { supported: true, operations: ['set', 'pause', 'resume', 'clear'] }, verified: true, sessionBinding: binding });
+  assert.equal(verified.supported, true);
+  let terminalCalls = 0;
+  const adapter = createVerifiedGoalAdapter({ capability: verified, transport: { set() { return { receipt: 'set-1', goal_id: 'goal-1', state: 'active' }; }, status() { return { goals: [] }; }, pause() { return { receipt: 'pause-1', state: 'paused' }; }, resume() { return { receipt: 'resume-1', state: 'active' }; }, clear() { return { receipt: 'clear-1', state: 'cleared' }; }, terminal() { terminalCalls += 1; } } });
+  assert.equal(adapter.set({ goalText: 'direct native goal' }).transport, 'verified_native');
+  assert.equal(terminalCalls, 0);
+  assert.throws(() => createVerifiedGoalAdapter({ capability: verified, transport: {} }), /verified|transport/);
 });
