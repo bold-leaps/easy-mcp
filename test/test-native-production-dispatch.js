@@ -69,6 +69,15 @@ test('production server dispatches native pairing and telemetry routes exactly o
     persisted = JSON.parse(fs.readFileSync(path.join(dataDir, 'outbox.json'), 'utf8'));
     assert.equal(persisted.registration.session_id, 'codex-adapter-reconnected');
     assert.equal(persisted.registration.epoch, 2);
+    const pigPairing = await request(port, 'POST', '/api/native-telemetry/pairing', { client_family: 'pig' }, { 'x-easy-mcp-admin': admin });
+    const pigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pig-roundtrip-'));
+    const pigScript = path.join(pigDir, 'run-pig-adapter.py');
+    fs.writeFileSync(pigScript, `import sys, types\nmodule = types.ModuleType('pig_sdk')\nmodule.EVENT_SESSION_START='session_start'\nmodule.EVENT_SESSION_INFO_CHANGED='session_info_changed'\nmodule.EVENT_SESSION_SHUTDOWN='session_shutdown'\nmodule.EVENT_TURN_START='turn_start'\nmodule.EVENT_TURN_END='turn_end'\nmodule.EVENT_AGENT_END='agent_end'\nmodule.EVENT_AGENT_SETTLED='agent_settled'\nsys.modules['pig_sdk'] = module\nsys.path.insert(0, ${JSON.stringify(path.join(__dirname, '..', 'integrations/pig-native-telemetry'))})\nfrom main import Outbox\nclass Context:\n  def __init__(self, value): self.value=value\n  def get_session_id(self): return self.value\noutbox=Outbox()\noutbox.emit('session_start', Context('pig-adapter-session'))\noutbox.emit('session_start', Context('pig-adapter-reconnected'))\n`);
+    const pigEnv = { ...process.env, PLUGIN_DATA: pigDir, EASY_MCP_NATIVE_TELEMETRY_URL: `http://127.0.0.1:${port}/ignored`, EASY_MCP_NATIVE_PAIRING_CODE: pigPairing.body.pairing_code, EASY_MCP_NATIVE_PROJECT_ROOT: os.tmpdir(), EASY_MCP_NATIVE_TELEMETRY_TOKEN: '' };
+    await new Promise((resolve, reject) => { const child = spawn('python3', [pigScript], { env: pigEnv }); let error = ''; child.stderr.on('data', chunk => { error += chunk; }); child.on('error', reject); child.once('close', code => code === 0 ? resolve() : reject(new Error(`PiG adapter exited ${code}: ${error}`))); });
+    const pigState = JSON.parse(fs.readFileSync(path.join(pigDir, 'outbox.json'), 'utf8'));
+    assert.equal(pigState.registration.session_id, 'pig-adapter-reconnected');
+    assert.equal(pigState.registration.epoch, 2);
   } finally {
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));
