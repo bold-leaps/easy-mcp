@@ -402,6 +402,48 @@ test('zellij: Pi/PiG structural editor fixtures separate idle readiness, drafts,
   assert.strictEqual(stale.input_readiness, 'unknown');
 });
 
+test('zellij: PiG fresh session zero-token footer is ready without arrow evidence', () => {
+  const fresh = fs.readFileSync(path.join(__dirname, 'fixtures', 'pig-fresh-session.txt'), 'utf8').trimEnd();
+  const result = statusResult({ command: 'bash', title: 'pig - bos', tabName: 'Alice', exited: false, held: false }, fresh, null, 1000);
+  assert.strictEqual(result.detector, 'pig');
+  assert.strictEqual(result.status, 'idle');
+  assert.strictEqual(result.input_readiness, 'ready');
+  assert.strictEqual(result.accepts_input, true);
+  assert.deepStrictEqual(result.submission_modes, ['auto']);
+  assert.strictEqual(result.draft_present, false);
+});
+
+test('zellij: PiG fresh editor safety negatives remain fail closed', () => {
+  const pane = { command: 'bash', title: 'pig - bos', tabName: 'Alice', exited: false, held: false };
+  const footer = '0.0%/262k (auto) (openrouter) moonshotai/kimi-k2.6 • medium';
+  const separators = '────────────────────────────────────────────────────────────────────────';
+  const screen = body => [separators, body, separators, '~/repos/ai/bos (main)', footer].join('\n');
+  const draft = statusResult(pane, screen('review this draft'), null, 1000);
+  assert.strictEqual(draft.input_readiness, 'draft_present');
+  assert.strictEqual(draft.accepts_input, false);
+  assert.deepStrictEqual(draft.submission_modes, []);
+
+  const menu = statusResult(pane, `${screen('')}\n\nSelect a model:\n1. Keep current`, null, 1000);
+  assert.strictEqual(menu.input_readiness, 'unknown');
+  assert.strictEqual(menu.accepts_input, null);
+  assert.deepStrictEqual(menu.submission_modes, []);
+
+  const busy = statusResult(pane, `${screen('')}\n⠧ Working`, null, 1000);
+  assert.strictEqual(busy.status, 'working');
+  assert.strictEqual(busy.input_readiness, 'unknown');
+  assert.deepStrictEqual(busy.submission_modes, []);
+
+  const history = statusResult(pane, `old editor\n${screen('')}`, null, 1000);
+  assert.strictEqual(history.input_readiness, 'ready');
+  const historicalOnly = statusResult(pane, 'old editor output\n0.0%/262k (auto) (openrouter) moonshotai/kimi-k2.6 • medium', null, 1000);
+  assert.strictEqual(historicalOnly.input_readiness, 'unknown');
+
+  const partial = statusResult(pane, `${separators}\n${separators}\n~/repos/ai/bos (main)\n0.0%/262k (auto)`, null, 1000);
+  assert.strictEqual(partial.input_readiness, 'unknown');
+  const spoof = statusResult(pane, `${separators}\nassistant quoted ${footer}\n${separators}\n~/repos/ai/bos (main)\nnot a usage footer`, null, 1000);
+  assert.strictEqual(spoof.input_readiness, 'unknown');
+});
+
 test('zellij: statusSnapshot returns structured live status', async () => {
   let screen = '› Ask Codex to do anything';
   const controller = createZellijController({
