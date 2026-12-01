@@ -34,7 +34,7 @@ test('production server dispatches native pairing and telemetry routes exactly o
   const token = 'native-dispatch-test-token';
   const logDir = os.tmpdir();
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--port', String(port), '--project', os.tmpdir()], {
-    env: { ...process.env, EASY_MCP_TUNNEL: 'none', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TOKEN: token, EASY_MCP_LOG_DIR: logDir },
+    env: { ...process.env, EASY_MCP_TUNNEL: 'none', EASY_MCP_ENABLE_NATIVE_TELEMETRY: '1', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TOKEN: token, EASY_MCP_LOG_DIR: logDir },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let output = '';
@@ -48,9 +48,9 @@ test('production server dispatches native pairing and telemetry routes exactly o
     });
     const pairing = await request(port, 'POST', '/api/native-telemetry/pairing', { client_family: 'codex' }, { 'x-easy-mcp-admin': admin });
     assert.equal(pairing.status, 200);
-    const registration = await request(port, 'POST', '/native-telemetry/v1/register', { pairing_code: pairing.body.pairing_code, project_root: os.tmpdir(), client_family: 'codex', client_version: '0.172.0' });
+    const registration = await request(port, 'POST', '/native-telemetry/v1/register', { pairing_code: pairing.body.pairing_code, project_root: os.tmpdir(), client_family: 'codex', client_version: '0.172.0', client_session_id: 'codex-production-session' });
     assert.equal(registration.status, 200);
-    const event = await request(port, 'POST', '/native-telemetry/v1/events', { event_type: 'codex.Stop', instance_id: registration.body.instance_id, session_id: registration.body.session_id, epoch: registration.body.epoch, sequence: 1, idempotency_key: 'dispatch-1', fields: { settlement: 'settled', readiness: 'unknown', source: 'codex-hook' } }, { authorization: `Bearer ${registration.body.token}` });
+    const event = await request(port, 'POST', '/native-telemetry/v1/events', { protocol_version: 'native-telemetry-v1', event_type: 'codex.Stop', instance_id: registration.body.instance_id, session_id: registration.body.session_id, epoch: registration.body.epoch, sequence: 1, idempotency_key: 'dispatch-1', fields: { settlement: 'settled', readiness: 'unknown', source: 'codex-hook' } }, { authorization: `Bearer ${registration.body.token}` });
     assert.equal(event.status, 200);
     assert.equal((await request(port, 'GET', '/native-telemetry/v1/snapshot', null, { authorization: `Bearer ${registration.body.token}` })).status, 200);
   } finally {

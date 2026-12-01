@@ -27,15 +27,15 @@ test('native telemetry HTTP endpoint enforces pairing, scope, epoch, replay, rev
   try {
     const pairing = await request(port, 'POST', '/api/native-telemetry/pairing', { client_family: 'codex' });
     assert.equal(pairing.status, 200);
-    const wrongFamily = await request(port, 'POST', '/native-telemetry/v1/register', { pairing_code: pairing.body.pairing_code, project_root: '/tmp/project', client_family: 'pig' });
+    const wrongFamily = await request(port, 'POST', '/native-telemetry/v1/register', { pairing_code: pairing.body.pairing_code, project_root: '/tmp/project', client_family: 'pig', client_session_id: 'pig-session' });
     assert.equal(wrongFamily.status, 403);
-    const registration = await request(port, 'POST', '/native-telemetry/v1/register', { pairing_code: pairing.body.pairing_code, project_root: '/tmp/project', client_family: 'codex', client_version: '0.172.0' });
+    const registration = await request(port, 'POST', '/native-telemetry/v1/register', { pairing_code: pairing.body.pairing_code, project_root: '/tmp/project', client_family: 'codex', client_version: '0.172.0', client_session_id: 'codex-session-http' });
     assert.equal(registration.status, 200);
     const auth = { authorization: `Bearer ${registration.body.token}` };
-    const event = { event_type: 'codex.Stop', instance_id: registration.body.instance_id, session_id: registration.body.session_id, epoch: registration.body.epoch, sequence: 1, idempotency_key: 'stop-1', fields: { settlement: 'settled', readiness: 'unknown', source: 'codex-hook' } };
+    const event = { protocol_version: 'native-telemetry-v1', event_type: 'codex.Stop', instance_id: registration.body.instance_id, session_id: registration.body.session_id, epoch: registration.body.epoch, sequence: 1, idempotency_key: 'stop-1', fields: { settlement: 'settled', readiness: 'unknown', source: 'codex-hook' } };
     assert.equal((await request(port, 'POST', '/native-telemetry/v1/events', event, auth)).status, 200);
     assert.equal((await request(port, 'GET', '/native-telemetry/v1/replay?cursor=0', null, auth)).body.events.length, 1);
-    const reconnect = await request(port, 'POST', '/native-telemetry/v1/reconnect', { session_id: 'session-2' }, auth);
+    const reconnect = await request(port, 'POST', '/native-telemetry/v1/reconnect', { previous_session_id: registration.body.session_id, session_id: 'session-2' }, auth);
     assert.equal(reconnect.status, 200);
     assert.equal((await request(port, 'GET', '/native-telemetry/v1/replay?cursor=0', null, auth)).body.events.length, 0);
     const oldEpoch = { ...event, session_id: 'session-2', epoch: registration.body.epoch, sequence: 1, idempotency_key: 'old-epoch' };

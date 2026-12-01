@@ -77,6 +77,10 @@ try {
 
 const ZELLIJ = createZellijController();
 const nativeTelemetry = new NativeTelemetryServer();
+function localSocket(req) {
+  const address = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  return address === '127.0.0.1' || address === '::1';
+}
 const bindingForAgent = agentId => {
   if (!state.enabledAgents.includes(agentId)) return null;
   try { return ZELLIJ.authorizationTarget(agentId, state.enabledAgents); } catch { return null; }
@@ -206,6 +210,8 @@ const server = http.createServer(async (req, res) => {
       store: nativeTelemetry,
       projectRoot: state.projectRoot,
       loopback: isLoopbackHost(req.headers.host, PORT),
+      localTransport: localSocket(req),
+      enabled: state.nativeTelemetryEnabled === true,
       adminAuthorized: isLocalAdminRequest(req, PORT) && safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET),
       bindingForAgent
     });

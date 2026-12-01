@@ -38,10 +38,11 @@ class Outbox:
     def __init__(self):
         self.root = Path(os.environ.get("PLUGIN_DATA", ""))
         self.token = os.environ.get("EASY_MCP_NATIVE_TELEMETRY_TOKEN", "")
+        self.pairing = os.environ.get("EASY_MCP_NATIVE_PAIRING_CODE", "")
         self.instance = os.environ.get("EASY_MCP_NATIVE_INSTANCE_ID", "")
         self.epoch = os.environ.get("EASY_MCP_NATIVE_EPOCH", "")
         self.target = _target()
-        if self.root and self.token and self.instance and self.epoch and self.target:
+        if self.root and (self.token or self.pairing) and self.target:
             self.root.mkdir(parents=True, exist_ok=True)
             os.chmod(self.root, 0o700)
             self.file = self.root / "outbox.json"
@@ -56,21 +57,48 @@ class Outbox:
             state = json.loads(self.file.read_text())
         except Exception:
             state = {"sequence": {}, "pending": []}
+        registration = state.get("registration")
+        if not registration and self.token and self.instance and self.epoch:
+            registration = {"token": self.token, "instance_id": self.instance, "epoch": int(self.epoch), "session_id": session_id}
+        if not registration and self.pairing:
+            try:
+                registration = self._post("/native-telemetry/v1/register", {"pairing_code": self.pairing, "project_root": os.environ.get("EASY_MCP_NATIVE_PROJECT_ROOT", ""), "client_family": "pig", "client_version": os.environ.get("EASY_MCP_NATIVE_CLIENT_VERSION", "unknown"), "client_session_id": session_id, "agent_id": os.environ.get("EASY_MCP_NATIVE_AGENT_ID")})
+                state["registration"] = registration
+            except Exception:
+                return
+        if not registration:
+            return
+        if registration.get("session_id") != session_id:
+            try:
+                updated = self._post("/native-telemetry/v1/reconnect", {"previous_session_id": registration["session_id"], "session_id": session_id}, registration["token"])
+                registration.update(updated); state["registration"] = registration
+            except Exception:
+                return
         sequence = int(state.get("sequence", {}).get(session_id, 0)) + 1
         state.setdefault("sequence", {})[session_id] = sequence
         fields = {"execution": "working", "settlement": "unknown", "readiness": readiness or "unknown", "source": "pig-extension"}
         if event_name == "session_shutdown": fields["execution"] = "closed"
         if event_name == "agent_settled": fields.update(execution="settled", settlement="settled")
-        payload = {"protocol_version": "native-telemetry-v1", "instance_id": self.instance, "session_id": session_id, "epoch": int(self.epoch), "event_type": "pig." + event_name, "sequence": sequence, "idempotency_key": f"{session_id}:{sequence}:{event_name}", "fields": fields}
+        payload = {"protocol_version": "native-telemetry-v1", "instance_id": registration["instance_id"], "session_id": session_id, "epoch": int(registration["epoch"]), "event_type": "pig." + event_name, "sequence": sequence, "idempotency_key": f"{session_id}:{sequence}:{event_name}", "fields": fields}
         if os.environ.get("EASY_MCP_NATIVE_AGENT_ID"):
             payload["agent_id"] = os.environ["EASY_MCP_NATIVE_AGENT_ID"][:80]
         body = json.dumps(payload, separators=(",", ":"))
         if len(body.encode()) > MAX_BYTES: return
         state.setdefault("pending", []).append(body)
         state["pending"] = state["pending"][-MAX_PENDING:]
-        self._send(state)
+        self._send(state, registration["token"])
 
-    def _send(self, state):
+    def _post(self, route, payload, token=""):
+        body = json.dumps(payload, separators=(",", ":")).encode()
+        if self.target[0] == "unix":
+            raise OSError("registration over unix socket is not supported by this adapter")
+        request = Request(self.target[1]._replace(path=route).geturl(), data=body, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        with urlopen(request, timeout=0.25) as response:
+            result = json.loads(response.read().decode())
+            if response.status < 200 or response.status >= 300: raise OSError("request rejected")
+            return result
+
+    def _send(self, state, token):
         while state["pending"]:
             body = state["pending"][0].encode()
             try:
@@ -78,7 +106,7 @@ class Outbox:
                     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); sock.settimeout(0.25); sock.connect(self.target[1])
                     sock.sendall(b"POST / HTTP/1.1\r\nAuthorization: Bearer " + self.token.encode() + b"\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body); sock.close()
                 else:
-                    request = Request(self.target[1].geturl(), data=body, headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+                    request = Request(self.target[1].geturl(), data=body, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
                     with urlopen(request, timeout=0.25) as response:
                         if response.status < 200 or response.status >= 300: raise OSError("receipt rejected")
                 state["pending"].pop(0)

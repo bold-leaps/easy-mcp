@@ -27,6 +27,6 @@ function request(method, route, body, headers = {}) {
 (async () => {
   if (!['pair', 'register', 'revoke'].includes(command)) throw new Error('usage: native-telemetry-cli.js pair|register|revoke --url http://127.0.0.1:PORT ...');
   if (command === 'pair') console.log(JSON.stringify(await request('POST', '/api/native-telemetry/pairing', { client_family: value('--family'), agent_id: value('--agent-id', false) }, { 'x-easy-mcp-admin': value('--admin-secret') }), null, 2));
-  if (command === 'register') console.log(JSON.stringify(await request('POST', '/native-telemetry/v1/register', { pairing_code: value('--pairing-code'), project_root: value('--project'), client_family: value('--family'), client_version: value('--version', false), agent_id: value('--agent-id', false) }), null, 2));
+  if (command === 'register') console.log(JSON.stringify(await request('POST', '/native-telemetry/v1/register', { pairing_code: value('--pairing-code'), project_root: value('--project'), client_family: value('--family'), client_version: value('--version', false), agent_id: value('--agent-id', false), client_session_id: value('--session-id') }), null, 2));
   if (command === 'revoke') console.log(JSON.stringify(await request('POST', '/api/native-telemetry/revoke', { token: value('--token') }, { 'x-easy-mcp-admin': value('--admin-secret') }), null, 2));
 })().catch(error => { console.error(error.message); process.exitCode = 1; });
