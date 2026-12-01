@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const http = require('node:http');
 const { MemoryStore, CompletionCoordinator, validateFeed, conversationKey, serverKey, fixedNotification, allowedObserverOrigin, fetchCompletionPage } = require('../integrations/browser/src/core');
 const fixture = require('../integrations/browser/contract-v1.json');
@@ -147,4 +148,10 @@ test('concurrent queue writes serialize and browser builds retain split backgrou
   const store = new MemoryStore(); const coordinator = new CompletionCoordinator(store); await coordinator.addBinding(binding()); await Promise.all(Array.from({ length: 10 }, (_, i) => coordinator.addManual('binding-1', `manual-${i}`))); assert.equal((await coordinator.snapshot()).queue.length, 10);
   const firefox = JSON.parse(fs.readFileSync('integrations/browser/src/manifest-firefox.json', 'utf8')); assert.deepEqual(firefox.background.scripts, ['core.js', 'background.js']); const background = fs.readFileSync('integrations/browser/src/background.js', 'utf8'); assert.match(background, /if \(!globalThis\.EasyMcpBrowserCore/); assert.doesNotMatch(background, /sendMessage/); assert.doesNotMatch(background, /EasyMcpBrowserDelivery/);
   for (const browser of ['chrome', 'firefox']) { assert.equal(fs.existsSync(`integrations/browser/dist/${browser}/delivery.js`), false); for (const file of fs.readdirSync(`integrations/browser/dist/${browser}`)) { const contents = fs.readFileSync(`integrations/browser/dist/${browser}/${file}`, 'utf8'); assert.doesNotMatch(contents, /EasyMcpBrowserDelivery|tabs\.sendMessage|importScripts\(['"]delivery\.js/); } }
+});
+
+test('production build uses an explicit allowlist and rejects unexpected or symlinked source files', () => {
+  const source = path.join(__dirname, '../integrations/browser/src'); const expected = ['background.js', 'content.js', 'control-center.html', 'control-center.js', 'core.js', 'icon.png.b64', 'manifest-chrome.json', 'manifest-firefox.json', 'popup.html', 'popup.js', 'ui.css'].sort(); assert.deepEqual(fs.readdirSync(source).sort(), expected);
+  const unexpected = path.join(source, '.unexpected-browser-source'); fs.symlinkSync('core.js', unexpected); try { assert.throws(() => execFileSync(process.execPath, ['integrations/browser/build.js'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }), /Unexpected or unsafe/); } finally { fs.unlinkSync(unexpected); }
+  execFileSync(process.execPath, ['integrations/browser/build.js'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
 });
