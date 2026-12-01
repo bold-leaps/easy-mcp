@@ -161,7 +161,7 @@ async function updateWorkerAssignment(message) {
   const assignments = await workerAssignments.read(); const assignment = assignments.find(item => item.assignment_id === message.assignment_id);
   if (!assignment || assignment.role_intent !== 'worker') throw new Error('Worker assignment not found');
   const credential = await workerCredentialStore.get(assignment.worker_id); if (!credential || credential.server_id !== assignment.scope.server_id || credential.workspace_id !== assignment.scope.workspace_id) throw new Error('Worker credential scope is unavailable');
-  const result = await core.updateWorkerAssignment({ origin: credential.origin, token: credential.token, assignmentId: assignment.assignment_id, revision: message.revision, kind: message.type === 'worker_ack' ? 'ack' : 'result', outcome: message.outcome, summary: message.summary, result: message.result });
+  const result = await core.updateWorkerAssignment({ origin: credential.origin, token: credential.token, assignmentId: assignment.assignment_id, revision: message.revision, attemptId: assignment.attempt_id, target: assignment.target, kind: message.type === 'worker_ack' ? 'ack' : 'result', outcome: message.outcome, summary: message.summary, result: message.result });
   await workerAssignments.update(assignment.assignment_id, item => ({ ...item, revision: result.revision, state: result.state, acknowledgement: result.acknowledgement || item.acknowledgement || null, result: result.result || item.result || null }));
   return result;
 }

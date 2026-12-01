@@ -1,0 +1,68 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-supervisor-adapter-'));
+process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
+const { createSupervisorServerAdapter, storageFor } = require('../lib/supervisor-server-adapter');
+const { createSupervisorPilot } = require('../lib/supervisor-pilot');
+
+test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
+
+function fixture() {
+  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-supervisor-project-'));
+  const state = { projectRoot, enabledAgents: [], readOnly: false, agentTaskReportingEnabled: false, supervisorPilotEnabled: false, supervisorInstallationId: 'fixture-install', supervisorScope: 'fixture-supervisor' };
+  return { projectRoot, state };
+}
+
+function initialize(scope, items) {
+  const pilot = createSupervisorPilot({ scope, files: { root: storageFor(scope) }, inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: scope.workspace_id, items: [], attempts: [], policy_revision: 0, scope }), backlogProjector: () => ({ state: 'blocked', items: [], eligible: [] }), deliver: () => ({}) });
+  pilot.planStore.create({ objectives: items.map(item => ({ id: `objective-${item.id}`, text: item.text, state: 'in_progress' })), work_items: items.map(item => ({ ...item, objective_id: `objective-${item.id}`, state: 'pending', depends_on: item.depends_on || [] })) });
+}
+
+test('default-off adapter reports uninitialized state and refuses unbound scope', async () => {
+  const f = fixture();
+  try {
+    const adapter = createSupervisorServerAdapter({ state: f.state, zellij: { available: false } });
+    assert.equal((await adapter.status()).reason, 'supervisor_plan_uninitialized');
+    delete f.state.supervisorScope;
+    assert.equal((await adapter.status()).reason, 'supervisor_scope_unbound');
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
+test('inventory is complete only with all panes observed and assigns each ready target once', async () => {
+  const f = fixture();
+  const agents = ['tab:1/pane:1', 'tab:1/pane:2'];
+  f.state.enabledAgents = agents;
+  const zellij = {
+    available: true,
+    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', pane_signature: agent_id })) }),
+    authorizationTarget(agentId) { return { agent_id: agentId, session_id: 'session', continuity: { process_lifetime: { pid: agents.indexOf(agentId) + 10, start_time_ticks: 100 } } }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 2 }, { id: 'item-2', text: 'two', acceptance_scope: 'b', criteria_revision: 1, priority: 1 }]);
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    assert.equal(result.state, 'status_only');
+    assert.equal(new Set(result.snapshot.items.map(item => item.target_binding.agent_id)).size, 2);
+    const again = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    assert.equal(again.inventory_generation, result.inventory_generation);
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
+test('unavailable or incomplete observation fails closed instead of claiming complete inventory', async () => {
+  const f = fixture();
+  f.state.enabledAgents = ['tab:1/pane:1'];
+  const zellij = { available: true, statusSnapshot: async () => ({ available: true, agents: [] }) };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    assert.equal(result.state, 'observe');
+    assert.equal(result.reason, 'incomplete_or_malformed_inventory');
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
