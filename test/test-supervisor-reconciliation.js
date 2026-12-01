@@ -34,7 +34,7 @@ test('default reconciliation is status-only and never dispatches', () => {
 test('explicit injected dispatch submits prepared work and never replays uncertain work', () => {
   const f = fixture(true);
   try {
-    const submitted = f.driver.cycle({ dispatch: ({ intent }) => ({ receipt_id: `receipt-${intent.attempt_id}` }) });
+    const submitted = f.driver.cycle({ dispatch: ({ intent, fence_generation }) => ({ receipt_id: `receipt-${intent.attempt_id}`, attempt_id: intent.attempt_id, fence_generation }) });
     assert.equal(submitted.state, 'completed');
     assert.equal(submitted.decisions[0].state, 'submitted');
     const u = fixture(true);
@@ -45,5 +45,31 @@ test('explicit injected dispatch submits prepared work and never replays uncerta
     assert.equal(called, false);
     assert.equal(second.decisions[0].state, 'needs_reconciliation');
     fs.rmSync(u.root, { recursive: true, force: true });
+  } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('reservation is durable before dispatch and a lost response is never replayed', () => {
+  const f = fixture(true);
+  try {
+    let sawReservation = false;
+    const first = f.driver.cycle({ dispatch: ({ intent }) => { sawReservation = Boolean(intent.dispatch_reservation); throw new Error('connection lost'); } });
+    assert.equal(sawReservation, true);
+    assert.equal(first.decisions[0].state, 'uncertain');
+    f.lease.now = () => Date.now() + 120000;
+    const restarted = new SupervisorReconciliationDriver({ ledger: f.ledger, lease: f.lease, owner_id: 'supervisor-2', dispatch_enabled: true });
+    let called = false;
+    const afterRestart = restarted.cycle({ dispatch: () => { called = true; return { receipt_id: 'replay' }; } });
+    assert.equal(called, false);
+    assert.equal(afterRestart.decisions[0].state, 'needs_reconciliation');
+  } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('competing owner cannot reserve through an active supervisor fence', () => {
+  const f = fixture(true);
+  try {
+    const first = f.driver.cycle({ dispatch: ({ intent, fence_generation }) => ({ receipt_id: `receipt-${intent.attempt_id}`, attempt_id: intent.attempt_id, fence_generation }) });
+    assert.equal(first.state, 'completed');
+    const competing = new SupervisorReconciliationDriver({ ledger: f.ledger, lease: f.lease, owner_id: 'other-owner', dispatch_enabled: true });
+    assert.throws(() => competing.cycle({ dispatch: () => ({ receipt_id: 'bad' }) }), /active|LEASE_BUSY/);
   } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
 });

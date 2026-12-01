@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  LedgerError, createLedger, appendIntent, updateTransport, recordResult, recordReview, assertLedgerState
+  LedgerError, createLedger, appendIntent, updateTransport, reserveDispatch, recordResult, recordReview, assertLedgerState
 } = require('../lib/supervisor-ledger');
 
 const scope = { installation_id: 'install-1', workspace_id: 'workspace-1', supervisor_scope: 'supervisor-1' };
@@ -146,4 +146,13 @@ test('preserves receipt provenance and refuses lifecycle rollback after a termin
   assert.equal(replay.idempotent, true);
   assert.equal(replay.intent.receipt.receipt_id, 'receipt-original');
   errorCode(() => updateTransport(result.state, { ...base, transport_state: 'submitted', receipt: { receipt_id: 'receipt-replaced' }, expected_revision: 5 }), 'RECEIPT_CONFLICT');
+});
+
+test('dispatch reservation is CAS-bound to the attempt and fence receipt', () => {
+  const first = appendIntent(createLedger(), base);
+  const prepared = updateTransport(first.state, { ...base, transport_state: 'prepared', expected_revision: 1 });
+  const reserved = reserveDispatch(prepared.state, { ...base, reservation_id: 'reservation-1', owner_id: 'supervisor-1', fence_generation: 3, expected_revision: 2 });
+  errorCode(() => updateTransport(reserved.state, { ...base, transport_state: 'submitted', receipt: { receipt_id: 'receipt-1', attempt_id: 'attempt-1', fence_generation: 2 }, expected_revision: 3 }), 'RECEIPT_FENCE_MISMATCH');
+  const submitted = updateTransport(reserved.state, { ...base, transport_state: 'submitted', receipt: { receipt_id: 'receipt-1', attempt_id: 'attempt-1', fence_generation: 3 }, expected_revision: 3 });
+  assert.equal(submitted.intent.dispatch_reservation.reservation_id, 'reservation-1');
 });

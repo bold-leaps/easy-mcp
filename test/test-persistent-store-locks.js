@@ -70,6 +70,15 @@ test('oversized stale-lock contents are bounded and fail closed', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('concurrent creation of nested metadata directories revalidates mkdir races', async () => {
+  const root = tempRoot(); const file = path.join(root, 'nested', 'metadata', 'state.json');
+  try {
+    const results = await Promise.all(Array.from({ length: 6 }, (_, index) => runChild(file, { writer: index })));
+    assert.ok(results.every(result => result.code === 0));
+    assert.ok(Number.isInteger(JSON.parse(fs.readFileSync(file, 'utf8')).writer));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('symlink lock and symlink ancestor fail closed', () => {
   const root = tempRoot(); const file = path.join(root, 'state.json'); const lock = `${file}.lock`; const target = path.join(root, 'target');
   try {
