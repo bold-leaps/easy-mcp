@@ -69,6 +69,22 @@ test('production server dispatches native pairing and telemetry routes exactly o
     persisted = JSON.parse(fs.readFileSync(path.join(dataDir, 'outbox.json'), 'utf8'));
     assert.equal(persisted.registration.session_id, 'codex-adapter-reconnected');
     assert.equal(persisted.registration.epoch, 2);
+    await emit({ hook_event_name: 'SessionStart', session_id: 'codex-adapter-roundtrip', turn_id: 'returned', cwd: os.tmpdir() });
+    persisted = JSON.parse(fs.readFileSync(path.join(dataDir, 'outbox.json'), 'utf8'));
+    assert.equal(persisted.registration.session_id, 'codex-adapter-roundtrip');
+    assert.equal(persisted.registration.epoch, 3);
+    const concurrentPairing = await request(port, 'POST', '/api/native-telemetry/pairing', { client_family: 'codex' }, { 'x-easy-mcp-admin': admin });
+    const concurrentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-native-concurrent-'));
+    const concurrentEnv = { ...emitterEnv, PLUGIN_DATA: concurrentDir, EASY_MCP_NATIVE_PAIRING_CODE: concurrentPairing.body.pairing_code };
+    const concurrentEmit = input => new Promise((resolve, reject) => { const child = spawn(process.execPath, [path.join(__dirname, '..', 'integrations/codex-native-telemetry/emit.js')], { env: concurrentEnv }); child.on('error', reject); child.stdin.end(JSON.stringify(input)); child.once('close', code => code === 0 ? resolve() : reject(new Error(`concurrent emitter exited ${code}`))); });
+    await concurrentEmit({ hook_event_name: 'SessionStart', session_id: 'codex-concurrent', turn_id: 'initial', cwd: os.tmpdir() });
+    await Promise.all(['one', 'two', 'three', 'four'].map(turn_id => concurrentEmit({ hook_event_name: 'SessionStart', session_id: 'codex-concurrent', turn_id, cwd: os.tmpdir() })));
+    const concurrentState = JSON.parse(fs.readFileSync(path.join(concurrentDir, 'outbox.json'), 'utf8'));
+    const concurrentSnapshot = await request(port, 'GET', '/native-telemetry/v1/snapshot', null, { authorization: `Bearer ${concurrentState.registration.token}` });
+    assert.equal(concurrentSnapshot.status, 200);
+    assert.equal(concurrentSnapshot.body.fields.execution.value, 'unknown');
+    const concurrentReplay = await request(port, 'GET', '/native-telemetry/v1/replay?cursor=0', null, { authorization: `Bearer ${concurrentState.registration.token}` });
+    assert.deepEqual(concurrentReplay.body.events.map(item => item.sequence), [1, 2, 3, 4, 5]);
     const pigPairing = await request(port, 'POST', '/api/native-telemetry/pairing', { client_family: 'pig' }, { 'x-easy-mcp-admin': admin });
     const pigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pig-roundtrip-'));
     const pigScript = path.join(pigDir, 'run-pig-adapter.py');
@@ -78,6 +94,12 @@ test('production server dispatches native pairing and telemetry routes exactly o
     const pigState = JSON.parse(fs.readFileSync(path.join(pigDir, 'outbox.json'), 'utf8'));
     assert.equal(pigState.registration.session_id, 'pig-adapter-reconnected');
     assert.equal(pigState.registration.epoch, 2);
+    const pigSnapshot = await request(port, 'GET', '/native-telemetry/v1/snapshot', null, { authorization: `Bearer ${pigState.registration.token}` });
+    assert.equal(pigSnapshot.status, 200);
+    assert.equal(pigSnapshot.body.session_id, 'pig-adapter-reconnected');
+    assert.equal(pigSnapshot.body.fields.execution.value, 'working');
+    const pigReplay = await request(port, 'GET', '/native-telemetry/v1/replay?cursor=0', null, { authorization: `Bearer ${pigState.registration.token}` });
+    assert.deepEqual(pigReplay.body.events.map(item => item.sequence), [1]);
   } finally {
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));

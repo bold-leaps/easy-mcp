@@ -68,6 +68,12 @@ test('tui headless: full interactive testing of all behaviors with @xterm/headle
       EASY_MCP_ADMIN_SECRET: TEST_ADMIN_SECRET,
       EASY_MCP_PROJECT: path.resolve(__dirname, '..'),
       EASY_MCP_TUNNEL: 'none',
+      // The test server must not attach to the supervisor's live Zellij
+      // session; otherwise the optional agent overlay mutates real panes and
+      // can time out on an unrelated active terminal.
+      ZELLIJ: '',
+      ZELLIJ_SESSION_NAME: '',
+      ZELLIJ_PANE_ID: '',
       HOME: testHome,
       EASY_MCP_AGENT_STORAGE_DIR: path.join(testHome, 'agent-storage')
     },
