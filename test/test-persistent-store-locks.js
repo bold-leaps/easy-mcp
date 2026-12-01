@@ -71,11 +71,12 @@ test('oversized stale-lock contents are bounded and fail closed', () => {
 });
 
 test('concurrent creation of nested metadata directories revalidates mkdir races', async () => {
-  const root = tempRoot(); const file = path.join(root, 'nested', 'metadata', 'state.json');
+  const root = tempRoot(); const directory = path.join(root, 'nested', 'metadata');
   try {
-    const results = await Promise.all(Array.from({ length: 6 }, (_, index) => runChild(file, { writer: index })));
+    const files = Array.from({ length: 6 }, (_, index) => path.join(directory, `state-${index}.json`));
+    const results = await Promise.all(files.map((file, index) => runChild(file, { writer: index })));
     assert.ok(results.every(result => result.code === 0));
-    assert.ok(Number.isInteger(JSON.parse(fs.readFileSync(file, 'utf8')).writer));
+    assert.ok(files.every(file => Number.isInteger(JSON.parse(fs.readFileSync(file, 'utf8')).writer)));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
