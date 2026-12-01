@@ -16,13 +16,15 @@ Checkpoint commits: `886911a`, `505a599`, `898741c`, and `caa53ce`.
 | Plan 02 task authority | `lib/task-terminal-authority.js`, `lib/task-authority-store.js`, and the feature-gated `agent-tasks` report path enforce exact principal/instance/session/generation, task scope, CAS revision, one immutable terminal result, restart recovery, and replay reconciliation | Partial, review-gated | Existing task/reporting tools remain disabled by default; only explicitly initialized tasks may enter the authority path. |
 | Plan 06 safe Git gate | Existing `git_commit_transaction_unavailable` refusal and reconciliation tests remain intact | Explicitly unavailable | Do not activate until external ref/index concurrency and crash recovery are proven. Next independent audit: transaction recovery under external writers. |
 | Production coordination | Full suite includes HTTP dispatch, native telemetry, browser, delivery, and headless TUI regressions | Verified by tests | Live supervisor acceptance is still required; no restart, push, install, or permission change performed. |
-| Plan 11/12 reconciliation | `lib/supervisor-reconciliation.js` provides bounded status cycles, fenced leases, durable unresolved intent evidence, and injected transport support | Partial, default-off | No runtime auto-dispatch; uncertain transport is reconciliation-only and requires human/supervisor decision. |
+| Plan 11/12 reconciliation | `lib/supervisor-reconciliation.js` reserves prepared work by ledger CAS before injected transport, requires receipt attempt/fence, persists uncertainty, skips reservations after restart, and tests competing owners | Partial, default-off | Separate lease and ledger files are not an atomic receiver-side fence; live auto-dispatch remains disabled pending that proof. |
+| Plan 11/12 service surface | `lib/supervisor-plan-store.js`, `lib/supervisor-service.js`, and `lib/supervisor-cli.js` provide scoped durable objectives/work items/dependencies/acceptance records, bounded inventory-driven status, injectable selection, and read-only CLI output | Partial, default-off | Backlog selection remains injectable for independent integration; no live dispatch or automatic goal advancement. |
+| Project backlog integration | Service now requires complete integer-generation scoped inventory with explicit `items`/`attempts`, passes the projectBacklog contract through an injected projector, and separates selected projections from durable plan state | Reviewed adapter boundary | `lib/supervisor-backlog.js` remains owned by the controller/Liv integration; this branch does not edit it. |
 
 ## Validation
 
 ```text
 NODE_PATH=/root/repos/ai/easy-mcp/node_modules node --test --test-concurrency=1
-269 passed, 0 failed, 0 skipped, 0 cancelled
+287 passed, 0 failed, 0 skipped, 0 cancelled
 ```
 
 The negative browser-source fixture intentionally prints an error while its
