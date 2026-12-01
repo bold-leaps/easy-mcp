@@ -35,8 +35,8 @@ test('control-only mock preparation uses the authoritative queue and holds the l
   const harness = loadHandler();
   const target = { profile: 'normal', window_id: 'window-3', tab_id: '7', origin: 'https://chatgpt.com', conversation_id: 'abc', document_id: 'doc-1' };
   const result = await harness.invoke({ type: 'prepare_mock_draft', test_only: true, tabId: 7, bindingId: 'one', bindingRevision: 1, queueId: 'q-one', revision: 1, target, attemptId: 'attempt-1' }, harness.control);
-  assert.equal(result.ok, true);
-  assert.equal(result.result.review_required, true);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /unavailable in production/);
 });
 
 test('permission request is initiated by the control-center form and packaged assets are present', () => {

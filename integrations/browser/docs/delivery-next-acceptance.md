@@ -1,14 +1,17 @@
 # Next-generation browser delivery acceptance
 
 This document describes the deliberately non-production delivery model in
-`src/core.js` and its `src/delivery.js` scheduler adapter. The core is the one
-authoritative durable queue; the adapter does not maintain a second queue. It
-does not insert text into a real ChatGPT page and it cannot click Send or press
-Enter.
+`src/core.js` and the test-only `test/mock-delivery-harness.js` scheduler
+adapter. The core is the one authoritative durable queue; the adapter does not
+maintain a second queue and is excluded from browser packages. It does not
+insert text into a real ChatGPT page and it cannot click Send or press Enter.
 
 ## Release gates
 
 - The existing manual notification/queue flow remains the production fallback.
+- The mock scheduler exists only under `test/`; the build excludes it, neither
+  manifest references it, and production background rejects mock-delivery
+  message types without inspecting their arguments or contacting a tab.
 - `consent.autoSubmit` is forced to `false` on every bind, including attempts
   to enable it through a later binding update.
 - `MockComposer.send()` always throws. There is no real composer adapter in

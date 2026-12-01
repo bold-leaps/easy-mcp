@@ -1,6 +1,5 @@
 'use strict';
 if (!globalThis.EasyMcpBrowserCore && typeof importScripts === 'function') importScripts('core.js');
-if (!globalThis.EasyMcpBrowserDelivery && typeof importScripts === 'function') importScripts('delivery.js');
 const browserApi = globalThis.browser || globalThis.chrome;
 const core = globalThis.EasyMcpBrowserCore;
 const storage = {
@@ -8,7 +7,6 @@ const storage = {
   async write(state) { await browserApi.storage.local.set({ easyMcpState: state }); return state; }
 };
 const coordinator = new core.CompletionCoordinator(storage);
-const scheduler = new globalThis.EasyMcpBrowserDelivery.MockDeliveryScheduler(coordinator);
 const retryState = new Map();
 let coordinationFlight = Promise.resolve(); let pollFlight = null;
 function serializeBindingWork(work) { const result = coordinationFlight.then(work); coordinationFlight = result.catch(() => {}); return result; }
@@ -72,7 +70,7 @@ async function handleMessage(message, sender) {
   if (message.type === 'queue_archive') { await requireBindingRevision(message, popupScope); const result = await coordinator.archive(message.queueId, message.revision); await updateBadge(); return result; }
   if (message.type === 'queue_reorder') { await requireBindingRevision(message, popupScope); return coordinator.reorder(message.queueId, message.direction); }
   if (message.type === 'queue_batch') { const binding = await requireBindingRevision(message, popupScope); return coordinator.batch(binding.conversation_key); }
-  if (message.type === 'prepare_mock_draft') { if (page !== 'control' || message.test_only !== true || !Number.isInteger(message.tabId) || !message.target || typeof message.attemptId !== 'string') throw new Error('Mock draft preparation requires an explicit test-only control request'); await requireBindingRevision(message, false); const adapter = { prepare: async (target, text) => { const response = await browserApi.tabs.sendMessage(message.tabId, { type: 'mock_prepare_draft', test_only: true, target, text, attempt_id: message.attemptId }); return response || { prepared: false, state: 'unknown', reason: 'Mock page returned no result' }; } }; return scheduler.prepare(message.queueId, message.revision, message.target, message.attemptId, adapter); }
+  if (message.type === 'prepare_mock_draft' || message.type === 'mock_prepare_draft') throw new Error('Test-only mock delivery is unavailable in production background packages');
   if (message.type === 'prepare_draft') throw new Error('Draft preparation is unavailable in this milestone; use Copy and review manually');
   if (message.type === 'configure_binding') { if (page !== 'control') throw new Error('Binding configuration is control-center only'); return configureBinding(message); }
   if (message.type === 'revoke_binding') { if (page !== 'control') throw new Error('Binding revocation is control-center only'); return revokeBinding(message.bindingId); }
