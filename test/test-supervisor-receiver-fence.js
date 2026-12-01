@@ -1,0 +1,35 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { SupervisorReceiverFence } = require('../lib/supervisor-receiver-fence');
+const { SupervisorLedgerStore } = require('../lib/supervisor-ledger-store');
+
+const scope = { installation_id: 'install-1', workspace_id: 'workspace-1', supervisor_scope: 'supervisor-1' };
+function fixture(root) {
+  const ledger = new SupervisorLedgerStore({ scope, file: path.join(root, 'ledger.json') });
+  const receiver = new SupervisorReceiverFence({ scope, file: path.join(root, 'receiver.json') });
+  const base = { scope, work_item_id: 'work-1', attempt_id: 'attempt-1', idempotency_key: 'assign-1', payload: { objective: 'fixture' }, expected_revision: 0 };
+  ledger.append(base); ledger.transition({ ...base, transport_state: 'prepared', expected_revision: 1 });
+  const reserved = ledger.reserve({ ...base, reservation_id: 'reservation-1', owner_id: 'supervisor-1', fence_generation: 1, expected_revision: 2 });
+  return { ledger, receiver, intent: reserved.intent };
+}
+
+test('receiver fence accepts one reservation and returns the same receipt after loss', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-receiver-fence-'));
+  try {
+    const f = fixture(root); const first = f.receiver.accept({ intent: f.intent }); const retry = f.receiver.accept({ intent: f.intent });
+    assert.equal(first.receipt_id, retry.receipt_id); assert.equal(retry.duplicate, true);
+    const submitted = f.ledger.transition({ scope, work_item_id: 'work-1', attempt_id: 'attempt-1', idempotency_key: 'assign-1', transport_state: 'submitted', receipt: first, expected_revision: 3 });
+    assert.equal(submitted.intent.transport_state, 'submitted');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('receiver fence refuses a different reservation for an accepted attempt', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-receiver-replay-'));
+  try { const f = fixture(root); f.receiver.accept({ intent: f.intent }); assert.throws(() => f.receiver.accept({ intent: { ...f.intent, dispatch_reservation: { ...f.intent.dispatch_reservation, reservation_id: 'reservation-2' } } }), error => error.code === 'RECEIVER_REPLAY'); }
+  finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

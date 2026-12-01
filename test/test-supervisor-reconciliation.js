@@ -34,7 +34,7 @@ test('default reconciliation is status-only and never dispatches', () => {
 test('explicit injected dispatch submits prepared work and never replays uncertain work', () => {
   const f = fixture(true);
   try {
-    const submitted = f.driver.cycle({ dispatch: ({ intent, fence_generation }) => ({ receipt_id: `receipt-${intent.attempt_id}`, attempt_id: intent.attempt_id, fence_generation }) });
+    const submitted = f.driver.cycle({ dispatch: ({ intent, fence_generation }) => ({ receipt_id: `receipt-${intent.attempt_id}`, attempt_id: intent.attempt_id, reservation_id: intent.dispatch_reservation.reservation_id, owner_id: intent.dispatch_reservation.owner_id, fence_generation }) });
     assert.equal(submitted.state, 'completed');
     assert.equal(submitted.decisions[0].state, 'submitted');
     const u = fixture(true);
@@ -67,7 +67,7 @@ test('reservation is durable before dispatch and a lost response is never replay
 test('competing owner cannot reserve through an active supervisor fence', () => {
   const f = fixture(true);
   try {
-    const first = f.driver.cycle({ dispatch: ({ intent, fence_generation }) => ({ receipt_id: `receipt-${intent.attempt_id}`, attempt_id: intent.attempt_id, fence_generation }) });
+    const first = f.driver.cycle({ dispatch: ({ intent, fence_generation }) => ({ receipt_id: `receipt-${intent.attempt_id}`, attempt_id: intent.attempt_id, reservation_id: intent.dispatch_reservation.reservation_id, owner_id: intent.dispatch_reservation.owner_id, fence_generation }) });
     assert.equal(first.state, 'completed');
     const competing = new SupervisorReconciliationDriver({ ledger: f.ledger, lease: f.lease, owner_id: 'other-owner', dispatch_enabled: true });
     assert.throws(() => competing.cycle({ dispatch: () => ({ receipt_id: 'bad' }) }), /active|LEASE_BUSY/);
