@@ -87,6 +87,19 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   assert.ok(agentsClean.includes('accepts input'));
   assert.ok(agentsClean.includes('[Space]/[Enter] toggle'));
 
+  const browserDisabled = stripAnsi(renderTuiView(mockData, 80, 24, '', '', false, false, 0, false, 0, null, true, { options: { enabled: false }, selectedTaskIndexes: [] }, 0, 0));
+  assert.ok(browserDisabled.includes('Browser Setup'));
+  assert.ok(browserDisabled.includes('EASY_MCP_ENABLE_BROWSER_COMPLETION_FEED=1'));
+  assert.ok(!browserDisabled.includes('observer_token'));
+  const browserJson = JSON.stringify({ schema: 'easy-mcp-browser-connection', version: 1, origin: 'https://verified.example', server_id: 'pinned', workspace_id: 'workspace-x', subscription_id: 'subscription-x' }, null, 2);
+  const browserEnabled = stripAnsi(renderTuiView(mockData, 100, 30, '', '', false, false, 0, false, 0, null, true, {
+    options: { enabled: true, server_id: 'pinned', workspace_id: 'workspace-x', verified_origin: 'https://verified.example', tasks: [{ task_id: '423e4567-e89b-42d3-a456-426614174000', agent_id: 'tab:1/pane:1', state: 'completed' }], subscriptions: [] },
+    selectedTaskIndexes: [0], originDraft: 'https://verified.example', resultJson: browserJson, jsonScroll: 0
+  }, 0, 0));
+  assert.ok(browserEnabled.includes('Generated connection JSON'));
+  assert.ok(browserEnabled.includes('easy-mcp-browser-connection'));
+  assert.ok(browserEnabled.includes('[Esc]/[e] close'));
+
   const promptOutput = stripAnsi(renderTuiView({
     codexModelPromptPolicy: '3',
     zellij: {
@@ -358,6 +371,85 @@ test('tui: HTTP and schema failures are rejected instead of reported as success'
     if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test('tui: browser observer client uses the existing local-admin routes', async () => {
+  const requests = [];
+  const server = require('node:http').createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push({ method: req.method, path: req.url, body: body ? JSON.parse(body) : null, admin: req.headers['x-easy-mcp-admin'] });
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/browser-observer/options') return res.end(JSON.stringify({ enabled: true, server_id: 'pinned', workspace_id: 'workspace-x', project_root: '/verified/project', verified_origin: 'https://verified.example', origin_requires_confirmation: false, tasks: [], subscriptions: [] }));
+    if (req.url === '/api/browser-observer/provision') return res.end(JSON.stringify({ success: true, configuration: { schema: 'easy-mcp-browser-connection', version: 1, origin: 'https://verified.example', server_id: 'pinned', workspace_id: 'workspace-x', subscription_id: 'subscription-x' } }));
+    if (req.url === '/api/browser-observer/revoke') return res.end(JSON.stringify({ success: true, subscription_id: 'subscription-x', revoked: true }));
+    res.writeHead(404); res.end(JSON.stringify({ error: 'not found' }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const client = new TuiClient({ port: server.address().port, adminSecret: 'local-admin-fixture' });
+    assert.strictEqual((await client.getBrowserObserverOptions()).server_id, 'pinned');
+    assert.strictEqual((await client.provisionBrowserObserver({ server_id: 'pinned', workspace_id: 'workspace-x', project_root: '/verified/project', task_ids: ['423e4567-e89b-42d3-a456-426614174000'] }, 'https://verified.example', true)).success, true);
+    assert.strictEqual((await client.revokeBrowserObserver('subscription-x')).revoked, true);
+    assert.deepStrictEqual(requests.map(item => item.path), ['/api/browser-observer/options', '/api/browser-observer/provision', '/api/browser-observer/revoke']);
+    assert.strictEqual(requests[1].body.origin_confirmed, true);
+    assert.strictEqual(requests[2].body.subscription_id, 'subscription-x');
+  } finally {
+    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('tui: browser setup panel selects exact tasks, confirms provisioning, copies, and clears on close', async () => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const writes = [];
+  const stdout = new EventEmitter();
+  stdout.columns = 100;
+  stdout.rows = 32;
+  stdout.write = value => { writes.push(String(value)); return true; };
+  const calls = [];
+  const options = {
+    enabled: true,
+    server_id: 'pinned',
+    workspace_id: 'workspace-x',
+    project_root: '/verified/project',
+    verified_origin: 'https://verified.example',
+    origin_requires_confirmation: false,
+    tasks: [{ task_id: '423e4567-e89b-42d3-a456-426614174000', agent_id: 'tab:1/pane:1', state: 'completed' }],
+    subscriptions: []
+  };
+  const client = {
+    request: async () => ({ status: 200, data: {
+      status: 'online', project: '/verified/project', serverGeneration: 'fixture-1', mcpUrl: 'https://stable.example/mcp', dashboardUrl: 'http://127.0.0.1:9494/',
+      readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false, toolsCount: 0, tools: [], jobs: [], recentCalls: [], totalCalls: 0, totalErrors: 0, uptimeSec: 1, sseSessions: 0
+    } }),
+    getBrowserObserverOptions: async () => options,
+    provisionBrowserObserver: async (scope, origin, originConfirmed) => { calls.push({ type: 'provision', scope, origin, originConfirmed }); return { success: true, configuration: { schema: 'easy-mcp-browser-connection', version: 1, origin, server_id: scope.server_id, workspace_id: scope.workspace_id, subscription_id: 'subscription-x' } }; },
+    revokeBrowserObserver: async () => ({ success: true, revoked: true }),
+    getAgentStatuses: async () => ({ agents: [] })
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 1000, onExit: () => {} });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  stdin.emit('data', 'e');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(writes.some(frame => frame.includes('Browser Setup')));
+  stdin.emit('data', ' ');
+  stdin.emit('data', 'p');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  stdin.emit('data', 'YES\r');
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.strictEqual(calls.length, 1);
+  assert.deepStrictEqual(calls[0].scope.task_ids, ['423e4567-e89b-42d3-a456-426614174000']);
+  assert.strictEqual(calls[0].originConfirmed, true);
+  assert.ok(writes.some(frame => frame.includes('Generated connection JSON')));
+  stdin.emit('data', 'c');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(writes.some(frame => frame.includes('\u001b]52;c;')));
+  stdin.emit('data', 'e');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(!writes[writes.length - 1].includes('Generated connection JSON'));
+  tui.stop();
 });
 
 test('tui: stale snapshots refuse consequential actions and normal frames avoid full clears', async () => {
