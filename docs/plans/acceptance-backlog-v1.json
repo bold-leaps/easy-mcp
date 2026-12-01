@@ -1,0 +1,431 @@
+{
+  "schema_version": 1,
+  "criteria_revision": 1,
+  "source": "docs/plans/00-agent-coordination-roadmap.md",
+  "purpose": "Versioned acceptance objectives only; this manifest is not a grant, completion record or dispatch authorization. Bind installation/workspace/supervisor scope at runtime from verified server context; compare actual independent evidence. Existing implementation is not assumed accepted.",
+  "items": [
+    {
+      "id": "p01-detect",
+      "design": "docs/plans/01-context-recovery.md",
+      "plans": [
+        "01"
+      ],
+      "priority": 950,
+      "depends_on": [],
+      "objective": "Verified fault observation and bounded journal — Distinguish active provider 413 from historical/quoted text and proxy/body-size errors; scoped fault, bounded handover, restart observation without command.",
+      "acceptance_scope": "p01-detect:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p01-recover",
+      "design": "docs/plans/01-context-recovery.md",
+      "plans": [
+        "01"
+      ],
+      "priority": 920,
+      "depends_on": [
+        "p01-detect",
+        "p04-capability"
+      ],
+      "objective": "Production recovery action controller — Verified compaction first, durable pre-action intent, exact session binding, explicit new-session consent and validated handover; bootstrap continuation once; lost receipt never replayed.",
+      "acceptance_scope": "p01-recover:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p02-onboard",
+      "design": "docs/plans/02-agent-mcp-onboarding.md",
+      "plans": [
+        "02"
+      ],
+      "priority": 920,
+      "depends_on": [],
+      "objective": "Role-scoped onboarding and registration — Terminal-only default; verified client/version manifests; one-use scoped pairing, private credential, revocation and expiry; role-filtered catalog and TUI onboarding; fixture wire tests for denied/stolen/replayed pairing and unknown client.",
+      "acceptance_scope": "p02-onboard:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p02-terminal",
+      "design": "docs/plans/02-agent-mcp-onboarding.md",
+      "plans": [
+        "02"
+      ],
+      "priority": 980,
+      "depends_on": [
+        "p02-onboard"
+      ],
+      "objective": "One durable terminal authority — Own-task report scope, exact principal/instance/session/generation, monotonic lifecycle, run_finished distinct from task completion, immutable result-file/MCP reconciliation, persisted event before publication, no self-verification; crash/replay tests.",
+      "acceptance_scope": "p02-terminal:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p03-goals",
+      "design": "docs/plans/03-native-goals.md",
+      "plans": [
+        "03"
+      ],
+      "priority": 870,
+      "depends_on": [
+        "p04-capability"
+      ],
+      "objective": "Native goal operations — Verified supported client/version and literal direct mechanism, configured effective limits, active-goal replacement identity, exact target/readiness, correlation durable before action, capability-gated set/status/control with separate goal/task lifecycle and lost receipt tests.",
+      "acceptance_scope": "p03-goals:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p04-capability",
+      "design": "docs/plans/04-native-agent-integrations.md",
+      "plans": [
+        "04"
+      ],
+      "priority": 940,
+      "depends_on": [],
+      "objective": "Verified native capability matrix — Versioned adapter manifests for installed supported clients, per-field telemetry/readiness and exact command capabilities, unsupported explicit; disposable compatibility probes and Codex/Pi/PiG regression fixtures.",
+      "acceptance_scope": "p04-capability:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p04-durable",
+      "design": "docs/plans/04-native-agent-integrations.md",
+      "plans": [
+        "04"
+      ],
+      "priority": 950,
+      "depends_on": [
+        "p02-onboard",
+        "p04-capability"
+      ],
+      "objective": "Durable authenticated native lifecycle — Private bounded registry, event journal, credential and session/epoch scope, expiry/revocation, heartbeat freshness, outbox restart/replay, gap handling and no stale readiness; real HTTP/client-compatible disposable restart test.",
+      "acceptance_scope": "p04-durable:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p04-terminal",
+      "design": "docs/plans/04-native-agent-integrations.md",
+      "plans": [
+        "04"
+      ],
+      "priority": 850,
+      "depends_on": [],
+      "objective": "Foreground and background terminal safety — Verified model-selection policy/menu handling, bounded diagnostic only for genuine background ambiguity, fresh-session Pi/PiG and flattened Codex readiness; no draft/menu/approval bypass, no process stop, no duplicate action.",
+      "acceptance_scope": "p04-terminal:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p04-attribution",
+      "design": "docs/plans/04-native-agent-integrations.md",
+      "plans": [
+        "04"
+      ],
+      "priority": 890,
+      "depends_on": [
+        "p04-durable",
+        "p02-terminal"
+      ],
+      "objective": "Native lifecycle attribution — Fresh same-instance per-field source precedence, stale fallback, no run-end/idle completion inference, scoped final summary after actual terminal result, task attribution and display evidence; native and terminal conflict fixtures.",
+      "acceptance_scope": "p04-attribution:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p05-feed",
+      "design": "docs/plans/05-browser-notifications.md",
+      "plans": [
+        "05"
+      ],
+      "priority": 900,
+      "depends_on": [
+        "p02-terminal"
+      ],
+      "objective": "Read-only scoped completion feed — Exact authorized server/workspace/subscription, bounded durable cursor and redacted events, gaps and revocation, completion once, legacy exact-task compatibility; no observer mutation.",
+      "acceptance_scope": "p05-feed:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p05-queue",
+      "design": "docs/plans/05-browser-notifications.md",
+      "plans": [
+        "05"
+      ],
+      "priority": 850,
+      "depends_on": [
+        "p05-feed"
+      ],
+      "objective": "Multi-server conversation queues — Chrome/Firefox popup current chat only and separate control center, durable editable order/pause/cancel, per-conversation leases and revisioned sequential/batch behavior, reconnect/account/navigation/tunnel rotation/replay tests.",
+      "acceptance_scope": "p05-queue:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p05-manual",
+      "design": "docs/plans/05-browser-notifications.md",
+      "plans": [
+        "05"
+      ],
+      "priority": 860,
+      "depends_on": [
+        "p05-queue"
+      ],
+      "objective": "Safe manual/draft delivery — Exact verified conversation and document, idle/empty composer, generation and human draft guards, uncertain send no replay, controlled mock end-to-end both browser builds and manual fallback; no live automatic submission.",
+      "acceptance_scope": "p05-manual:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p06-preview",
+      "design": "docs/plans/06-safe-git-commit.md",
+      "plans": [
+        "06"
+      ],
+      "priority": 910,
+      "depends_on": [],
+      "objective": "Scoped exact Git preview and permission boundary — Explicit files and nested repo/worktree identity, bounded bytes/mode/deletion and literal path semantics, safe config/hooks/filters, read-only preview and scoped idempotent status; shell remains independent.",
+      "acceptance_scope": "p06-preview:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p06-transaction",
+      "design": "docs/plans/06-safe-git-commit.md",
+      "plans": [
+        "06"
+      ],
+      "priority": 930,
+      "depends_on": [
+        "p06-preview"
+      ],
+      "objective": "Crash-safe supported Git commit subset — Durable prepared parent/tree/index/paths/message, Git-native ref CAS and ordinary index recovery under external writers, exact readback, unrelated state preserved, no implicit retries or arbitrary subprocess; successful approved fixture with shell disabled and process-death tests. Unsupported states fail closed.",
+      "acceptance_scope": "p06-transaction:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p07-restore",
+      "design": "docs/plans/07-workspace-agent-restoration.md",
+      "plans": [
+        "07"
+      ],
+      "priority": 900,
+      "depends_on": [
+        "p02-onboard",
+        "p04-capability"
+      ],
+      "objective": "Workspace-scoped remembered grants — Opt-in persistent grants/preferences separate from auth, exact surviving instance/process lifetime with fresh complete inventory, revocation tombstones and A-B-A, scope mismatch/recycled pane/corruption/concurrent change refusal; disposable restart.",
+      "acceptance_scope": "p07-restore:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p07-ui",
+      "design": "docs/plans/07-workspace-agent-restoration.md",
+      "plans": [
+        "07"
+      ],
+      "priority": 780,
+      "depends_on": [
+        "p07-restore",
+        "p05-queue"
+      ],
+      "objective": "Restoration reporting and browser preferences — TUI/dashboard state/reasons and explicit rebind/forget/disable-all; browser retains only matching monitoring subscriptions across restart/tunnel change, no grant mutation through observer.",
+      "acceptance_scope": "p07-ui:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p08-preview",
+      "design": "docs/plans/08-tui-tool-argument-preview.md",
+      "plans": [
+        "08"
+      ],
+      "priority": 730,
+      "depends_on": [],
+      "objective": "Bounded safe recent activity preview — Allowlisted sanitized formatter, metadata-only setting, exact single-line display width and two-cell padding, ASCII three-dot truncation, Unicode/grapheme/ANSI safety, no raw argument leakage and unchanged stats; full rendering and transport tests.",
+      "acceptance_scope": "p08-preview:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p09-refresh",
+      "design": "docs/plans/09-tui-refresh-stability.md",
+      "plans": [
+        "09"
+      ],
+      "priority": 820,
+      "depends_on": [],
+      "objective": "Stable cached TUI refresh — Validated last-known-good state, single-flight requests, stale/authorization states, generation fencing and stable selection, no stale mutations; cheap status/dashboard async snapshots, measured slow-capture response; flicker-free normal frames and cleanup.",
+      "acceptance_scope": "p09-refresh:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p10-review",
+      "design": "docs/plans/10-supervisor-review-gates.md",
+      "plans": [
+        "10"
+      ],
+      "priority": 1000,
+      "depends_on": [],
+      "objective": "Independent review workflow — Exact source/test/commit evidence and requirement disposition; critical/high defects resolved before dependent activation, review and retest actual integrated source, approval boundaries, reproducible regression evidence.",
+      "acceptance_scope": "p10-review:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p11-identity",
+      "design": "docs/plans/11-portable-agent-coordination.md",
+      "plans": [
+        "11"
+      ],
+      "priority": 940,
+      "depends_on": [
+        "p02-onboard"
+      ],
+      "objective": "Portable roles and grants — Installation/workspace/principal/instance/session/binding/grant generations, separate supervisor/worker/observer roles, no escalation or self-verification, exact endpoint identity, scoped inventory and role-filtered API across local/browser/remote fixtures.",
+      "acceptance_scope": "p11-identity:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p11-journal",
+      "design": "docs/plans/11-portable-agent-coordination.md",
+      "plans": [
+        "11"
+      ],
+      "priority": 960,
+      "depends_on": [
+        "p02-terminal",
+        "p11-identity"
+      ],
+      "objective": "Durable assignment and event protocol — Persist intent before transport, scoped idempotency and exact attempt, task get/list/ack/progress/finish, bounded journal and cursor gap reconciliation, immutable result/review/resolution, compatibility with existing terminal tasks.",
+      "acceptance_scope": "p11-journal:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p11-fence",
+      "design": "docs/plans/11-portable-agent-coordination.md",
+      "plans": [
+        "11"
+      ],
+      "priority": 990,
+      "depends_on": [
+        "p11-journal"
+      ],
+      "objective": "Fenced supervisor ownership — Durable lease and monotonic fence validated in same transaction as intent and at receiver action; stale owner/revocation/replacement/crash fixtures, disjoint scopes; explicit single-supervisor restriction where adapter cannot enforce fence.",
+      "acceptance_scope": "p11-fence:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p12-backlog",
+      "design": "docs/plans/12-active-supervision.md",
+      "plans": [
+        "12"
+      ],
+      "priority": 1000,
+      "depends_on": [],
+      "objective": "Durable objective and acceptance backlog — Versioned plan dependencies/authority and scoped attempts; exact independent evidence, criteria revisions, no automatic uncertain replay; deterministic priority, explicit supersession and independent work when blocked.",
+      "acceptance_scope": "p12-backlog:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p12-cycle",
+      "design": "docs/plans/12-active-supervision.md",
+      "plans": [
+        "12"
+      ],
+      "priority": 1000,
+      "depends_on": [
+        "p12-backlog",
+        "p11-journal"
+      ],
+      "objective": "Runnable supervision decision/action cycle — Fresh complete inventory and authoritative lifecycle, verified readiness, durable reservation before transport, exact receipt, independent review and next eligible assignment; partial/rejected/idle-active/uncertain/no-work/replacement tests and actual read-only CLI.",
+      "acceptance_scope": "p12-cycle:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p12-resume",
+      "design": "docs/plans/12-active-supervision.md",
+      "plans": [
+        "12"
+      ],
+      "priority": 990,
+      "depends_on": [
+        "p12-cycle",
+        "p11-fence"
+      ],
+      "objective": "Autonomous invocation and recovery — Event wakeup plus periodic reconciliation fallback, restart/handover from durable state with same policy and cursor, no conflicting supervisors, no notification on unchanged state; demonstrate continued progress without manual result relay.",
+      "acceptance_scope": "p12-resume:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p13-envelope",
+      "design": "docs/plans/13-browser-agent-bridge.md",
+      "plans": [
+        "13"
+      ],
+      "priority": 900,
+      "depends_on": [
+        "p05-queue",
+        "p11-identity"
+      ],
+      "objective": "Typed browser worker/supervisor bridge — Immutable scope/role/task/revision/destination, separate worker inbox and observer credentials, fixed references not untrusted commands, exact conversation and document routing, no cross-role control; mock compatibility.",
+      "acceptance_scope": "p13-envelope:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p13-lifecycle",
+      "design": "docs/plans/13-browser-agent-bridge.md",
+      "plans": [
+        "13"
+      ],
+      "priority": 920,
+      "depends_on": [
+        "p13-envelope",
+        "p11-journal",
+        "p05-manual"
+      ],
+      "objective": "Browser assignment to authoritative result — Scoped server inbox and actual extension UI queue, explicit own-task fetch/ack/result, independent verification, revocation/restart/gap/no-replay, navigation and mixed roles; manual delivery only by default.",
+      "acceptance_scope": "p13-lifecycle:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p13-wakeup",
+      "design": "docs/plans/13-browser-agent-bridge.md",
+      "plans": [
+        "13"
+      ],
+      "priority": 970,
+      "depends_on": [
+        "p13-lifecycle",
+        "p12-cycle"
+      ],
+      "objective": "End-to-end browser supervisor continuation — Local/remote/browser supervisor/worker combinations, fixed wakeup references, verified continuation decision and durable result, no generation-end completion inference, mock E2E and controlled manual acceptance.",
+      "acceptance_scope": "p13-wakeup:design-v1",
+      "criteria_revision": 1
+    },
+    {
+      "id": "p-release-evidence",
+      "design": "docs/plans/00-agent-coordination-roadmap.md",
+      "plans": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "05",
+        "06",
+        "07",
+        "08",
+        "09",
+        "10",
+        "11",
+        "12",
+        "13"
+      ],
+      "priority": 100,
+      "depends_on": [
+        "p01-recover",
+        "p03-goals",
+        "p04-terminal",
+        "p04-attribution",
+        "p05-manual",
+        "p06-transaction",
+        "p07-ui",
+        "p08-preview",
+        "p09-refresh",
+        "p10-review",
+        "p12-resume",
+        "p13-wakeup"
+      ],
+      "objective": "Integrated release acceptance — Full sequential Node, wire, Python and browser fixture suites, exact integrated source review, migration/rollback/privacy/compatibility, actual installed-client/disposable acceptance. Separate approval before live activation, restart or real automatic browser delivery.",
+      "acceptance_scope": "p-release-evidence:design-v1",
+      "criteria_revision": 1
+    }
+  ]
+}
