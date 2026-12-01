@@ -56,6 +56,43 @@ function allowedObserverOrigin(value) {
     return null;
   } catch { return null; }
 }
+// Bound the decoded response as it arrives, not after buffering an arbitrary
+// body. Native Fetch responses always expose a readable stream for nonempty
+// bodies; text-only fixture transports retain compatibility.
+const MAX_FEED_BYTES = 1024 * 1024;
+async function readBoundedFeed(response) {
+  const announced = response.headers?.get?.('content-length');
+  if (announced != null && /^\d+$/.test(announced) && Number(announced) > MAX_FEED_BYTES) {
+    await response.body?.cancel?.().catch(() => {});
+    throw new Error('Observer response exceeds 1 MiB');
+  }
+  if (!response.body?.getReader) {
+    const raw = await response.text();
+    if (utf8Bytes(raw) > MAX_FEED_BYTES) throw new Error('Observer response exceeds 1 MiB');
+    return raw;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const chunks = [];
+  let size = 0;
+  let completed = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) throw new Error('Observer response stream is invalid');
+      size += value.byteLength;
+      if (size > MAX_FEED_BYTES) throw new Error('Observer response exceeds 1 MiB');
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    completed = true;
+    return chunks.join('');
+  } finally {
+    if (!completed) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
 async function fetchCompletionPage({ origin, token, afterCursor = 0, limit = 50, fetchImpl = globalThis.fetch, timeoutMs = 10000 }) {
   const safeOrigin = allowedObserverOrigin(origin);
   if (!safeOrigin || typeof token !== 'string' || !token || !Number.isSafeInteger(afterCursor) || afterCursor < 0) throw new Error('Invalid observer transport configuration');
@@ -64,7 +101,7 @@ async function fetchCompletionPage({ origin, token, afterCursor = 0, limit = 50,
   try {
     const response = await fetchImpl(`${safeOrigin}/browser/completions?after_cursor=${afterCursor}&limit=${Math.min(50, Math.max(1, Number(limit) || 50))}`, { method: 'GET', headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, redirect: 'error', signal: controller?.signal });
     if (!response.ok) { const error = new Error(`Observer transport HTTP ${response.status}`); error.code = [401, 403].includes(response.status) ? 'AUTHORIZATION_REJECTED' : 'SERVER_UNAVAILABLE'; throw error; }
-    const raw = await response.text(); if (utf8Bytes(raw) > 1024 * 1024) throw new Error('Observer response exceeds 1 MiB');
+    const raw = await readBoundedFeed(response);
     let body; try { body = JSON.parse(raw); } catch { throw new Error('Observer transport returned invalid JSON'); }
     const valid = validateFeed(body); if (!valid) throw new Error('Observer transport schema rejected'); return valid;
   } finally { if (timer) clearTimeout(timer); }
