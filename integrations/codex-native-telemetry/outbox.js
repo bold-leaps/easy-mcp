@@ -28,12 +28,12 @@ function send(target, body, token, done, route = null) {
   const headers = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), authorization: 'Bearer ' + token };
   const request = target.kind === 'unix' ? http.request({ socketPath: target.socketPath, path: route || '/', method: 'POST', headers }) : http.request({ hostname: target.url.hostname, port: target.url.port || 80, path: route || target.url.pathname || '/', method: 'POST', headers });
   let settled = false;
-  const finish = ok => { if (!settled) { settled = true; request.destroy(); done(ok); } };
+  const finish = (ok, text = '') => { if (!settled) { settled = true; request.destroy(); done(ok, text); } };
   let responseBody = ''; request.on('response', response => { response.on('data', chunk => { responseBody += chunk; }); response.on('end', () => finish(response.statusCode >= 200 && response.statusCode < 300, responseBody)); });
   request.on('error', () => finish(false)); request.setTimeout(TIMEOUT_MS, () => finish(false)); request.end(body);
 }
 function postJson(target, route, body, token, done) { send(target, JSON.stringify(body), token || '', (ok, text) => { let parsed = null; try { parsed = JSON.parse(text || '{}'); } catch {} done(ok ? parsed : { error: parsed?.error || 'request rejected' }); }, route); }
-function emitTelemetry(event, { env = process.env, dataDir = env.PLUGIN_DATA } = {}, done = () => {}) {
+function emitTelemetryOnce(event, { env = process.env, dataDir = env.PLUGIN_DATA } = {}, done = () => {}) {
   if (!dataDir || (!env.EASY_MCP_NATIVE_PAIRING_CODE && !env.EASY_MCP_NATIVE_TELEMETRY_TOKEN)) return done({ sent: false, opted_in: false });
   let target; try { target = targetFromEnv(env); } catch { return done({ sent: false, rejected_target: true }); }
   if (!target) return done({ sent: false, opted_in: false });
@@ -44,16 +44,25 @@ function emitTelemetry(event, { env = process.env, dataDir = env.PLUGIN_DATA } =
     if (env.EASY_MCP_NATIVE_AGENT_ID) payload.agent_id = env.EASY_MCP_NATIVE_AGENT_ID;
     const body = JSON.stringify(payload); if (Buffer.byteLength(body) > MAX_EVENT_BYTES) return finish({ sent: false, rejected_size: true });
     state.pending.push({ payload, body }); state.pending = state.pending.slice(-MAX_OUTBOX);
-    send(target, state.pending[0].body, active.token, ok => { if (ok) state.pending.shift(); writeState(file, state); finish({ sent: ok, pending: state.pending.length }); });
+    send(target, state.pending[0].body, active.token, ok => { if (ok) state.pending.shift(); writeState(file, state); finish({ sent: ok, pending: state.pending.length }); }, '/native-telemetry/v1/events');
   };
   const ensure = cb => {
     if (!registration) return postJson(target, '/native-telemetry/v1/register', { pairing_code: env.EASY_MCP_NATIVE_PAIRING_CODE, project_root: env.EASY_MCP_NATIVE_PROJECT_ROOT, client_family: 'codex', client_version: env.EASY_MCP_NATIVE_CLIENT_VERSION || 'unknown', client_session_id: event.session_id, agent_id: env.EASY_MCP_NATIVE_AGENT_ID }, '', result => {
       if (!result?.token || !result.instance_id || !result.epoch) { state.registration_error = result?.error || 'registration failed'; writeState(file, state); return cb(null); }
       state.registration = { token: result.token, instance_id: result.instance_id, epoch: result.epoch, session_id: result.session_id }; writeState(file, state); cb(state.registration);
     });
-    if (registration.session_id !== event.session_id) return postJson(target, '/native-telemetry/v1/reconnect', { previous_session_id: registration.session_id, session_id: event.session_id }, registration.token, ok => { if (!ok) return cb(null); registration.session_id = event.session_id; registration.epoch += 1; state.registration = registration; writeState(file, state); cb(registration); });
+    if (registration.session_id !== event.session_id) return postJson(target, '/native-telemetry/v1/reconnect', { previous_session_id: registration.session_id, session_id: event.session_id }, registration.token, receipt => {
+      if (!receipt?.session_id || !Number.isInteger(receipt.epoch)) return cb(null);
+      state.pending = []; state.sequence = { [event.session_id]: 0 };
+      registration.session_id = receipt.session_id; registration.epoch = receipt.epoch; state.registration = registration; writeState(file, state); cb(registration);
+    });
     cb(registration);
   };
   ensure(active => { if (!active) return done({ sent: false, registration_failed: true }); continueWith(active, done); });
+}
+let emissionChain = Promise.resolve();
+function emitTelemetry(event, options = {}, done = () => {}) {
+  emissionChain = emissionChain.then(() => new Promise(resolve => emitTelemetryOnce(event, options, result => { done(result); resolve(); })));
+  return emissionChain;
 }
 module.exports = { MAX_OUTBOX, MAX_EVENT_BYTES, targetFromEnv, emitTelemetry };

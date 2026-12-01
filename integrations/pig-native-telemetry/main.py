@@ -71,6 +71,10 @@ class Outbox:
         if registration.get("session_id") != session_id:
             try:
                 updated = self._post("/native-telemetry/v1/reconnect", {"previous_session_id": registration["session_id"], "session_id": session_id}, registration["token"])
+                if not updated.get("session_id") or not isinstance(updated.get("epoch"), int):
+                    return
+                state["pending"] = []
+                state["sequence"] = {session_id: 0}
                 registration.update(updated); state["registration"] = registration
             except Exception:
                 return
@@ -103,10 +107,9 @@ class Outbox:
             body = state["pending"][0].encode()
             try:
                 if self.target[0] == "unix":
-                    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); sock.settimeout(0.25); sock.connect(self.target[1])
-                    sock.sendall(b"POST / HTTP/1.1\r\nAuthorization: Bearer " + self.token.encode() + b"\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body); sock.close()
+                    raise OSError("Unix telemetry transport requires a receipt-capable adapter")
                 else:
-                    request = Request(self.target[1].geturl(), data=body, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+                    request = Request(self.target[1]._replace(path="/native-telemetry/v1/events").geturl(), data=body, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
                     with urlopen(request, timeout=0.25) as response:
                         if response.status < 200 or response.status >= 300: raise OSError("receipt rejected")
                 state["pending"].pop(0)

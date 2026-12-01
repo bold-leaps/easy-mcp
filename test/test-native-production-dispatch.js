@@ -7,6 +7,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 
 function freePort() {
   return new Promise(resolve => {
@@ -53,6 +54,21 @@ test('production server dispatches native pairing and telemetry routes exactly o
     const event = await request(port, 'POST', '/native-telemetry/v1/events', { protocol_version: 'native-telemetry-v1', event_type: 'codex.Stop', instance_id: registration.body.instance_id, session_id: registration.body.session_id, epoch: registration.body.epoch, sequence: 1, idempotency_key: 'dispatch-1', fields: { settlement: 'settled', readiness: 'unknown', source: 'codex-hook' } }, { authorization: `Bearer ${registration.body.token}` });
     assert.equal(event.status, 200);
     assert.equal((await request(port, 'GET', '/native-telemetry/v1/snapshot', null, { authorization: `Bearer ${registration.body.token}` })).status, 200);
+    const autoPairing = await request(port, 'POST', '/api/native-telemetry/pairing', { client_family: 'codex' }, { 'x-easy-mcp-admin': admin });
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-native-roundtrip-'));
+    const emitterEnv = { ...process.env, PLUGIN_DATA: dataDir, EASY_MCP_NATIVE_TELEMETRY_URL: `http://127.0.0.1:${port}/ignored`, EASY_MCP_NATIVE_PAIRING_CODE: autoPairing.body.pairing_code, EASY_MCP_NATIVE_PROJECT_ROOT: os.tmpdir(), EASY_MCP_NATIVE_TELEMETRY_TOKEN: '', EASY_MCP_NATIVE_INSTANCE_ID: '', EASY_MCP_NATIVE_EPOCH: '' };
+    const emit = input => new Promise((resolve, reject) => { const child = spawn(process.execPath, [path.join(__dirname, '..', 'integrations/codex-native-telemetry/emit.js')], { env: emitterEnv }); child.on('error', reject); child.stdin.end(JSON.stringify(input)); child.once('close', code => code === 0 ? resolve() : reject(new Error(`emitter exited ${code}`))); });
+    await emit({ hook_event_name: 'SessionStart', session_id: 'codex-adapter-roundtrip', cwd: os.tmpdir() });
+    let persisted = JSON.parse(fs.readFileSync(path.join(dataDir, 'outbox.json'), 'utf8'));
+    assert.ok(persisted.registration?.token);
+    let roundtrip = await request(port, 'GET', '/native-telemetry/v1/snapshot', null, { authorization: `Bearer ${persisted.registration.token}` });
+    assert.equal(roundtrip.status, 200);
+    assert.equal(roundtrip.body.session_id, 'codex-adapter-roundtrip');
+    assert.equal(roundtrip.body.fields.execution.value, 'unknown');
+    await emit({ hook_event_name: 'SessionStart', session_id: 'codex-adapter-reconnected', cwd: os.tmpdir() });
+    persisted = JSON.parse(fs.readFileSync(path.join(dataDir, 'outbox.json'), 'utf8'));
+    assert.equal(persisted.registration.session_id, 'codex-adapter-reconnected');
+    assert.equal(persisted.registration.epoch, 2);
   } finally {
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));
