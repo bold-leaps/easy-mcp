@@ -5,12 +5,12 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const core = require('../integrations/browser/src/core');
 
-function loadHandler() {
+function loadHandler({ badgeFails = false } = {}) {
   const binding = (id, conversation) => ({ binding_id: id, server_id: 'server', workspace_id: 'workspace', subscription_id: `sub-${id}`, server_key: 'server@https://mcp.example.test', workspace_key: 'server/workspace', conversation_key: conversation, revision: 1, paused: false });
   const state = { bindings: [binding('one', 'normal:https://chatgpt.com:conversation:abc'), binding('two', 'normal:https://chatgpt.com:conversation:def')], queue: [{ queue_id: 'q-one', binding_id: 'one', conversation_key: 'normal:https://chatgpt.com:conversation:abc', revision: 1, delivery_state: 'queued', paused: false, message_text: 'one', event_ids: [] }, { queue_id: 'q-two', binding_id: 'two', conversation_key: 'normal:https://chatgpt.com:conversation:def', revision: 1, delivery_state: 'queued', paused: false, message_text: 'two', event_ids: [] }], events: {}, cursorByBinding: {} };
   const listeners = {}; const tab = { id: 7, windowId: 3, active: true, incognito: false, url: 'https://chatgpt.com/c/abc' };
   const local = { async get(key) { if (key === 'easyMcpState') return { easyMcpState: state }; if (Array.isArray(key)) return { easyMcpBindings: [], easyMcpState: state }; return {}; }, async set(value) { if (value.easyMcpState) Object.assign(state, value.easyMcpState); } };
-  const api = { runtime: { id: 'extension-id', getURL: file => `chrome-extension://extension-id/${file}`, onMessage: { addListener(fn) { listeners.message = fn; } }, onInstalled: { addListener() {} }, onStartup: { addListener() {} } }, storage: { local }, tabs: { async get() { return tab; }, async query() { return [tab]; }, async sendMessage() { return { prepared: true, state: 'prepared' }; }, async update() {} }, alarms: { onAlarm: { addListener() {} }, create() {} }, action: { async setBadgeText() {}, async setBadgeBackgroundColor() {} }, windows: { async create() { return { id: 1 }; } } };
+  const api = { runtime: { id: 'extension-id', getURL: file => `chrome-extension://extension-id/${file}`, onMessage: { addListener(fn) { listeners.message = fn; } }, onInstalled: { addListener() {} }, onStartup: { addListener() {} } }, storage: { local }, tabs: { async get() { return tab; }, async query() { return [tab]; }, async sendMessage() { return { prepared: true, state: 'prepared' }; }, async update() {} }, alarms: { onAlarm: { addListener() {} }, create() {} }, action: { async setBadgeText() { if (badgeFails) throw new Error('badge unavailable'); }, async setBadgeBackgroundColor() { if (badgeFails) throw new Error('badge unavailable'); } }, windows: { async create() { return { id: 1 }; } } };
   const context = { chrome: api, browser: undefined, console, URL, setTimeout, clearTimeout, Date, Promise, Math, indexedDB: undefined }; context.globalThis = context; vm.createContext(context); context.importScripts = file => vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../integrations/browser/src', file), 'utf8'), context); vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../integrations/browser/src/background.js'), 'utf8'), context);
   const invoke = (message, sender) => new Promise(resolve => listeners.message(message, sender, resolve)); return { invoke, popup: { id: 'extension-id', url: 'chrome-extension://extension-id/popup.html' }, control: { id: 'extension-id', url: 'chrome-extension://extension-id/control-center.html' }, content: { id: 'extension-id', url: 'https://chatgpt.com/c/abc' }, missingId: { url: 'chrome-extension://extension-id/popup.html' } };
 }
@@ -44,6 +44,12 @@ test('production queue handlers require finite integer item revisions and bindin
   }
   assert.match((await harness.invoke({ type: 'revoke_binding', surface: 'control', bindingId: 'one' }, harness.control)).error, /revision/);
   assert.match((await harness.invoke({ type: 'revoke_binding', surface: 'control', bindingId: 'one', bindingRevision: 99 }, harness.control)).error, /revision/);
+});
+
+test('a committed queue mutation remains committed when badge reconciliation fails', async () => {
+  const harness = loadHandler({ badgeFails: true });
+  const result = await harness.invoke({ type: 'queue_state', tabId: 7, conversationKey: 'normal:https://chatgpt.com:conversation:abc', bindingId: 'one', bindingRevision: 1, queueId: 'q-one', revision: 1, action: 'pause' }, harness.popup);
+  assert.equal(result.ok, true); assert.equal(result.result.delivery_state, 'paused'); assert.equal(result.result.badge_status, 'pending');
 });
 
 test('control-only mock preparation uses the authoritative queue and holds the lease for review', async () => {
