@@ -87,14 +87,14 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   assert.ok(agentsClean.includes('accepts input'));
   assert.ok(agentsClean.includes('[Space]/[Enter] toggle'));
 
-  const browserDisabled = stripAnsi(renderTuiView(mockData, 80, 24, '', '', false, false, 0, false, 0, null, true, { options: { enabled: false }, selectedTaskIndexes: [] }, 0, 0));
+  const browserDisabled = stripAnsi(renderTuiView(mockData, 80, 24, '', '', false, false, 0, false, 0, null, true, { options: { enabled: false }, selectedTaskIds: [] }, 0, 0));
   assert.ok(browserDisabled.includes('Browser Setup'));
   assert.ok(browserDisabled.includes('EASY_MCP_ENABLE_BROWSER_COMPLETION_FEED=1'));
   assert.ok(!browserDisabled.includes('observer_token'));
   const browserJson = JSON.stringify({ schema: 'easy-mcp-browser-connection', version: 1, origin: 'https://verified.example', server_id: 'pinned', workspace_id: 'workspace-x', subscription_id: 'subscription-x' }, null, 2);
   const browserEnabled = stripAnsi(renderTuiView(mockData, 100, 30, '', '', false, false, 0, false, 0, null, true, {
     options: { enabled: true, server_id: 'pinned', workspace_id: 'workspace-x', verified_origin: 'https://verified.example', tasks: [{ task_id: '423e4567-e89b-42d3-a456-426614174000', agent_id: 'tab:1/pane:1', state: 'completed' }], subscriptions: [] },
-    selectedTaskIndexes: [0], originDraft: 'https://verified.example', resultJson: browserJson, jsonScroll: 0
+    selectedTaskIds: ['423e4567-e89b-42d3-a456-426614174000'], originDraft: 'https://verified.example', resultJson: browserJson, jsonScroll: 0
   }, 0, 0));
   assert.ok(browserEnabled.includes('Generated connection JSON'));
   assert.ok(browserEnabled.includes('easy-mcp-browser-connection'));
@@ -449,6 +449,47 @@ test('tui: browser setup panel selects exact tasks, confirms provisioning, copie
   stdin.emit('data', 'e');
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.ok(!writes[writes.length - 1].includes('Generated connection JSON'));
+  tui.stop();
+});
+
+test('tui: browser task selection survives option reordering by UUID, not array index', async () => {
+  const stdin = new EventEmitter(); stdin.isTTY = false;
+  const writes = []; const stdout = new EventEmitter(); stdout.columns = 100; stdout.rows = 32; stdout.write = value => { writes.push(String(value)); return true; };
+  const taskA = { task_id: '423e4567-e89b-42d3-a456-426614174000', agent_id: 'agent-a', state: 'completed' };
+  const taskB = { task_id: '523e4567-e89b-42d3-a456-426614174000', agent_id: 'agent-b', state: 'completed' };
+  let refreshes = 0;
+  const client = {
+    request: async () => ({ status: 200, data: { status: 'online', project: '/verified/project', serverGeneration: 'fixture-1', mcpUrl: 'https://stable.example/mcp', dashboardUrl: 'http://127.0.0.1:9494/', readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false, toolsCount: 0, tools: [], jobs: [], recentCalls: [], totalCalls: 0, totalErrors: 0, uptimeSec: 1, sseSessions: 0 } }),
+    getBrowserObserverOptions: async () => ({ enabled: true, server_id: 'pinned', workspace_id: 'workspace-x', project_root: '/verified/project', verified_origin: 'https://verified.example', tasks: refreshes++ ? [taskB, taskA] : [taskA, taskB], subscriptions: [] }),
+    getAgentStatuses: async () => ({ agents: [] })
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 1000, onExit: () => {} });
+  await new Promise(resolve => setTimeout(resolve, 20)); stdin.emit('data', 'e'); await new Promise(resolve => setTimeout(resolve, 20));
+  stdin.emit('data', ' '); await new Promise(resolve => setTimeout(resolve, 5)); stdin.emit('data', 'r'); await new Promise(resolve => setTimeout(resolve, 30));
+  const latest = stripAnsi(writes[writes.length - 1]);
+  assert.ok(latest.indexOf('[x] 423e4567-e89b-42d3-a456-426614174000') >= 0);
+  assert.ok(latest.indexOf('[ ] 523e4567-e89b-42d3-a456-426614174000') >= 0);
+  tui.stop();
+});
+
+test('tui: late browser provisioning cannot restore JSON after panel close', async () => {
+  const stdin = new EventEmitter(); stdin.isTTY = false;
+  const writes = []; const stdout = new EventEmitter(); stdout.columns = 100; stdout.rows = 32; stdout.write = value => { writes.push(String(value)); return true; };
+  let resolveProvision;
+  const client = {
+    request: async () => ({ status: 200, data: { status: 'online', project: '/verified/project', serverGeneration: 'fixture-1', mcpUrl: 'https://stable.example/mcp', dashboardUrl: 'http://127.0.0.1:9494/', readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false, toolsCount: 0, tools: [], jobs: [], recentCalls: [], totalCalls: 0, totalErrors: 0, uptimeSec: 1, sseSessions: 0 } }),
+    getBrowserObserverOptions: async () => ({ enabled: true, server_id: 'pinned', workspace_id: 'workspace-x', project_root: '/verified/project', verified_origin: 'https://verified.example', tasks: [{ task_id: '423e4567-e89b-42d3-a456-426614174000', agent_id: 'agent-a', state: 'completed' }], subscriptions: [] }),
+    provisionBrowserObserver: async () => new Promise(resolve => { resolveProvision = resolve; }),
+    getAgentStatuses: async () => ({ agents: [] })
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 1000, onExit: () => {} });
+  await new Promise(resolve => setTimeout(resolve, 20)); stdin.emit('data', 'e'); await new Promise(resolve => setTimeout(resolve, 20));
+  stdin.emit('data', ' '); stdin.emit('data', 'p'); await new Promise(resolve => setTimeout(resolve, 10)); stdin.emit('data', 'YES\r');
+  await new Promise(resolve => setTimeout(resolve, 20)); assert.strictEqual(typeof resolveProvision, 'function');
+  stdin.emit('data', 'e'); await new Promise(resolve => setTimeout(resolve, 10));
+  resolveProvision({ success: true, configuration: { schema: 'easy-mcp-browser-connection', version: 1, subscription_id: 'subscription-late' } });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.ok(!stripAnsi(writes[writes.length - 1]).includes('Generated connection JSON'));
   tui.stop();
 });
 
