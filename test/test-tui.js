@@ -528,6 +528,10 @@ test('tui: stale snapshots refuse consequential actions and normal frames avoid 
   const initialFrame = writes.findIndex(frame => frame.includes('\u001b[2J\u001b[H'));
   assert.ok(initialFrame >= 0);
   assert.ok(writes.slice(initialFrame + 1).every(frame => !frame.includes('\u001b[2J')));
+  assert.ok(writes.slice(initialFrame + 1).every(frame => !frame.includes('\u001b[J')));
+  stdout.emit('resize');
+  await new Promise(resolve => setTimeout(resolve, 70));
+  assert.ok(writes.at(-1).includes('\u001b[J'));
   tui.stop();
 });
 
