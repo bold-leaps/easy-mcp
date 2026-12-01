@@ -49,6 +49,27 @@ test('client identity comes from pane metadata, not transcript model names', () 
   assert.equal(result.status, 'unknown');
 });
 
+test('real normalized shell metadata can recover Codex only from a complete current footer', () => {
+  const shellPane = pane('bash', 'Inventory Actions artifacts | bos', 'Hugo');
+  const capture = [
+    '• Working (22m • esc to interrupt)',
+    '1 background terminal running · /ps to view · /stop to close› Ask Codex to do anything  GPT-5.6-Luna medium · ~/repos/ai/bos · Inventory Actions artifacts  ← for agents · ? for shortcuts ... ⚠ 3 warnings · f2 to view'
+  ].join('\n');
+  const result = statusResult(shellPane, capture, null, 1000);
+  assert.equal(result.detector, 'codex');
+  assert.equal(result.background_working, true);
+  assert.equal(result.input_readiness, 'unknown');
+  const historical = statusResult(shellPane, 'Ken reported that a Codex agent was working and compacting context.', null, 1000);
+  assert.equal(historical.detector, 'generic');
+  assert.equal(historical.input_readiness, 'unknown');
+});
+
+test('verified process identity wins over shell command and display title', () => {
+  const result = statusResult({ ...pane('bash', 'Read agent instructions | easy-mcp', 'Liv'), processIdentity: { family: 'codex' } }, '› Ask Codex to do anything', null, 1000);
+  assert.equal(result.detector, 'codex');
+  assert.equal(result.client_identity_source, 'verified_process');
+});
+
 test('Antigravity empty composer, draft, work, and permission menu remain distinct', () => {
   const base = [
     'Antigravity CLI 1.5.21',
@@ -70,7 +91,8 @@ test('Antigravity empty composer, draft, work, and permission menu remain distin
 
   const working = statusResult(pane('agy', 'Antigravity CLI 1.5.21', 'Agy'), [...base, 'Working…', 'Esc to interrupt'].join('\n'), null, 1000);
   assert.equal(working.status, 'working');
-  assert.equal(working.input_readiness, 'ready');
+  assert.equal(working.input_readiness, 'unknown');
+  assert.equal(working.accepts_input, null);
 
   const menu = statusResult(pane('agy', 'Antigravity CLI 1.5.21', 'Agy'), [...base.slice(0, -1), 'Allow once   Always allow   Reject', base.at(-1)].join('\n'), null, 1000);
   assert.equal(menu.interactive_menu_state, 'permission');

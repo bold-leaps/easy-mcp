@@ -21,7 +21,7 @@ const deliveryStore = require('../lib/delivery-store');
 
 const paneJson = JSON.stringify([
   { id: 0, tab_id: 0, tab_name: 'Work', title: 'shell', pane_command: 'bash', pane_cwd: '/tmp', is_focused: false, is_plugin: false, is_exited: false, exited: false, is_suppressed: false, is_selectable: true },
-  { id: 1, tab_id: 1, tab_name: 'Work', title: 'Codex', pane_command: 'bash', pane_cwd: '/repo', is_focused: true, is_plugin: false, exited: false, is_suppressed: false, is_selectable: true },
+  { id: 1, tab_id: 1, tab_name: 'Work', title: 'Codex', pane_command: 'bash', process_identity: { family: 'codex', source: 'fixture_process' }, pane_cwd: '/repo', is_focused: true, is_plugin: false, exited: false, is_suppressed: false, is_selectable: true },
   { id: 2, tab_id: 2, tab_name: 'Plugin', title: 'plugin', is_plugin: true, exited: false, is_suppressed: false, is_selectable: true }
 ]);
 
@@ -265,8 +265,9 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
     observedAt: 1000
   }, 1500);
   assert.strictEqual(work.status, 'working');
-  assert.strictEqual(work.accepts_input, true);
-  assert.strictEqual(work.input_mode, 'interruptible');
+  assert.strictEqual(work.accepts_input, null);
+  assert.strictEqual(work.input_mode, 'unknown');
+  assert.strictEqual(work.input_readiness, 'unknown');
 
   const compacting = statusResult(pane, 'Compacting context…', work, 2000);
   assert.strictEqual(compacting.status, 'compacting_context');
@@ -405,7 +406,6 @@ test('zellij: flattened Codex completion footer recognizes only the exact traili
   for (const unsafe of [
     `${flattened}\n• Working (2m • esc to interrupt)`,
     `${flattened}\nSelect a model:\n1. Keep current`,
-    `${flattened}\nWaiting for background terminal\n1 background terminal running`,
     `previous instruction marker\n${flattened}`,
     flattened.replace('← for agents · ? for shortcuts', '← for agents'),
     flattened.replace('... ⚠ 3 warnings', '... Working ... ⚠ 3 warnings'),
@@ -417,6 +417,10 @@ test('zellij: flattened Codex completion footer recognizes only the exact traili
     assert.notStrictEqual(result.input_readiness, 'ready');
     assert.deepStrictEqual(result.submission_modes, []);
   }
+  const backgroundFooter = statusResult(pane, `${flattened}\nWaiting for background terminal\n1 background terminal running`, null, 1000);
+  assert.equal(backgroundFooter.background_working, true);
+  assert.equal(backgroundFooter.input_readiness, 'ready');
+  assert.deepStrictEqual(backgroundFooter.submission_modes, []);
   const spinner = statusResult({ ...pane, title: 'codex ⠋' }, flattened, null, 1000);
   assert.notStrictEqual(spinner.input_readiness, 'ready');
   assert.deepStrictEqual(spinner.submission_modes, []);
@@ -442,7 +446,7 @@ test('zellij: Pi/PiG structural editor fixtures separate idle readiness, drafts,
     '~/repos/ai/bos (main)',
     '↑1.1M ↓297k R158M CH99.9% 46.1%/1.0M (auto) (alibaba) qwen3.8-flash • medium'
   ].join('\n');
-  const idle = statusResult({ command: 'bash', title: 'pig - bos', tabName: 'Jin', exited: false, held: false }, jinIdle, null, 1000);
+  const idle = statusResult({ command: 'bash', title: 'pig - bos', processIdentity: { family: 'pig' }, tabName: 'Jin', exited: false, held: false }, jinIdle, null, 1000);
   assert.strictEqual(idle.detector, 'pig');
   assert.strictEqual(idle.status, 'idle');
   assert.strictEqual(idle.accepts_input, true);
@@ -450,7 +454,7 @@ test('zellij: Pi/PiG structural editor fixtures separate idle readiness, drafts,
   assert.deepStrictEqual(idle.submission_modes, ['auto']);
   assert.strictEqual(idle.draft_present, false);
 
-  const draft = statusResult({ command: 'bash', title: 'pig - bos', tabName: 'Jin', exited: false, held: false }, [
+  const draft = statusResult({ command: 'bash', title: 'pig - bos', processIdentity: { family: 'pig' }, tabName: 'Jin', exited: false, held: false }, [
     '────────────────────────────────────────────────────────────────────────',
     'review this draft before sending',
     '────────────────────────────────────────────────────────────────────────',
@@ -462,7 +466,7 @@ test('zellij: Pi/PiG structural editor fixtures separate idle readiness, drafts,
   assert.strictEqual(draft.accepts_input, false);
   assert.deepStrictEqual(draft.submission_modes, []);
 
-  const aliceWorking = statusResult({ command: 'bash', title: 'pig - bos', tabName: 'Alice', exited: false, held: false }, [
+  const aliceWorking = statusResult({ command: 'bash', title: 'pig - bos', processIdentity: { family: 'pig' }, tabName: 'Alice', exited: false, held: false }, [
     '... (10 earlier lines, ctrl+o to expand)',
     '────────────────────────────────────────────────────────────────────────',
     '────────────────────────────────────────────────────────────────────────',
@@ -475,18 +479,18 @@ test('zellij: Pi/PiG structural editor fixtures separate idle readiness, drafts,
   assert.deepStrictEqual(aliceWorking.submission_modes, []);
   assert.ok(aliceWorking.signals.includes('progress_text'));
 
-  const piIdle = statusResult({ command: 'pi', title: 'pi', tabName: 'Pi', exited: false, held: false }, jinIdle, null, 1000);
+  const piIdle = statusResult({ command: 'pi', title: 'pi', processIdentity: { family: 'pi' }, tabName: 'Pi', exited: false, held: false }, jinIdle, null, 1000);
   assert.strictEqual(piIdle.detector, 'pi');
   assert.strictEqual(piIdle.input_readiness, 'ready');
-  const stableFirst = statusResult({ command: 'pi', title: 'pi', tabName: 'Pi', exited: false, held: false }, 'stable output', null, 1000);
-  const stale = statusResult({ command: 'pi', title: 'pi', tabName: 'Pi', exited: false, held: false }, 'stable output', stableFirst, 5000);
+  const stableFirst = statusResult({ command: 'pi', title: 'pi', processIdentity: { family: 'pi' }, tabName: 'Pi', exited: false, held: false }, 'stable output', null, 1000);
+  const stale = statusResult({ command: 'pi', title: 'pi', processIdentity: { family: 'pi' }, tabName: 'Pi', exited: false, held: false }, 'stable output', stableFirst, 5000);
   assert.strictEqual(stale.status, 'unknown');
   assert.strictEqual(stale.input_readiness, 'unknown');
 });
 
 test('zellij: PiG fresh session zero-token footer is ready without arrow evidence', () => {
   const fresh = fs.readFileSync(path.join(__dirname, 'fixtures', 'pig-fresh-session.txt'), 'utf8').trimEnd();
-  const result = statusResult({ command: 'bash', title: 'pig - bos', tabName: 'Alice', exited: false, held: false }, fresh, null, 1000);
+  const result = statusResult({ command: 'bash', title: 'pig - bos', processIdentity: { family: 'pig' }, tabName: 'Alice', exited: false, held: false }, fresh, null, 1000);
   assert.strictEqual(result.detector, 'pig');
   assert.strictEqual(result.status, 'idle');
   assert.strictEqual(result.input_readiness, 'ready');
@@ -496,7 +500,7 @@ test('zellij: PiG fresh session zero-token footer is ready without arrow evidenc
 });
 
 test('zellij: PiG fresh editor safety negatives remain fail closed', () => {
-  const pane = { command: 'bash', title: 'pig - bos', tabName: 'Alice', exited: false, held: false };
+  const pane = { command: 'bash', title: 'pig - bos', processIdentity: { family: 'pig' }, tabName: 'Alice', exited: false, held: false };
   const footer = '0.0%/262k (auto) (openrouter) moonshotai/kimi-k2.6 • medium';
   const separators = '────────────────────────────────────────────────────────────────────────';
   const screen = body => [separators, body, separators, '~/repos/ai/bos (main)', footer].join('\n');
