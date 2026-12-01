@@ -1,0 +1,72 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { MockTelemetryServer, sanitizeEvent } = require('../lib/native-telemetry');
+const { codexHookToTelemetry, pigSupport } = require('../lib/native-adapters');
+
+function connected(clock = () => 1000) {
+  const server = new MockTelemetryServer({ clock });
+  const pairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex' });
+  return { server, registration: server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex', clientVersion: '0.172.0' }) };
+}
+
+test('pairing is one-use and registration issues server identity', () => {
+  const { server } = connected();
+  const pairing = server.createPairing({ projectRoot: '/tmp/project' });
+  const first = server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project' });
+  assert.equal(first.role, 'telemetry');
+  assert.ok(first.instance_id && first.session_id && first.epoch);
+  assert.throws(() => server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project' }), /already used/);
+  assert.throws(() => server.register({ pairingCode: server.createPairing({ projectRoot: '/tmp/other' }).pairing_code, projectRoot: '/tmp/project' }), /scope/);
+  const familyPairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex' });
+  assert.throws(() => server.register({ pairingCode: familyPairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'pig' }), /client family/);
+});
+
+test('events are scoped, ordered, replayable, and idempotent', () => {
+  const { server, registration } = connected();
+  const event = { event_type: 'codex.UserPromptSubmit', instance_id: registration.instance_id, session_id: registration.session_id, epoch: registration.epoch, sequence: 1, idempotency_key: 'one', fields: { execution: 'working', readiness: 'unknown', source: 'codex-hook' } };
+  const first = server.append(registration.token, event);
+  assert.equal(first.session_id, registration.session_id);
+  assert.equal(server.append(registration.token, event).duplicate, true);
+  assert.deepEqual(server.replay(registration.token, 0).events.map(item => item.cursor), [1]);
+  assert.throws(() => server.append(registration.token, { ...event, event_type: 'codex.Stop', sequence: 2, idempotency_key: 'one' }), /conflicts/);
+  assert.throws(() => server.append(registration.token, { ...event, sequence: 3, idempotency_key: 'three' }), /monotonically/);
+});
+
+test('heartbeat expiry is enforced', () => {
+  let now = 1000;
+  const { server, registration } = connected(() => now);
+  server.heartbeat(registration.token, 1);
+  now += 31_000;
+  assert.throws(() => server.replay(registration.token), /expired/);
+});
+
+test('sanitization excludes prompt, reasoning, credentials, and tool arguments', () => {
+  const clean = sanitizeEvent({ event_type: 'codex.Stop', sequence: 1, fields: { readiness: 'ready', prompt: 'secret', reasoning: 'secret', tool_args: 'secret', source: 'codex-hook' }, prompt: 'secret', token: 'secret' });
+  assert.deepEqual(clean.fields, { readiness: 'ready', source: 'codex-hook' });
+});
+
+test('Codex hooks preserve separate unknown readiness semantics', () => {
+  const mapped = codexHookToTelemetry({ hook_event_name: 'Stop', session_id: 'session-1', turn_id: 'turn-1' });
+  assert.equal(mapped.fields.execution, 'unknown');
+  assert.equal(mapped.fields.settlement, 'unknown');
+  assert.equal(mapped.fields.readiness, 'unknown');
+  assert.equal(pigSupport({ executablePresent: true, extensionApiVerified: false }).supported, false);
+});
+
+test('bridge enforces identity, epoch, capacity, cursor safety, and field expiry', () => {
+  let now = 1000;
+  const server = new (require('../lib/native-telemetry').MockTelemetryServer)({ clock: () => now, heartbeatTtlMs: 60_000, fieldTtlMs: 30_000 });
+  const pairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex' });
+  const registration = server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex' });
+  server.append(registration.token, { instance_id: registration.instance_id, session_id: registration.session_id, epoch: 1, event_type: 'codex.SessionStart', sequence: 1, fields: { execution: 'unknown', source: 'codex-hook' } });
+  assert.equal(server.replay(registration.token, 0).replay_gap, false);
+  assert.throws(() => server.replay(registration.token, -1), /cursor/);
+  assert.throws(() => server.append(registration.token, { instance_id: 'other', session_id: registration.session_id, epoch: 1, event_type: 'x', sequence: 2, fields: {} }), /instance_id/);
+  assert.equal(server.snapshot(registration.token).fields.execution.value, 'unknown');
+  now += 31_000;
+  assert.deepEqual(server.snapshot(registration.token).fields, {});
+  server.revoke(registration.token);
+  assert.throws(() => server.heartbeat(registration.token, 2), /revoked/);
+});

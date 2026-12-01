@@ -1,0 +1,7 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "easy-mcp-native-telemetry",
+  "description": "Opt-in, sanitized Codex lifecycle telemetry for a paired local Easy MCP bridge.",
+  "version": "0.1.0",
+  "extensions": { "com.openai": { "hooks": "./hooks/hooks.json" } }
+}

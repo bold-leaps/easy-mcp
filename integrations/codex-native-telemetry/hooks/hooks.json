@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/emit.js" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/emit.js" }] }],
+    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/emit.js" }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/emit.js" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/emit.js" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/emit.js" }] }]
+  }
+}
