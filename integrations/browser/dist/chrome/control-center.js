@@ -3,7 +3,7 @@ const api = globalThis.browser || globalThis.chrome;
 const MAX_CONNECTION_BYTES = 8192;
 const CONNECTION_KEYS = ['schema', 'version', 'origin', 'server_id', 'workspace_id', 'subscription_id', 'observer_token'];
 const unwrap = response => { if (!response?.ok) throw new Error(response?.error || 'Extension request failed'); return response.result; };
-let current; let selectedBindingId; let importedConnection = null; let selectedTarget = null; let candidateTarget = null;
+let current; let selectedBindingId; let importedConnection = null; let selectedTarget = null; let candidateTarget = null; let pendingBindingId = null; let connectionAmbiguous = false;
 function button(label, callback) { const result = document.createElement('button'); result.type = 'button'; result.className = 'button button-quiet button-small'; result.textContent = label; result.onclick = callback; return result; }
 function invoke(message) { return Promise.resolve().then(() => api.runtime.sendMessage(message)).then(response => { if (!response?.ok) { const error = new Error(response?.error || 'Extension rejected the request'); error.kind = 'rejected'; throw error; } return response.result; }, error => { error.kind = 'transport'; throw error; }); }
 function setStatus(id, text, kind = '') { const node = document.querySelector(`#${id}`); if (!node) return; node.textContent = text; node.className = `status-message ${kind}`; }
@@ -39,11 +39,12 @@ async function chooseCurrentTarget() {
   } catch (error) { status.textContent = error.message; status.className = 'target-status error'; }
 }
 function showImported(connection) { importedConnection = connection; document.querySelector('#connection-preview').hidden = false; document.querySelector('#preview-destination').textContent = `Server ${connection.server_id} · workspace ${connection.workspace_id}`; document.querySelector('#preview-origin').textContent = connection.origin; document.querySelector('#preview-identities').textContent = `${connection.server_id} / ${connection.workspace_id} / ${connection.subscription_id}`; document.querySelector('#preview-token').textContent = 'One-time token held in memory until Connect'; document.querySelector('#connection-json').value = ''; document.querySelector('#connect-connection').disabled = !selectedTarget; setStatus('connection-status', 'Connection validated locally. Verify the destination tab before connecting.', 'success'); }
-function clearConnection() { importedConnection = null; selectedTarget = null; candidateTarget = null; document.querySelector('#connection-json').value = ''; document.querySelector('#connection-preview').hidden = true; renderTarget(null); setStatus('connection-status', ''); }
+function clearConnection() { importedConnection = null; selectedTarget = null; candidateTarget = null; pendingBindingId = null; connectionAmbiguous = false; document.querySelector('#connection-json').value = ''; document.querySelector('#connection-preview').hidden = true; renderTarget(null); setStatus('connection-status', ''); }
 async function requestOriginPermission(origin) { if (api.permissions?.request && !await api.permissions.request({ origins: [`${origin}/*`] })) throw new Error('Origin permission was not granted; no binding was changed'); }
 let connectionBusy = false;
 async function connectValues(values, target, statusId, clearOnSuccess) {
   if (connectionBusy) throw new Error('A connection attempt is already in progress');
+  if (connectionAmbiguous) throw new Error('The previous connection outcome is unresolved. Refresh or reopen Control Center to reconcile it before retrying.');
   connectionBusy = true; const guidedButton = document.querySelector('#connect-connection'); const manualButton = document.querySelector('#binding-form button[type="submit"]'); if (guidedButton) guidedButton.disabled = true; if (manualButton) manualButton.disabled = true;
   let saved = false;
   try {
@@ -51,12 +52,13 @@ async function connectValues(values, target, statusId, clearOnSuccess) {
     if (!target && values.manual_confirm !== 'on') throw new Error('Select and verify a ChatGPT tab, or explicitly confirm the manual destination below');
     const origin = allowedOrigin(values.origin); if (!origin) throw new Error('Use an HTTPS observer origin without a path, or loopback HTTP for local testing');
     await requestOriginPermission(origin);
-    const bindingId = values.binding_id || localBindingId(); const message = { type: 'configure_binding', surface: 'control', binding_id: bindingId, server_id: values.server_id, workspace_id: values.workspace_id, subscription_id: values.subscription_id, origin, token: values.observer_token || values.token, chat_origin: target?.origin || values.chat_origin, conversation_id: target?.conversation_id || values.conversation_id, profile: target?.profile || values.profile, allow_subscription_reuse: false };
+    const bindingId = values.binding_id || pendingBindingId || localBindingId(); pendingBindingId = bindingId; const message = { type: 'configure_binding', surface: 'control', binding_id: bindingId, server_id: values.server_id, workspace_id: values.workspace_id, subscription_id: values.subscription_id, origin, token: values.observer_token || values.token, chat_origin: target?.origin || values.chat_origin, conversation_id: target?.conversation_id || values.conversation_id, profile: target?.profile || values.profile, allow_subscription_reuse: false };
     if (target) { message.source_tab_id = target.tab_id; message.source_conversation_key = target.conversation_key; }
-    setStatus(statusId, 'Connecting…', ''); const result = await invoke(message); saved = Boolean(result); if (!saved) throw new Error('The server did not confirm the binding was saved');
+    setStatus(statusId, 'Connecting…', ''); const result = await invoke(message); saved = Boolean(result?.saved ?? result); if (!saved) throw new Error('The server did not confirm the binding was saved'); connectionAmbiguous = false;
     if (clearOnSuccess) clearConnection(); else document.querySelector('#binding-form').reset();
     try { await refresh(); setStatus(statusId, 'Connected. The read-only feed is now polling this conversation.', 'success'); } catch (refreshError) { setStatus(statusId, 'Connected, but the page could not refresh. Do not retry; reopen Control Center to reconcile the saved binding.', 'error'); }
   } catch (error) {
+    if (error.kind === 'transport') { connectionAmbiguous = true; setStatus(statusId, 'Connection outcome is unknown. Refresh or reopen Control Center to reconcile before retrying; the same binding ID is retained.', 'error'); throw error; }
     setStatus(statusId, error.kind === 'transport' ? 'Connection outcome is unknown. Do not retry automatically; reopen Control Center to reconcile before trying again.' : error.message, 'error'); throw error;
   } finally { connectionBusy = false; if (guidedButton) guidedButton.disabled = !importedConnection || !selectedTarget; if (manualButton) manualButton.disabled = false; }
 }
@@ -69,7 +71,7 @@ function render(data) {
   if (!data.queue?.length) queue.innerHTML = '<p class="empty-state">No pending completion notifications.</p>';
 }
 function runMutation(message, status, row) { const lock = () => Array.from(row.children).filter(child => child.tagName === 'BUTTON' || child.tagName === 'button').forEach(child => { child.disabled = true; }); return invoke(message).then(() => refresh().catch(error => { status.textContent = `Saved, but refresh failed: ${error.message}`; lock(); })).catch(error => { status.textContent = `No change applied: ${error.message}`; lock(); }); }
-function refresh() { return invoke({ type: 'control_snapshot' }).then(data => { current = data; render(data); if (data.pending_source_target) verifyCandidate(data.pending_source_target).then(valid => { if (valid) invoke({ type: 'acknowledge_source_target' }).catch(() => {}); }); return data; }); }
+function refresh() { return invoke({ type: 'control_snapshot' }).then(data => { current = data; render(data); if (connectionAmbiguous && pendingBindingId && data.bindings?.some(binding => binding.binding_id === pendingBindingId)) { connectionAmbiguous = false; pendingBindingId = null; setStatus('connection-status', 'The previous connection was saved; reconciliation confirmed it.'); } if (data.pending_source_target) verifyCandidate(data.pending_source_target).then(valid => { if (valid) invoke({ type: 'acknowledge_source_target', generation: data.pending_source_target.generation }).catch(() => {}); }); return data; }); }
 function bindGuidedFlow() {
   const importButton = document.querySelector('#import-connection'); if (!importButton) return;
   importButton.onclick = () => { try { showImported(validateConnectionText(document.querySelector('#connection-json').value)); } catch (error) { setStatus('connection-status', error.message, 'error'); } };

@@ -14,6 +14,7 @@ let coordinationFlight = Promise.resolve(); let pollFlight = null;
 function serializeBindingWork(work) { const result = coordinationFlight.then(work); coordinationFlight = result.catch(() => {}); return result; }
 const credentialStore = {
   open() { return new Promise((resolve, reject) => { if (!globalThis.indexedDB) return reject(new Error('Background credential storage unavailable')); const request = indexedDB.open('easy-mcp-background', 1); request.onupgradeneeded = () => request.result.createObjectStore('credentials', { keyPath: 'binding_id' }); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); },
+  async get(bindingId) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readonly'); const request = tx.objectStore('credentials').get(bindingId); request.onsuccess = () => resolve(request.result || null); request.onerror = () => reject(request.error); }); },
   async put(record) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readwrite'); tx.objectStore('credentials').put(record); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); },
   async all() { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readonly'); const request = tx.objectStore('credentials').getAll(); request.onsuccess = () => resolve(request.result || []); request.onerror = () => reject(request.error); }); },
   async remove(bindingId) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readwrite'); tx.objectStore('credentials').delete(bindingId); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); }
@@ -27,18 +28,35 @@ function conversationForTab(tab) {
 function verifiedTarget(source) {
   return { tab_id: source.tab.id, title: typeof source.tab.title === 'string' ? source.tab.title.slice(0, 200) : '', origin: source.origin, conversation_id: source.conversationId, profile: profileForTab(source.tab), conversation_key: source.conversationKey };
 }
+function pendingGeneration() { return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
 async function writePendingControlTarget(controlTabId, candidate) {
   if (!Number.isInteger(controlTabId) || !candidate) return;
-  const record = { ...candidate, expires_at: Date.now() + PENDING_TARGET_TTL_MS };
+  const record = { ...candidate, generation: pendingGeneration(), expires_at: Date.now() + PENDING_TARGET_TTL_MS };
   pendingControlTargets.set(String(controlTabId), record);
-  if (browserApi.storage?.session) { const value = await browserApi.storage.session.get('easyMcpPendingTargets'); await browserApi.storage.session.set({ easyMcpPendingTargets: { ...(value.easyMcpPendingTargets || {}), [controlTabId]: record } }); }
+  if (browserApi.storage?.session) {
+    const value = await browserApi.storage.session.get('easyMcpPendingTargets');
+    const now = Date.now(); const targets = Object.fromEntries(Object.entries(value.easyMcpPendingTargets || {}).filter(([, item]) => item?.expires_at >= now));
+    targets[controlTabId] = record;
+    await browserApi.storage.session.set({ easyMcpPendingTargets: targets });
+  }
 }
 async function readPendingControlTarget(controlTabId) {
   if (!Number.isInteger(controlTabId)) return null;
   let record = pendingControlTargets.get(String(controlTabId)) || null;
   if (!record && browserApi.storage?.session) { const value = await browserApi.storage.session.get('easyMcpPendingTargets'); record = value.easyMcpPendingTargets?.[controlTabId] || null; }
-  if (!record || record.expires_at < Date.now()) return null;
-  return { source_tab_id: record.source_tab_id, source_conversation_key: record.source_conversation_key };
+  if (!record || record.expires_at < Date.now()) { if (record) await clearPendingControlTarget(controlTabId, record.generation); return null; }
+  return { source_tab_id: record.source_tab_id, source_conversation_key: record.source_conversation_key, generation: record.generation };
+}
+async function clearPendingControlTarget(controlTabId, generation = null) {
+  if (!Number.isInteger(controlTabId)) return;
+  const key = String(controlTabId); const memory = pendingControlTargets.get(key);
+  if (generation && memory?.generation !== generation) return;
+  pendingControlTargets.delete(key);
+  if (browserApi.storage?.session) {
+    const value = await browserApi.storage.session.get('easyMcpPendingTargets'); const targets = { ...(value.easyMcpPendingTargets || {}) };
+    if (generation && targets[key]?.generation !== generation) return;
+    delete targets[key]; await browserApi.storage.session.set({ easyMcpPendingTargets: targets });
+  }
 }
 function senderPage(sender) {
   if (!sender || sender.id !== browserApi.runtime.id || typeof sender.url !== 'string') return null;
@@ -92,7 +110,7 @@ async function handleMessage(message, sender) {
   if (message.type === 'verify_source_target') { if (page !== 'control') throw new Error('Target verification is control-center only'); if (!Number.isInteger(message.source_tab_id) || typeof message.source_conversation_key !== 'string') throw new Error('A verified ChatGPT tab is required'); const source = await activeTab(message.source_tab_id); if (source.conversationKey !== message.source_conversation_key) throw new Error('Selected ChatGPT tab changed; choose it again'); return verifiedTarget(source); }
   if (message.type === 'list_source_targets') { if (page !== 'control') throw new Error('Target selection is control-center only'); const tabs = await browserApi.tabs.query({}); return tabs.filter(tab => tab?.active && conversationForTab(tab)).map(tab => verifiedTarget({ tab, ...conversationForTab(tab) })); }
   if (message.type === 'control_snapshot') { if (page !== 'control') throw new Error('Global snapshot is control-center only'); return { ...(await coordinator.snapshot()), pending_source_target: await readPendingControlTarget(sender.tab?.id) }; }
-  if (message.type === 'acknowledge_source_target') { if (page !== 'control') throw new Error('Target acknowledgement is control-center only'); pendingControlTargets.delete(String(sender.tab?.id)); return { acknowledged: true }; }
+  if (message.type === 'acknowledge_source_target') { if (page !== 'control') throw new Error('Target acknowledgement is control-center only'); await clearPendingControlTarget(sender.tab?.id, message.generation); return { acknowledged: true, generation: message.generation || null }; }
   const popupScope = page === 'popup';
   if (message.type === 'queue_edit') { const binding = await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision, binding.binding_id, binding.revision); }
   if (message.type === 'queue_manual') { const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.addManual(message.bindingId, message.text, binding.revision); await updateBadge(); return result; }
@@ -123,12 +141,16 @@ function configureBinding(message) {
     const feed = await core.fetchCompletionPage({ origin, token: message.token, afterCursor: 0 });
     if (feed.server_id !== binding.server_id || feed.workspace_id !== binding.workspace_id || feed.subscription_id !== binding.subscription_id) throw new Error('Observer credential does not match the selected server, workspace, or subscription');
     if (source) { const rechecked = await activeTab(message.source_tab_id); if (rechecked.conversationKey !== source.conversationKey || rechecked.origin !== source.origin || rechecked.conversationId !== source.conversationId || profileForTab(rechecked.tab) !== profileForTab(source.tab)) throw new Error('Selected ChatGPT tab changed while connecting; no binding was saved'); }
-    const conflicting = prior.bindings.find(item => item.binding_id !== message.binding_id && item.subscription_id === message.subscription_id && (item.server_id !== message.server_id || item.workspace_id !== message.workspace_id || item.conversation_key !== binding.conversation_key));
+    const conflicting = prior.bindings.find(item => item.binding_id !== message.binding_id && item.subscription_id === message.subscription_id && (item.server_id !== message.server_id || item.workspace_id !== message.workspace_id || item.conversation_key !== binding.conversation_key || (item.server_id === message.server_id && item.workspace_id === message.workspace_id && item.conversation_key === binding.conversation_key)));
     if (conflicting && message.allow_subscription_reuse !== true) throw new Error('Observer subscription is already bound to another destination; provision a new subscription');
     const configured = { ...binding, target_title: source?.tab.title ? String(source.tab.title).slice(0, 200) : '', revision: (existing?.revision || 0) + 1, delivery_mode: existing?.delivery_mode || 'prepare_draft', paused: existing?.paused || false };
-    let credentialSaved = false;
-    try { await credentialStore.put({ binding_id: binding.binding_id, origin, token: message.token }); credentialSaved = true; const result = await coordinator.addBinding(configured); pollBindings().catch(() => {}); return result; } catch (error) { if (credentialSaved) { try { await credentialStore.remove(binding.binding_id); } catch { /* Keep the original failure; reconciliation will report it. */ } } throw error; }
-  })).then(async result => { await pollBindings(); return result; });
+    const previousCredential = await credentialStore.get(binding.binding_id);
+    try { await credentialStore.put({ binding_id: binding.binding_id, origin, token: message.token }); const result = await coordinator.addBinding(configured); return result; }
+    catch (error) { try { if (previousCredential) await credentialStore.put(previousCredential); else await credentialStore.remove(binding.binding_id); } catch { /* Keep the original failure; reconciliation will report it. */ } throw error; }
+  })).then(async result => {
+    try { await pollBindings(); return { ...result, saved: true, reconciliation: 'completed' }; }
+    catch (error) { return { ...result, saved: true, reconciliation: 'pending', reconciliation_error: error.message }; }
+  });
 }
 function revokeBinding(bindingId) { if (typeof bindingId !== 'string' || !bindingId) return Promise.reject(new Error('Binding identity required')); return serializeBindingWork(async () => { await coordinator.revokeBinding(bindingId); await credentialStore.remove(bindingId); await updateBadge(); return { revoked: true, binding_id: bindingId }; }); }
 async function updateBadge() { const snapshot = await coordinator.snapshot(); const count = snapshot.queue.filter(item => !['cancelled', 'failed', 'handled', 'archived'].includes(item.delivery_state)).length; const badge = browserApi.action || browserApi.browserAction; if (badge?.setBadgeText) await badge.setBadgeText({ text: count ? String(Math.min(99, count)) : '' }); if (badge?.setBadgeBackgroundColor) await badge.setBadgeBackgroundColor({ color: '#b3261e' }); return count; }
