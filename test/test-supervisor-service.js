@@ -16,9 +16,9 @@ const agent = { agent_id: 'tab:1/pane:1', project_root: '/project', target_signa
 test('service status consumes durable plan and inventory without dispatch by default', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-')); const store = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') });
   try {
-    store.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [{ id: 'item-1', objective_id: 'objective-1', text: 'work', state: 'pending', depends_on: [] }], dependencies: [] });
+    store.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [{ id: 'item-1', objective_id: 'objective-1', text: 'objective', state: 'pending', depends_on: [], acceptance_scope: 'acceptance', criteria_revision: 1, priority: 1 }], dependencies: [] });
     let called = false;
-    const service = new SupervisorService({ planStore: store, backlogProjector: input => ({ state: 'actionable', items: input.items.map(item => ({ id: item.id, state: 'pending' })), eligible: input.items }), inventoryAdapter: async () => { called = true; return { complete: true, generation: 1, project_root: '/project', items: [{ ...itemFor('item-1'), scope }], attempts: [], policy_revision: 2, scope }; } });
+    const service = new SupervisorService({ planStore: store, backlogProjector: input => ({ state: 'actionable', items: input.items.map(item => ({ id: item.id, state: 'pending' })), eligible: input.items }), inventoryAdapter: async () => { called = true; return { complete: true, generation: 1, project_root: '/project', items: [{ ...itemFor('item-1'), scope }], attempts: [], policy_revision: 0, scope }; } });
     const result = await service.cycle({ dispatch: () => { throw new Error('must not dispatch'); } });
     assert.equal(called, true); assert.equal(result.state, 'status_only'); assert.equal(result.enabled, false); assert.ok(Array.isArray(result.decisions)); assert.match(formatSupervisorStatus(result), /status_only/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
@@ -40,9 +40,9 @@ test('plan store uses scoped CAS for acceptance records and refuses missing stat
 test('service selection is injectable and does not own backlog selection semantics', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-selection-')); const store = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') });
   try {
-    store.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [{ id: 'item-1', objective_id: 'objective-1', text: 'work', state: 'pending', depends_on: [] }] });
+    store.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [{ id: 'item-1', objective_id: 'objective-1', text: 'objective', state: 'pending', depends_on: [], acceptance_scope: 'acceptance', criteria_revision: 1, priority: 1 }] });
     const seen = [];
-    const service = new SupervisorService({ planStore: store, backlogProjector: input => ({ state: 'actionable', items: input.items, eligible: input.items }), selection: input => { seen.push(input.eligible[0].id); return input.eligible; }, inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: '/project', items: [{ ...itemFor('item-1'), scope }], attempts: [], policy_revision: 2, scope }) });
+    const service = new SupervisorService({ planStore: store, backlogProjector: input => ({ state: 'actionable', items: input.items, eligible: input.items }), selection: input => { seen.push(input.eligible[0].id); return input.eligible; }, inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: '/project', items: [{ ...itemFor('item-1'), scope }], attempts: [], policy_revision: 0, scope }) });
     const result = await service.status();
     assert.deepEqual(seen, ['item-1']); assert.equal(result.selected[0].id, 'item-1');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
