@@ -35,6 +35,18 @@ test('service blocks a prepared intent when the current projection no longer mak
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('service rejects duplicate projection and selection identities before cycling', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-duplicate-identities-')); const store = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') });
+  try {
+    store.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [{ id: 'item-1', objective_id: 'objective-1', text: 'objective', state: 'pending', depends_on: [], acceptance_scope: 'acceptance', criteria_revision: 1, priority: 1 }] });
+    const inventoryAdapter = async () => ({ complete: true, generation: 1, project_root: '/project', items: [{ ...itemFor('item-1'), scope }], attempts: [], policy_revision: 0, scope });
+    const duplicateProjection = new SupervisorService({ planStore: store, backlogProjector: input => ({ state: 'actionable', items: [input.items[0], input.items[0]], eligible: [input.items[0], input.items[0]] }), inventoryAdapter });
+    assert.equal((await duplicateProjection.status()).reason, 'duplicate_projection_identity');
+    const item = itemFor('item-1'); const duplicateSelection = new SupervisorService({ planStore: store, backlogProjector: input => ({ state: 'actionable', items: [item], eligible: [item] }), selection: input => [input.eligible[0], input.eligible[0]], inventoryAdapter });
+    assert.equal((await duplicateSelection.status()).reason, 'duplicate_selection_identity');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('plan store uses scoped CAS for acceptance records and refuses missing state', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-plan-store-')); const file = path.join(root, 'plan.json');
   try {

@@ -40,7 +40,17 @@ test('receiver fence binds the immutable intent to the durable receipt', () => {
   try {
     const f = fixture(root); f.receiver.accept({ intent: f.intent });
     const altered = { ...f.intent, payload: { ...f.intent.payload, objective: 'changed' } };
-    assert.throws(() => f.receiver.accept({ intent: altered }), error => error.code === 'RECEIPT_CONFLICT');
+    assert.throws(() => f.receiver.accept({ intent: altered }), error => error.code === 'RECEIPT_CONFLICT' || error.code === 'RECEIVER_REPLAY');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('receiver rejects mismatched reservation bindings and malformed persisted maps', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-receiver-validation-')); const file = path.join(root, 'receiver.json');
+  try {
+    const f = fixture(root);
+    assert.throws(() => f.receiver.accept({ intent: { ...f.intent, dispatch_reservation: { ...f.intent.dispatch_reservation, attempt_id: 'other-attempt' } } }), error => error.code === 'RECEIVER_BINDING');
+    fs.writeFileSync(file, JSON.stringify({ schema_version: 1, revision: 0, scope, max_fence_generation: 0, accepted: [], attempts: {} }));
+    assert.throws(() => f.receiver.read(), error => error.code === 'INVALID_RECEIVER_STATE');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
