@@ -58,6 +58,13 @@ test('background preserves normal/incognito identity and focuses an existing con
   const opened = await existing.invoke({ type: 'open_control_center' }); assert.equal(opened.ok, true); assert.equal(existing.updates.length, 2); assert.equal(existing.updates[0].type, 'window'); assert.equal(existing.updates[0].id, 9); assert.equal(existing.updates[0].change.focused, true); assert.equal(existing.updates[1].type, 'tab'); assert.equal(existing.updates[1].id, 44); assert.equal(existing.updates[1].change.active, true);
 });
 
+test('existing Control Center receives a durable transient target mailbox without page messaging', async () => {
+  const source = { id: 7, windowId: 3, active: true, incognito: false, url: 'https://chatgpt.com/g/g-p-demo/c/123e4567-e89b-42d3-a456-426614174000' }; const controlTab = { id: 44, windowId: 9, active: true, url: 'chrome-extension://extension-id/control-center.html' }; const harness = loadBackground({ tab: source, extensionTabs: [controlTab] });
+  const key = 'normal:https://chatgpt.com:conversation:123e4567-e89b-42d3-a456-426614174000'; const opened = await harness.invoke({ type: 'open_control_center', tabId: 7, conversationKey: key }); assert.equal(opened.ok, true);
+  const snapshot = await harness.invoke({ type: 'control_snapshot' }, { id: 'extension-id', tab: controlTab, url: 'chrome-extension://extension-id/control-center.html' }); assert.equal(snapshot.ok, true); assert.equal(snapshot.result.pending_source_target.source_tab_id, 7); assert.equal(snapshot.result.pending_source_target.source_conversation_key, key);
+  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../integrations/browser/src/background.js'), 'utf8'), /tabs\.sendMessage/);
+});
+
 test('control-center opening falls back from window to tab to options page with visible failure path', async () => {
   let optionsOpened = false; const fallback = loadBackground({ tab: { id: 7, windowId: 3, active: true, url: 'https://example.test/' }, windows: { async create() { throw new Error('window denied'); }, async openOptionsPage() { optionsOpened = true; } }, tabs: { async create() { throw new Error('tab denied'); } } });
   const result = await fallback.invoke({ type: 'open_control_center' }); assert.equal(result.ok, true); assert.equal(optionsOpened, true);

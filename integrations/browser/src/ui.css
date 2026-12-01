@@ -24,6 +24,9 @@ textarea { resize: vertical; line-height: 1.45; }
 input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
 .field-help { margin: 0; color: var(--muted); font-size: 12px; }
+.field-row-confirm { align-self: end; padding: 9px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-soft); }
+.field-row-confirm label { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.field-row-confirm input { width: auto; margin: 2px 0 0; }
 .action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .action-row-primary { border-top: 1px solid var(--border); padding-top: 14px; }
 button { cursor: pointer; }
