@@ -13,11 +13,23 @@ const PENDING_TARGET_TTL_MS = 5 * 60 * 1000;
 let coordinationFlight = Promise.resolve(); let pollFlight = null;
 function serializeBindingWork(work) { const result = coordinationFlight.then(work); coordinationFlight = result.catch(() => {}); return result; }
 const credentialStore = {
-  open() { return new Promise((resolve, reject) => { if (!globalThis.indexedDB) return reject(new Error('Background credential storage unavailable')); const request = indexedDB.open('easy-mcp-background', 1); request.onupgradeneeded = () => request.result.createObjectStore('credentials', { keyPath: 'binding_id' }); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); },
+  open() { return new Promise((resolve, reject) => { if (!globalThis.indexedDB) return reject(new Error('Background credential storage unavailable')); const request = indexedDB.open('easy-mcp-background', 2); request.onupgradeneeded = () => { const db = request.result; if (!db.objectStoreNames.contains('credentials')) db.createObjectStore('credentials', { keyPath: 'binding_id' }); if (!db.objectStoreNames.contains('worker_credentials')) db.createObjectStore('worker_credentials', { keyPath: 'worker_id' }); }; request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); },
   async get(bindingId) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readonly'); const request = tx.objectStore('credentials').get(bindingId); request.onsuccess = () => resolve(request.result || null); request.onerror = () => reject(request.error); }); },
   async put(record) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readwrite'); tx.objectStore('credentials').put(record); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); },
   async all() { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readonly'); const request = tx.objectStore('credentials').getAll(); request.onsuccess = () => resolve(request.result || []); request.onerror = () => reject(request.error); }); },
   async remove(bindingId) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readwrite'); tx.objectStore('credentials').delete(bindingId); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); }
+};
+const workerCredentialStore = {
+  async get(workerId) { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials', 'readonly'); const request = tx.objectStore('worker_credentials').get(workerId); request.onsuccess = () => resolve(request.result || null); request.onerror = () => reject(request.error); }); },
+  async all() { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials', 'readonly'); const request = tx.objectStore('worker_credentials').getAll(); request.onsuccess = () => resolve(request.result || []); request.onerror = () => reject(request.error); }); },
+  async put(record) { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials', 'readwrite'); tx.objectStore('worker_credentials').put(record); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); },
+  async remove(workerId) { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials', 'readwrite'); tx.objectStore('worker_credentials').delete(workerId); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); }
+};
+const workerAssignments = {
+  async read() { const value = await browserApi.storage.local.get('easyMcpWorkerAssignments'); return Array.isArray(value.easyMcpWorkerAssignments) ? value.easyMcpWorkerAssignments : []; },
+  async write(assignments) { await browserApi.storage.local.set({ easyMcpWorkerAssignments: assignments.slice(-256) }); return assignments; },
+  async merge(assignments) { const current = await this.read(); const merged = new Map(current.map(item => [item.assignment_id, item])); for (const item of assignments) merged.set(item.assignment_id, item); return this.write([...merged.values()]); },
+  async update(assignmentId, updater) { const current = await this.read(); const next = current.map(item => item.assignment_id === assignmentId ? updater(item) : item); return this.write(next); }
 };
 
 function profileForTab(tab) { return tab?.incognito ? 'incognito' : 'normal'; }
@@ -118,6 +130,9 @@ async function handleMessage(message, sender) {
   if (message.type === 'verify_source_target') { if (page !== 'control') throw new Error('Target verification is control-center only'); if (!Number.isInteger(message.source_tab_id) || typeof message.source_conversation_key !== 'string') throw new Error('A verified ChatGPT tab is required'); const source = await activeTab(message.source_tab_id); if (source.conversationKey !== message.source_conversation_key) throw new Error('Selected ChatGPT tab changed; choose it again'); return verifiedTarget(source); }
   if (message.type === 'list_source_targets') { if (page !== 'control') throw new Error('Target selection is control-center only'); const tabs = await browserApi.tabs.query({}); return tabs.filter(tab => tab?.active && conversationForTab(tab)).map(tab => verifiedTarget({ tab, ...conversationForTab(tab) })); }
   if (message.type === 'control_snapshot') { if (page !== 'control') throw new Error('Global snapshot is control-center only'); return { ...(await coordinator.snapshot()), pending_source_target: await readPendingControlTarget(sender.tab?.id) }; }
+  if (message.type === 'worker_snapshot') { if (page !== 'control') throw new Error('Worker snapshot is control-center only'); return { assignments: await workerAssignments.read() }; }
+  if (message.type === 'configure_worker') { if (page !== 'control') throw new Error('Worker configuration is control-center only'); return configureWorker(message); }
+  if (message.type === 'worker_ack' || message.type === 'worker_result') { if (page !== 'control') throw new Error('Worker updates are control-center only'); return updateWorkerAssignment(message); }
   if (message.type === 'acknowledge_source_target') { if (page !== 'control') throw new Error('Target acknowledgement is control-center only'); await clearPendingControlTarget(sender.tab?.id, message.generation); return { acknowledged: true, generation: message.generation || null }; }
   const popupScope = page === 'popup';
   if (message.type === 'queue_edit') { requireQueueMutationRevision(message); const binding = await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision, binding.binding_id, binding.revision); }
@@ -133,6 +148,36 @@ async function handleMessage(message, sender) {
   if (message.type === 'revoke_binding') { if (page !== 'control') throw new Error('Binding revocation is control-center only'); await requireBindingMutationRevision(message); return revokeBinding(message.bindingId, message.bindingRevision); }
   if (message.type === 'acknowledge_gap') { if (page !== 'control') throw new Error('Gap acknowledgement is control-center only'); return coordinator.acknowledgeGap(message.bindingId); }
   throw new Error('Unsupported extension message');
+}
+async function configureWorker(message) {
+  const origin = core.allowedWorkerOrigin(message.origin);
+  if (!origin || !core.safeWorkerId || !core.safeWorkerId(message.worker_id) || typeof message.token !== 'string' || !message.token || !core.safeId || !core.safeId(message.server_id) || !core.safeId(message.workspace_id)) throw new Error('Explicit worker scope and credential are required');
+  const assignments = await core.fetchWorkerInbox({ origin, token: message.token, serverId: message.server_id, workspaceId: message.workspace_id, workerId: message.worker_id });
+  await workerCredentialStore.put({ worker_id: message.worker_id, origin, token: message.token, server_id: message.server_id, workspace_id: message.workspace_id });
+  await workerAssignments.merge(assignments);
+  return { configured: true, worker_id: message.worker_id, server_id: message.server_id, workspace_id: message.workspace_id, assignments: assignments.length };
+}
+async function updateWorkerAssignment(message) {
+  const assignments = await workerAssignments.read(); const assignment = assignments.find(item => item.assignment_id === message.assignment_id);
+  if (!assignment || assignment.role_intent !== 'worker') throw new Error('Worker assignment not found');
+  const credential = await workerCredentialStore.get(assignment.worker_id); if (!credential || credential.server_id !== assignment.scope.server_id || credential.workspace_id !== assignment.scope.workspace_id) throw new Error('Worker credential scope is unavailable');
+  const result = await core.updateWorkerAssignment({ origin: credential.origin, token: credential.token, assignmentId: assignment.assignment_id, revision: message.revision, kind: message.type === 'worker_ack' ? 'ack' : 'result', outcome: message.outcome, summary: message.summary });
+  await workerAssignments.update(assignment.assignment_id, item => ({ ...item, revision: result.revision, state: result.state, acknowledgement: result.acknowledgement || item.acknowledgement || null, result: result.result || item.result || null }));
+  return result;
+}
+let workerPollFlight = null;
+async function pollWorkerAssignments() {
+  if (workerPollFlight) return workerPollFlight;
+  workerPollFlight = workerCredentialStore.all().then(async records => {
+    for (const credential of records) {
+      try {
+        const assignments = await core.fetchWorkerInbox({ origin: credential.origin, token: credential.token, serverId: credential.server_id, workspaceId: credential.workspace_id, workerId: credential.worker_id });
+        await workerAssignments.merge(assignments);
+      } catch { /* The assignment remains durable locally; the next poll retries. */ }
+    }
+    return workerAssignments.read();
+  }).finally(() => { workerPollFlight = null; });
+  return workerPollFlight;
 }
 function configureBinding(message) {
   const origin = core.allowedObserverOrigin(message.origin); if (!origin || typeof message.token !== 'string' || !message.token) throw new Error('Approved HTTPS or loopback origin and observer token are required');
@@ -177,6 +222,6 @@ async function pollBindings() {
   }); try { return await pollFlight; } finally { pollFlight = null; }
 }
 browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => { handleMessage(message, sender).then(result => sendResponse({ ok: true, result })).catch(error => sendResponse({ ok: false, error: error.message })); return true; });
-browserApi.alarms?.onAlarm.addListener(async alarm => { if (alarm.name !== 'easy-mcp-poll') return; await pollBindings(); });
-browserApi.runtime.onInstalled?.addListener(() => { browserApi.alarms?.create('easy-mcp-poll', { periodInMinutes: 1 }); updateBadge(); pollBindings().catch(() => {}); });
-browserApi.runtime.onStartup?.addListener(() => { browserApi.alarms?.create('easy-mcp-poll', { periodInMinutes: 1 }); updateBadge(); pollBindings().catch(() => {}); });
+browserApi.alarms?.onAlarm.addListener(async alarm => { if (alarm.name !== 'easy-mcp-poll') return; await pollBindings(); await pollWorkerAssignments(); });
+browserApi.runtime.onInstalled?.addListener(() => { browserApi.alarms?.create('easy-mcp-poll', { periodInMinutes: 1 }); updateBadge(); pollBindings().catch(() => {}); pollWorkerAssignments().catch(() => {}); });
+browserApi.runtime.onStartup?.addListener(() => { browserApi.alarms?.create('easy-mcp-poll', { periodInMinutes: 1 }); updateBadge(); pollBindings().catch(() => {}); pollWorkerAssignments().catch(() => {}); });
