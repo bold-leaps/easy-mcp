@@ -70,6 +70,7 @@ const { reconcileNativeObservation } = require('./lib/agent-observation');
 const { NativeTelemetryServer } = require('./lib/native-telemetry');
 const { handleNativeTelemetry } = require('./lib/native-telemetry-http');
 const { createGoalController } = require('./lib/native-goals');
+const browserWorker = require('./lib/browser-worker-inbox');
 
 let VERSION = '2.3.1';
 try {
@@ -160,14 +161,18 @@ const server = http.createServer(async (req, res) => {
     url.pathname = '/mcp';
   }
   const browserToken = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '';
-  const browserRoute = url.pathname === '/browser/completions' && req.method === 'GET';
+  const browserRoute = (url.pathname === '/browser/completions' && req.method === 'GET');
+  const browserWorkerRoute = url.pathname.startsWith('/browser/worker/') || url.pathname.startsWith('/api/browser-worker/');
   let browserPrincipal = null;
+  let browserWorkerPrincipal = null;
   let browserAuthStoreError = false;
   if (browserToken) {
     try { browserPrincipal = browserFeed.authenticate(browserToken, state); } catch { browserAuthStoreError = true; }
+    try { browserWorkerPrincipal = browserWorker.authenticate(browserToken, state); } catch { browserAuthStoreError = true; }
   }
   if (browserPrincipal && !browserRoute) return sendJson(res, 403, { error: 'browser_observer_endpoint_only' });
-  let principal = browserPrincipal || coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
+  if (browserWorkerPrincipal && !browserWorkerRoute) return sendJson(res, 403, { error: 'browser_worker_endpoint_only' });
+  let principal = browserPrincipal || browserWorkerPrincipal || coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
   if (principal && ['agent', 'observer'].includes(principal.role) && state.nativeAgentInterfacesSupported !== true) principal = null;
   if (principal?.role === 'agent' && principal.target) {
     try {
@@ -222,6 +227,27 @@ const server = http.createServer(async (req, res) => {
       bindingForAgent
     });
     if (nativeHandled) return;
+
+    if (url.pathname === '/api/browser-worker/provision' || url.pathname === '/api/browser-worker/assign') {
+      if (state.browserWorkerBridgeEnabled !== true || !isLocalAdminRequest(req, PORT) || !safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET)) return sendJson(res, 503, { error: 'browser_worker_bridge_unavailable' });
+      try {
+        const body = JSON.parse(await readBody(req) || '{}');
+        if (url.pathname.endsWith('/provision')) return sendJson(res, 200, { success: true, ...browserWorker.provision({ state, projectRoot: state.projectRoot, workspaceId: currentWorkspace(), workerId: body.worker_id }) });
+        return sendJson(res, 200, { success: true, ...browserWorker.publish({ state, projectRoot: state.projectRoot, workspaceId: currentWorkspace(), workerId: body.worker_id, assignmentId: body.assignment_id, taskId: body.task_id, payload: body.payload }) });
+      } catch (error) { return sendJson(res, 400, { error: error.message }); }
+    }
+    if (url.pathname === '/browser/worker/inbox' && req.method === 'GET') {
+      if (state.browserWorkerBridgeEnabled !== true || !browserWorkerPrincipal) return sendJson(res, 401, { error: 'browser_worker_unauthorized' });
+      try { return sendJson(res, 200, { protocol_version: 1, assignments: browserWorker.inbox({ principal: browserWorkerPrincipal }) }); } catch (error) { return sendJson(res, 400, { error: error.message }); }
+    }
+    if ((url.pathname === '/browser/worker/ack' || url.pathname === '/browser/worker/result') && req.method === 'POST') {
+      if (state.browserWorkerBridgeEnabled !== true || !browserWorkerPrincipal) return sendJson(res, 401, { error: 'browser_worker_unauthorized' });
+      try {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const result = browserWorker.update({ principal: browserWorkerPrincipal, assignmentId: body.assignment_id, revision: body.revision, kind: url.pathname.endsWith('/ack') ? 'ack' : 'result', outcome: body.outcome, summary: body.summary });
+        return sendJson(res, 200, { success: true, ...result });
+      } catch (error) { return sendJson(res, 400, { error: error.message }); }
+    }
 
     if (url.pathname === '/browser/completions' && req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
