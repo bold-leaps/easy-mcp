@@ -551,7 +551,10 @@ const server = http.createServer(async (req, res) => {
       let nextGrants = record.grants;
       if (selectionChanged && nextPolicy) {
         const fresh = new Map(ZELLIJ.rememberedAgentGrants(nextEnabled, workspace).map(grant => [grant.agent_id, grant]));
-        const liveIds = new Set(ZELLIJ.listPanes(true).map(pane => pane.agentId));
+        // Do not block the local TUI settings request on a synchronous Zellij
+        // inventory. Fresh target validation happens before each delivery;
+        // this mutation only reconciles the asynchronously maintained list.
+        const liveIds = new Set(ZELLIJ.listPanes(false).map(pane => pane.agentId));
         const desired = new Map();
         for (const grant of record.grants) {
           if (!liveIds.has(grant?.agent_id) || nextEnabled.includes(grant?.agent_id)) desired.set(grant.agent_id, grant);

@@ -1,0 +1,23 @@
+# Production delivery regression register
+
+This register is for supervisor acceptance of delivery behavior. It records
+the observed failures without treating missing telemetry as proof of a
+particular intermediate field change.
+
+| Case | Regression | Acceptance criterion |
+| --- | --- | --- |
+| Liv | Pane reported `cwd=/root` while the server workspace was `/root/repos/ai`; delivery was rejected by shell cwd comparison. | An enabled, human-authorized pane may receive delivery when its shell cwd is unrelated or stale. Workspace authorization comes from the server workspace/grant, not mutable pane cwd. |
+| Ken | `command` alternated between `bash` and null, titles changed/spun, and PID was absent. Three real requests (`776d56ec-295b-47d2-b12b-2b6e68f9065f`, `b5b365ee-51f2-40cf-aa36-affc8f3ad232`, `346b5c08-9e3c-41b2-83df-7eb98b1c72c8`) ended prepared-only with target-change errors. | Records remain honest about missing intermediate evidence; mutable metadata does not reject the same authorized pane. A verified process-lifetime change does reject it. |
+| Identity | A pane number/title was treated as durable identity. | Session + pane location is a bounded live target under the current human grant; process PID/start-time strengthens continuity when available. No durable remembered restore is claimed without stable evidence. |
+| Polling | Fingerprint changes and polling intervals oscillated execution state. | Identical current screens classify identically at every polling interval; fingerprints affect freshness/cache diagnostics only. |
+| Readiness | Codex/Pi/PiG/Antigravity footer changes, drafts, menus, and historical reports were conflated. | Execution, readiness, composer, menu, background, and task dimensions remain independent; historical prose never becomes current evidence. |
+| Compaction | Liv/Ken reports mentioning compaction or working were classified as active. | Only current adapter anchors detect compaction/work; completed reports remain inactive. |
+| Unknown readiness | The delivery path treated its own pasted command as a user draft, or accepted a historical prefix match. | The same fresh screen is captured and classified after paste; Enter requires exact entire-composer equality, no menu, no other draft, live authorization, and a fresh target check. |
+| Revocation/race | Policy and enabled-agent arrays were captured once, then reused before terminal effects. | Authorization, workspace grant, read-only state, unknown-readiness policy, and target are revalidated before paste and before Enter. |
+| Transport | Prepared-only failures were persisted as uncertain because the initial state was `pending`. | No terminal side effect is `not_attempted`; after paste or Enter begins, transport is `uncertain`. Correlation keys remain idempotent and no retry is automatic. |
+| TUI API | TUI integration timed out in the local sequential harness. | The API path test must start a fresh no-tunnel server on its selected port, receive a complete JSON response before the deadline, and tear it down. If it times out, capture child stderr/port ownership; do not dismiss it as a delivery failure. |
+
+The three Ken records contain only persisted prepared evidence and final errors;
+the available logs do not include intermediate pane snapshots. They are
+therefore regression inputs for the outcome and safety semantics, not proof of
+which individual metadata field changed.
