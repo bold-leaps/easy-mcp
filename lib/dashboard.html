@@ -768,6 +768,24 @@
       <div id="browserObserverSubscriptions" style="margin-top:14px;"></div>
     </div>
 
+    <div class="card span-full" id="browserWorkerCard">
+      <div class="card-header">
+        <div class="card-title">Browser Worker Continuations</div>
+        <span id="browserWorkerStatus" class="tag">DISABLED</span>
+      </div>
+      <div class="t-desc">Terminal worker results wake the supervisor here. Wakeups are untrusted evidence; continuation is always a separate human-reviewed action and never auto-sends.</div>
+      <div id="browserWorkerWakeups" class="observer-help" style="margin-top:12px;"></div>
+      <div class="observer-row" style="margin-top:12px;">
+        <label for="browserWorkerWorkerId">Worker ID</label><input class="input-text" id="browserWorkerWorkerId" placeholder="worker-id">
+        <label for="browserWorkerTaskId">Task ID</label><input class="input-text" id="browserWorkerTaskId" placeholder="task-id">
+        <label for="browserWorkerAttemptId">Continuation attempt ID</label><input class="input-text" id="browserWorkerAttemptId" placeholder="attempt-id">
+        <label for="browserWorkerTarget">Fixed target JSON</label><textarea class="observer-json" id="browserWorkerTarget" rows="2" placeholder='{"binding_id":"…","conversation_key":"…"}'></textarea>
+        <label for="browserWorkerPayload">Assignment payload JSON</label><textarea class="observer-json" id="browserWorkerPayload" rows="3" placeholder='{"instruction_ref":"…"}'></textarea>
+      </div>
+      <div id="browserWorkerError" class="observer-error" role="alert"></div>
+      <button class="btn" id="browserWorkerContinue" onclick="createBrowserWorkerContinuation()">Create reviewed continuation</button>
+    </div>
+
     <!-- Card 5: Background Jobs (Conditionally shown) -->
     <div class="card span-full jobs-panel" id="jobsCard">
       <div class="card-header">
@@ -1006,6 +1024,34 @@ async function revokeBrowserObserver(subscriptionId){
   } catch { document.getElementById('browserObserverError').textContent = 'Could not revoke subscription.'; }
 }
 
+async function refreshBrowserWorkerWakeups(){
+  const status = document.getElementById('browserWorkerStatus'); const list = document.getElementById('browserWorkerWakeups');
+  if (!status || !list) return;
+  try {
+    const res = await fetch('/api/browser-worker/wakeups' + q, { headers: { 'X-Easy-Mcp-Admin': ADMIN } }); const d = await res.json();
+    if (!res.ok) throw new Error(d.error || 'Worker bridge unavailable');
+    status.textContent = 'ENABLED'; status.style.color = 'var(--ok)'; list.replaceChildren();
+    if (!(d.events || []).length) { list.textContent = 'No unreviewed worker wakeups in the retained window.'; return; }
+    for (const event of d.events) {
+      const row = document.createElement('div'); row.style.cssText = 'border-top:1px solid var(--border);padding:8px 0;';
+      row.textContent = `${event.task_id} · ${event.attempt_id || 'no attempt'} · ${event.payload?.outcome || 'unknown'} · ${event.observed_at || 'unknown'} · manual continuation required`;
+      list.append(row);
+    }
+  } catch (error) { status.textContent = 'DISABLED'; status.style.color = 'var(--muted)'; list.textContent = error.message; }
+}
+
+async function createBrowserWorkerContinuation(){
+  const error = document.getElementById('browserWorkerError'); error.textContent = '';
+  try {
+    const worker_id = document.getElementById('browserWorkerWorkerId').value.trim(); const task_id = document.getElementById('browserWorkerTaskId').value.trim(); const attempt_id = document.getElementById('browserWorkerAttemptId').value.trim();
+    const target = JSON.parse(document.getElementById('browserWorkerTarget').value); const payload = JSON.parse(document.getElementById('browserWorkerPayload').value);
+    if (!worker_id || !task_id || !attempt_id) throw new Error('Worker, task, and continuation attempt IDs are required');
+    const res = await fetch('/api/browser-worker/continue' + q, { method:'POST', headers:{'Content-Type':'application/json','X-Easy-Mcp-Admin':ADMIN}, body:JSON.stringify({ worker_id, task_id, attempt_id, target, payload }) }); const out = await res.json();
+    if (!res.ok) throw new Error(out.error || 'Continuation creation failed');
+    error.style.color = 'var(--ok)'; error.textContent = `Continuation ${out.assignment_id} queued for explicit worker acknowledgement.`; refreshBrowserWorkerWakeups();
+  } catch (e) { error.style.color = 'var(--err)'; error.textContent = e.message; }
+}
+
 async function toggleJail(checked){
   if (checked) {
     const yes = confirm(
@@ -1142,6 +1188,7 @@ async function tick(){
       browserObserverOptions = null;
       refreshBrowserObserver();
     } else if (!browserObserverOptions) refreshBrowserObserver();
+    refreshBrowserWorkerWakeups();
 
     // Background jobs
     const jobsCard = document.getElementById('jobsCard');

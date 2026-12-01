@@ -161,6 +161,18 @@ test('wire surfaces hide unsupported Git preview and report capability reasons',
   assert.deepEqual(dashboard.nativeGoalCapabilities, { supported: false, operations: [], reason: 'native_goal_interface_unavailable' });
 });
 
+test('browser worker continuation tools are supervisor-only and default-off', async () => {
+  const state = { projectRoot: path.resolve(__dirname, '..'), recentProjects: [], readOnly: false, disableShell: true, skipJail: false, disabledTools: [], enabledAgents: [], browserWorkerBridgeEnabled: false, browserServerId: 'server-test', startedAt: Date.now() };
+  const tools = createTools(state, () => {});
+  const supervisor = await handleRpc({ id: 1, method: 'tools/list', params: {} }, { tools, state, role: 'supervisor' });
+  const observer = await handleRpc({ id: 2, method: 'tools/list', params: {} }, { tools, state, role: 'observer' });
+  assert.ok(supervisor.result.tools.some(tool => tool.name === 'browser_worker_assign'));
+  assert.ok(supervisor.result.tools.some(tool => tool.name === 'browser_worker_wakeups'));
+  assert.equal(observer.result.tools.some(tool => tool.name === 'browser_worker_assign'), false);
+  const result = await handleRpc({ id: 3, method: 'tools/call', params: { name: 'browser_worker_wakeups', arguments: {} } }, { tools, state, role: 'supervisor' });
+  assert.equal(result.result.isError, true); assert.match(result.result.content[0].text, /browser_worker_bridge_unavailable/);
+});
+
 test('mcp: structured outputs and bounded binary file round trip', async () => {
   const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'easy-mcp-binary-'));
   const state = { projectRoot: root, recentProjects: [], readOnly: false, disableShell: true, skipJail: false, publicUrl: '', tunnelMode: 'none', tunnelError: '', startedAt: Date.now(), disabledTools: [], enabledAgents: [] };

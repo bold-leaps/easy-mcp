@@ -113,14 +113,15 @@ function validateWorkerTarget(value) { return value && typeof value === 'object'
 function validateWorkerAssignment(value, expected = {}) {
   if (!value || value.protocol_version !== WORKER_PROTOCOL_VERSION || value.kind !== 'task_assignment') return null;
   const assignmentId = safeId(value.assignment_id); const taskId = safeId(value.task_id); const workerId = safeWorkerId(value.worker_id);
+  const attemptId = value.attempt_id == null ? null : safeId(value.attempt_id);
   const scope = value.scope;
-  if (!assignmentId || !taskId || !workerId || value.role_intent !== 'worker' || !scope || !safeId(scope.server_id) || !safeId(scope.workspace_id) || typeof scope.project_root !== 'string' || scope.project_root.length > 0x400) return null;
+  if (!assignmentId || !taskId || !workerId || (value.attempt_id != null && !attemptId) || value.role_intent !== 'worker' || !scope || !safeId(scope.server_id) || !safeId(scope.workspace_id) || typeof scope.project_root !== 'string' || scope.project_root.length > 0x400) return null;
   const target = validateWorkerTarget(value.target);
   if (!target || (expected.binding_id && target.binding_id !== expected.binding_id) || (expected.conversation_key && target.conversation_key !== expected.conversation_key)) return null;
   if ((expected.server_id && scope.server_id !== expected.server_id) || (expected.workspace_id && scope.workspace_id !== expected.workspace_id) || (expected.worker_id && workerId !== expected.worker_id)) return null;
   if (!Number.isSafeInteger(value.revision) || value.revision < 1 || !['queued', 'acknowledged', 'completed', 'failed', 'cancelled'].includes(value.state)) return null;
   if (!value.payload || typeof value.payload !== 'object' || Array.isArray(value.payload) || utf8Bytes(JSON.stringify(value.payload)) > MAX_MESSAGE_BYTES) return null;
-  return { protocol_version: WORKER_PROTOCOL_VERSION, kind: 'task_assignment', assignment_id: assignmentId, task_id: taskId, worker_id: workerId, scope: { server_id: scope.server_id, workspace_id: scope.workspace_id, project_root: scope.project_root }, target, role_intent: 'worker', revision: value.revision, state: value.state, payload: value.payload };
+  return { protocol_version: WORKER_PROTOCOL_VERSION, kind: 'task_assignment', assignment_id: assignmentId, task_id: taskId, attempt_id: attemptId, worker_id: workerId, scope: { server_id: scope.server_id, workspace_id: scope.workspace_id, project_root: scope.project_root }, target, role_intent: 'worker', revision: value.revision, state: value.state, payload: value.payload };
 }
 async function workerRequest({ origin, token, path, method = 'GET', body = null, fetchImpl = globalThis.fetch, timeoutMs = 10000 }) {
   const safeOrigin = allowedWorkerOrigin(origin);
@@ -142,11 +143,12 @@ async function fetchWorkerInbox({ origin, token, serverId, workspaceId, workerId
   if (assignments.some(value => !value)) throw new Error('Worker assignment schema rejected');
   return assignments;
 }
-async function updateWorkerAssignment({ origin, token, assignmentId, revision, kind, outcome = null, summary = null, fetchImpl = globalThis.fetch, timeoutMs = 10000 }) {
+async function updateWorkerAssignment({ origin, token, assignmentId, revision, kind, outcome = null, summary = null, result = null, fetchImpl = globalThis.fetch, timeoutMs = 10000 }) {
   if (!safeId(assignmentId) || !Number.isSafeInteger(revision) || revision < 1 || !['ack', 'result'].includes(kind)) throw new Error('Invalid worker assignment update');
   if (kind === 'result' && !['completed', 'failed', 'cancelled'].includes(outcome)) throw new Error('Invalid worker assignment outcome');
   if (summary != null && (typeof summary !== 'string' || utf8Bytes(summary) > 2000)) throw new Error('Invalid worker assignment summary');
-  return workerRequest({ origin, token, path: `/browser/worker/${kind}`, method: 'POST', body: { assignment_id: assignmentId, revision, outcome, summary }, fetchImpl, timeoutMs });
+  if (result != null && (!result || typeof result !== 'object' || Array.isArray(result) || utf8Bytes(JSON.stringify(result)) > MAX_MESSAGE_BYTES)) throw new Error('Invalid worker result payload');
+  return workerRequest({ origin, token, path: `/browser/worker/${kind}`, method: 'POST', body: { assignment_id: assignmentId, revision, outcome, summary, result }, fetchImpl, timeoutMs });
 }
 function validateEvent(event) {
   if (!event || event.protocol_version !== CONTRACT_VERSION) return null;

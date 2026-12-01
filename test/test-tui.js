@@ -75,7 +75,7 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   assert.ok(toolsClean.includes('Run a command in the project folder.'));
   assert.ok(toolsClean.includes('[Esc]/[o] close'));
 
-  const agentsOutput = renderTuiView({ zellij: {
+  const agentsOutput = renderTuiView({ rememberEnabledAgents: true, enablementRestore: { restored: 1, details: [{ agent_id: 'tab:2/pane:6', state: 'restored' }] }, zellij: {
     available: true,
     panes: [{ agentId: 'tab:2/pane:6', label: 'Agents', title: 'Codex', command: 'codex', cwd: '/tmp', enabled: false, focused: true, status: 'working', accepts_input: true, confidence: 0.72 }]
   } }, 80, 24, '', '', false, false, 0, true, 0);
@@ -86,6 +86,7 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   assert.ok(agentsClean.includes('working'));
   assert.ok(agentsClean.includes('accepts input'));
   assert.ok(agentsClean.includes('[Space]/[Enter] toggle'));
+  assert.ok(agentsClean.includes('restored 1'));
 
   const browserDisabled = stripAnsi(renderTuiView(mockData, 80, 24, '', '', false, false, 0, false, 0, null, true, { options: { enabled: false }, selectedTaskIds: [] }, 0, 0));
   assert.ok(browserDisabled.includes('Browser Setup'));

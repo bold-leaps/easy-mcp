@@ -23,13 +23,13 @@ test('composed pilot dispatches asynchronously and resumes the next assignment a
   const inventoryAdapter = async () => ({ complete: true, generation: phase + 1, project_root: root, items, attempts: [], policy_revision: 0, scope });
   const deliver = async ({ intent }) => { const task = await createTask({ zellij, agentId, enabledAgents: [agentId], text: intent.payload.objective, projectRoot: root, correlationKey: intent.attempt_id }); created.push(task); return { task_id: task.task_id }; };
   const contextProvider = ({ intent, owner_id, fence_generation }) => ({ scope, plan_revision: intent.payload.plan_revision, policy_revision: intent.payload.policy_revision, inventory_generation: intent.payload.inventory_generation, target_binding: intent.target_binding, input_readiness: intent.payload.input_readiness, target_grant: intent.payload.target_grant, owner_id, fence_generation });
-  const options = { scope, files: { root: durable }, inventoryAdapter, backlogProjector: projector, deliver, contextProvider, projectRoot: root, enabledAgents: [agentId], zellij, enabled: true, dispatch_enabled: true, targetBindingResolver: item => item.target_binding };
+  const options = { scope, files: { root: durable }, inventoryAdapter, backlogProjector: projector, deliver, delivery_mode: 'async', contextProvider, projectRoot: root, enabledAgents: [agentId], zellij, enabled: true, dispatch_enabled: true, targetBindingResolver: item => item.target_binding };
   try {
     const plan = createSupervisorPilot({ ...options, enabled: false, dispatch_enabled: false }).planStore;
     plan.create({ objectives: [{ id: 'objective', text: 'supervision', state: 'in_progress' }], work_items: items.map(item => ({ id: item.id, objective_id: 'objective', text: item.objective, state: 'pending', acceptance_scope: item.acceptance_scope, criteria_revision: item.criteria_revision, priority: item.priority, depends_on: item.depends_on })) });
     const firstPilot = createSupervisorPilot(options); const first = await firstPilot.service.cycle();
     assert.equal(first.reconciliation_cycle.decisions[0].state, 'submitted'); assert.equal(created.length, 1);
-    const firstTask = created[0]; fs.writeFileSync(firstTask.result_path, JSON.stringify({ result_contract_version: 2, task_id: firstTask.task_id, state: 'completed', summary: 'first done', artifacts: [] })); verifyTask(firstTask.task_id, root, [agentId], zellij, { outcome: 'verified', evidence: 'independent first review' });
+    const firstTask = created[0]; fs.writeFileSync(firstTask.result_path, JSON.stringify({ result_contract_version: 2, task_id: firstTask.task_id, state: 'completed', summary: 'first done', artifacts: [] })); verifyTask(firstTask.task_id, root, [agentId], zellij, { outcome: 'verified', evidence: 'independent first review', scope: 'first-v1' });
     phase = 1;
     const restartedPilot = createSupervisorPilot(options); const second = await restartedPilot.service.cycle();
     assert.equal(second.projected.length, 2); assert.equal(second.reconciliation_cycle.decisions[0].state, 'submitted'); assert.equal(created.length, 2);
