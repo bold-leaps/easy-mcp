@@ -1,6 +1,7 @@
 # Native continuity/retention candidate acceptance checkpoint
 
-Candidate HEAD: `c80033b08df0a97044487048eddda7c9181225f0`
+Candidate implementation HEAD: `c80033b08df0a97044487048eddda7c9181225f0`
+Candidate acceptance-report HEAD: `1276498911eaac1857908bc8f007bc823657ab14`
 
 This candidate combines continuity checkpoint `1efb505`, Liv delivery checkpoint `9ee6821`, and the retention files/hunks copied from main. Main was not modified, merged, pushed, restarted, or installed against during this checkpoint.
 
