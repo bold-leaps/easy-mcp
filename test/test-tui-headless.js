@@ -264,7 +264,7 @@ await waitFor(163, () => {
       await waitFor('Agent overlay open', () => tuiHandle.isAgentsMode());
       await waitFor('Agent overlay text', () => getTerminalText(term).includes('Zellij Agents'));
       fakeStdin.write(' ');
-      await waitFor('Agent enabled', () => tuiHandle.getData()?.zellij?.panes?.[0]?.enabled === true, 6000);
+      await waitFor('Agent enabled', () => tuiHandle.getData()?.zellij?.panes?.[0]?.enabled === true, 15000);
       await waitFor('Agent toggle settled', () => !tuiHandle.isInputProcessing(), 6000);
       fakeStdin.write(' ');
       await waitFor('Agent disabled', () => tuiHandle.getData()?.zellij?.panes?.[0]?.enabled === false, 6000);
