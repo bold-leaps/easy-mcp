@@ -11,7 +11,7 @@ from __future__ import annotations
 import errno
 import json
 import os
-import socket
+import stat
 import tempfile
 import time
 import uuid
@@ -21,6 +21,11 @@ from urllib.error import HTTPError
 from urllib.parse import ParseResult
 from urllib.request import Request, urlopen
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
 
 MAX_BYTES = 4096
 MAX_PENDING = 32
@@ -28,7 +33,6 @@ MAX_STATE_BYTES = 256 * 1024
 LOCK_STALE_SECONDS = 5.0
 LOCK_WAIT_SECONDS = 0.025
 LOCK_TIMEOUT_SECONDS = 2.0
-MAX_STALE_RECOVERIES = 3
 
 
 class LockBusy(RuntimeError):
@@ -43,90 +47,56 @@ class SendResult:
 
 
 class _OwnerLock:
+    """Stable inode lock; never unlink a lock file to reclaim ownership.
+
+    POSIX kernel releases flock on process exit, including SIGKILL. A legacy
+    directory lock deliberately fails closed until an offline migration.
+    """
+
     def __init__(self, path: Path, *, now, stale_seconds, wait_seconds, timeout_seconds):
         self.path = path
-        self.now = now
-        self.stale_seconds = stale_seconds
         self.wait_seconds = wait_seconds
         self.timeout_seconds = timeout_seconds
-        self.token = uuid.uuid4().hex
-        self.owner_path = path / "owner.json"
-
-    @staticmethod
-    def _alive(pid: int) -> bool:
-        if pid <= 0:
-            return False
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        except OSError:
-            return False
-        return True
-
-    def _is_stale(self) -> bool:
-        try:
-            owner = json.loads(self.owner_path.read_text(encoding="utf-8"))
-            pid = int(owner.get("pid", 0))
-            acquired = float(owner.get("acquired_at", 0))
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            try:
-                acquired = self.path.stat().st_mtime
-            except OSError:
-                return False
-            pid = 0
-        age = max(0.0, self.now() - acquired)
-        # Never steal a lock from a live local owner merely because it is old.
-        return age > self.stale_seconds and not self._alive(pid)
+        self.fd = None
 
     def acquire(self) -> None:
-        started = self.now()
-        recoveries = 0
-        while self.now() - started <= self.timeout_seconds:
-            try:
-                self.path.mkdir(mode=0o700)
-                owner = {
-                    "token": self.token,
-                    "pid": os.getpid(),
-                    "host": socket.gethostname(),
-                    "acquired_at": self.now(),
-                }
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                fd = os.open(self.owner_path, flags, 0o600)
+        if self.fd is not None:
+            raise LockBusy("lock already held")
+        if fcntl is None or not hasattr(os, "O_NOFOLLOW"):
+            raise LockBusy("safe POSIX file locking unavailable")
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        flags |= getattr(os, "O_CLOEXEC", 0)
+        try:
+            fd = os.open(self.path, flags, 0o600)
+        except OSError as exc:
+            raise LockBusy("cannot open stable outbox lock") from exc
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or info.st_mode & 0o077):
+                raise LockBusy("unsafe outbox lock ownership or permissions")
+            deadline = time.monotonic() + self.timeout_seconds
+            while True:
                 try:
-                    os.write(fd, json.dumps(owner, separators=(",", ":")).encode())
-                finally:
-                    os.close(fd)
-                return
-            except FileExistsError:
-                if recoveries < MAX_STALE_RECOVERIES and self._is_stale():
-                    recoveries += 1
-                    try:
-                        self.owner_path.unlink(missing_ok=True)
-                        self.path.rmdir()
-                    except OSError:
-                        pass
-                    continue
-                time.sleep(self.wait_seconds)
-            except OSError as exc:
-                if exc.errno != errno.EEXIST:
-                    raise
-        raise LockBusy("PiG native telemetry outbox lock is busy")
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    current = self.path.lstat()
+                    if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+                        raise LockBusy("outbox lock inode changed")
+                    self.fd = fd
+                    return
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise LockBusy("PiG native telemetry outbox lock is busy")
+                    time.sleep(min(self.wait_seconds, remaining))
+        finally:
+            if self.fd is None:
+                os.close(fd)
 
     def release(self) -> None:
-        try:
-            owner = json.loads(self.owner_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            return
-        if owner.get("token") != self.token or int(owner.get("pid", -1)) != os.getpid():
-            return
-        try:
-            self.owner_path.unlink()
-            self.path.rmdir()
-        except OSError:
-            pass
+        if self.fd is not None:
+            fd, self.fd = self.fd, None
+            os.close(fd)
 
     def __enter__(self):
         self.acquire()
@@ -150,7 +120,8 @@ class Outbox:
         max_state_bytes=MAX_STATE_BYTES,
     ):
         self.env = os.environ if env is None else env
-        self.root = Path(root if root is not None else self.env.get("PLUGIN_DATA", ""))
+        data_root = root if root is not None else self.env.get("PLUGIN_DATA")
+        self.root = Path(data_root) if data_root else None
         self.token = self.env.get("EASY_MCP_NATIVE_TELEMETRY_TOKEN", "")
         self.pairing = self.env.get("EASY_MCP_NATIVE_PAIRING_CODE", "")
         self.instance = self.env.get("EASY_MCP_NATIVE_INSTANCE_ID", "")
@@ -200,23 +171,31 @@ class Outbox:
         if self.file is None:
             return {"version": 2, "sequence": {}, "pending": []}
         try:
-            state = json.loads(self.file.read_text(encoding="utf-8"))
-            if not isinstance(state, dict) or not isinstance(state.get("pending", []), list):
-                raise ValueError("invalid outbox state")
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            state = {"version": 2, "sequence": {}, "pending": []}
+            with self.file.open("rb") as stream:
+                encoded = stream.read(self.max_state_bytes + 1)
+        except FileNotFoundError:
+            return {"version": 2, "sequence": {}, "pending": []}
+        if len(encoded) > self.max_state_bytes:
+            raise ValueError("outbox state exceeds bounded storage")
+        state = json.loads(encoded)
+        if not isinstance(state, dict) or not isinstance(state.get("pending", []), list) or not isinstance(state.get("sequence", {}), dict):
+            raise ValueError("invalid outbox state")
         state.setdefault("version", 2)
         state.setdefault("sequence", {})
         # Normalize the old PiG format without silently changing event bodies.
         normalized = []
         for item in state.get("pending", []):
             if isinstance(item, str):
-                normalized.append({"body": item, "status": "pending", "event_id": "legacy:" + uuid.uuid5(uuid.NAMESPACE_URL, item).hex})
+                normalized.append({"body": item, "status": "uncertain", "event_id": "legacy:" + uuid.uuid5(uuid.NAMESPACE_URL, item).hex})
             elif isinstance(item, dict) and isinstance(item.get("body"), str):
                 item.setdefault("status", "pending")
                 item.setdefault("event_id", item.get("payload", {}).get("idempotency_key", uuid.uuid4().hex))
                 normalized.append(item)
-        state["pending"] = normalized[-self.max_pending:]
+            else:
+                raise ValueError("invalid pending event")
+        if len(normalized) > self.max_pending:
+            raise ValueError("pending events exceed configured capacity; reconcile before reducing it")
+        state["pending"] = normalized
         return state
 
     def _save(self, state):
@@ -228,9 +207,11 @@ class Outbox:
         fd, temporary = tempfile.mkstemp(prefix="outbox.", suffix=".tmp", dir=self.root, text=False)
         try:
             os.fchmod(fd, 0o600)
-            os.write(fd, encoded)
-            os.fsync(fd)
-            os.close(fd)
+            with os.fdopen(fd, "wb") as stream:
+                fd = None
+                stream.write(encoded)
+                stream.flush()
+                os.fsync(stream.fileno())
             os.replace(temporary, self.file)
             dir_fd = os.open(self.root, os.O_RDONLY)
             try:
@@ -239,10 +220,11 @@ class Outbox:
                 os.close(dir_fd)
             os.chmod(self.file, 0o600)
         finally:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
             try:
                 os.unlink(temporary)
             except FileNotFoundError:
@@ -265,6 +247,68 @@ class Outbox:
                 raise OSError("request rejected")
             return result
 
+    @staticmethod
+    def _intent_error(error):
+        return str(error)[:256] or "registration/reconnect receipt unresolved"
+
+    @staticmethod
+    def _valid_intent(name, intent):
+        if not isinstance(intent, dict) or intent.get("state") not in {"pending", "uncertain"}:
+            return False
+        if not isinstance(intent.get("request_id"), str) or not intent["request_id"]:
+            return False
+        if name == "registration_intent":
+            return isinstance(intent.get("session_id"), str) and bool(intent["session_id"]) and isinstance(intent.get("project_root"), str)
+        if name == "reconnect_intent":
+            return (isinstance(intent.get("previous_instance_id"), str) and bool(intent["previous_instance_id"]) and
+                    isinstance(intent.get("previous_session_id"), str) and bool(intent["previous_session_id"]) and
+                    isinstance(intent.get("previous_epoch"), int) and intent["previous_epoch"] >= 0 and
+                    isinstance(intent.get("session_id"), str) and bool(intent["session_id"]))
+        return False
+
+    def _intent_problem(self, state, name):
+        intent = state.get(name)
+        if intent is None:
+            return None
+        if not self._valid_intent(name, intent):
+            return "malformed"
+        return "unresolved"
+
+    def _mark_intent_uncertain(self, state, name, error):
+        intent = state.get(name) or {"request_id": uuid.uuid4().hex}
+        intent["state"] = "uncertain"
+        intent["error"] = self._intent_error(error)
+        state[name] = intent
+        self._save(state)
+
+    def _registration_intent(self, state, session_id):
+        if self._intent_problem(state, "registration_intent"):
+            raise OSError("registration receipt is unresolved; explicit fresh pairing or reconciliation required")
+        intent = {
+            "request_id": uuid.uuid4().hex,
+            "state": "pending",
+            "session_id": session_id,
+            "project_root": self.env.get("EASY_MCP_NATIVE_PROJECT_ROOT", ""),
+        }
+        state["registration_intent"] = intent
+        self._save(state)
+        return intent
+
+    def _reconnect_intent(self, state, registration, session_id):
+        if self._intent_problem(state, "reconnect_intent"):
+            raise OSError("reconnect receipt is unresolved; explicit reconciliation required")
+        intent = {
+            "request_id": uuid.uuid4().hex,
+            "state": "pending",
+            "previous_instance_id": registration.get("instance_id"),
+            "previous_session_id": registration.get("session_id"),
+            "previous_epoch": registration.get("epoch"),
+            "session_id": session_id,
+        }
+        state["reconnect_intent"] = intent
+        self._save(state)
+        return intent
+
     def _send(self, record, token, *, explicit=False):
         if record.get("status") == "uncertain" and not explicit:
             return SendResult(False, ambiguous=True, error="receipt unresolved")
@@ -280,6 +324,18 @@ class Outbox:
             with urlopen(request, timeout=0.25) as response:
                 if response.status < 200 or response.status >= 300:
                     return SendResult(False, ambiguous=response.status >= 500, error="HTTP " + str(response.status))
+                # A 2xx status alone is not a receipt for this exact event.
+                raw = response.read(32 * 1024 + 1)
+                if len(raw) > 32 * 1024:
+                    return SendResult(False, ambiguous=True, error="oversized receipt")
+                try:
+                    receipt = json.loads(raw)
+                    event = json.loads(record["body"])
+                    keys = ("instance_id", "session_id", "epoch", "sequence", "idempotency_key")
+                    if not isinstance(receipt, dict) or not receipt.get("event_id") or any(receipt.get(key) != event.get(key) for key in keys):
+                        return SendResult(False, ambiguous=True, error="receipt identity mismatch")
+                except (ValueError, TypeError):
+                    return SendResult(False, ambiguous=True, error="invalid receipt")
             return SendResult(True)
         except HTTPError as exc:
             return SendResult(False, ambiguous=exc.code >= 500, error="HTTP " + str(exc.code))
@@ -287,31 +343,52 @@ class Outbox:
             return SendResult(False, ambiguous=True, error=str(exc))
 
     def _registration(self, state, session_id):
+        if self._intent_problem(state, "registration_intent"):
+            raise OSError("registration receipt is unresolved; explicit fresh pairing or reconciliation required")
+        if self._intent_problem(state, "reconnect_intent"):
+            raise OSError("reconnect receipt is unresolved; explicit reconciliation required")
         registration = state.get("registration")
         if not registration and self.token and self.instance and self.epoch is not None:
             registration = {"token": self.token, "instance_id": self.instance, "epoch": self.epoch, "session_id": session_id}
             state["registration"] = registration
         if not registration and self.pairing:
-            registration = self._post("/native-telemetry/v1/register", {"pairing_code": self.pairing, "project_root": self.env.get("EASY_MCP_NATIVE_PROJECT_ROOT", ""), "client_family": "pig", "client_version": self.env.get("EASY_MCP_NATIVE_CLIENT_VERSION", "unknown"), "client_session_id": session_id, "agent_id": self.env.get("EASY_MCP_NATIVE_AGENT_ID")})
-            if not isinstance(registration, dict) or not registration.get("token") or not registration.get("instance_id") or not isinstance(registration.get("epoch"), int) or registration.get("session_id") != session_id:
-                raise OSError("registration rejected")
+            self._registration_intent(state, session_id)
+            try:
+                registration = self._post("/native-telemetry/v1/register", {"pairing_code": self.pairing, "project_root": self.env.get("EASY_MCP_NATIVE_PROJECT_ROOT", ""), "client_family": "pig", "client_version": self.env.get("EASY_MCP_NATIVE_CLIENT_VERSION", "unknown"), "client_session_id": session_id, "agent_id": self.env.get("EASY_MCP_NATIVE_AGENT_ID")})
+                if not isinstance(registration, dict) or not registration.get("token") or not registration.get("instance_id") or not isinstance(registration.get("epoch"), int) or registration.get("session_id") != session_id:
+                    raise OSError("registration receipt is malformed")
+            except Exception as error:
+                self._mark_intent_uncertain(state, "registration_intent", error)
+                raise OSError("registration receipt is unresolved") from error
             state["registration"] = registration
+            state.pop("registration_intent", None)
+            self._save(state)
         if not registration:
             return None
         if registration.get("session_id") != session_id:
-            updated = self._post("/native-telemetry/v1/reconnect", {"previous_session_id": registration.get("session_id"), "session_id": session_id}, registration["token"])
-            if not isinstance(updated, dict) or updated.get("session_id") != session_id or not isinstance(updated.get("epoch"), int) or updated.get("instance_id") != registration.get("instance_id"):
-                raise OSError("reconnect rejected")
-            # Events from the old scope are never sent under the new epoch.
+            self._reconnect_intent(state, registration, session_id)
+            try:
+                updated = self._post("/native-telemetry/v1/reconnect", {"previous_session_id": registration.get("session_id"), "session_id": session_id}, registration["token"])
+                if not isinstance(updated, dict) or updated.get("session_id") != session_id or not isinstance(updated.get("epoch"), int) or updated.get("instance_id") != registration.get("instance_id"):
+                    raise OSError("reconnect receipt is malformed")
+                if updated["epoch"] <= registration["epoch"]:
+                    raise OSError("reconnect receipt did not advance epoch")
+            except Exception as error:
+                self._mark_intent_uncertain(state, "reconnect_intent", error)
+                raise OSError("reconnect receipt is unresolved") from error
+            # A confirmed epoch transition fences old events. Keep only a
+            # count; never reassign their sequence or identity to the new epoch.
+            state["stale_fenced"] = int(state.get("stale_fenced", 0)) + len(state["pending"])
             state["pending"] = []
+            state["sequence"] = {}
             state["registration"] = dict(registration, session_id=session_id, epoch=updated["epoch"])
+            state.pop("reconnect_intent", None)
             registration = state["registration"]
+            self._save(state)
         return registration
 
     def _flush(self, state, registration, *, explicit_event_id=None):
         for record in list(state["pending"]):
-            if record.get("status") == "rejected":
-                continue
             try:
                 payload = record.get("payload") or json.loads(record["body"])
                 record_scope = ":".join(str(payload[key]) for key in ("instance_id", "session_id", "epoch"))
@@ -322,19 +399,25 @@ class Outbox:
                 # retained only as an audit count, never delivered in the new scope.
                 state["pending"].remove(record)
                 state["stale_fenced"] = int(state.get("stale_fenced", 0)) + 1
+                self._save(state)
                 continue
+            if record.get("status") == "rejected":
+                break
             if record.get("status") == "uncertain" and record.get("event_id") != explicit_event_id:
-                continue
-            result = self._send(record, registration["token"], explicit=record.get("event_id") == explicit_event_id)
+                break
+            # Persist intent BEFORE the external side effect. A crash or
+            # lost response leaves the exact event uncertain, not reusable.
+            record["status"] = "uncertain"
+            record.pop("error", None)
+            self._save(state)
+            result = self._send(record, registration["token"], explicit=True)
             if result.accepted:
                 state["pending"].remove(record)
-            elif result.ambiguous:
-                record["status"] = "uncertain"
-                record["error"] = result.error
-                break
+                self._save(state)
             else:
-                record["status"] = "rejected"
-                record["error"] = result.error
+                record["status"] = "uncertain" if result.ambiguous else "rejected"
+                record["error"] = str(result.error)[:256]
+                self._save(state)
                 break
 
     def emit(self, event_name, ctx, readiness=None):
@@ -364,10 +447,11 @@ class Outbox:
                     return {"sent": False, "outbox_full": True}
                 state.setdefault("sequence", {})[scope] = sequence
                 state["pending"].append({"event_id": payload["idempotency_key"], "body": body, "payload": payload, "status": "pending"})
-                self._flush(state, registration)
                 self._save(state)
+                self._flush(state, registration)
                 uncertain = any(item.get("status") == "uncertain" for item in state["pending"])
-                return {"sent": not state["pending"], "pending": len(state["pending"]), "receipt_unknown": uncertain}
+                rejected = any(item.get("status") == "rejected" for item in state["pending"])
+                return {"sent": not state["pending"], "pending": len(state["pending"]), "receipt_unknown": uncertain, "delivery_rejected": rejected}
         except LockBusy:
             return {"sent": False, "lock_timeout": True}
         except (OSError, ValueError, KeyError, TypeError):
@@ -385,18 +469,24 @@ class Outbox:
         try:
             with self._lock():
                 state = self._load()
-                record = next((item for item in state["pending"] if item.get("event_id") == event_id), None)
-                if record is None:
+                if self._intent_problem(state, "registration_intent") or self._intent_problem(state, "reconnect_intent"):
+                    return False
+                # Reconcile only the uncertain head of the current epoch.
+                # Never skip a rejected or unresolved sequence.
+                record = state["pending"][0] if state["pending"] else None
+                registration = state.get("registration")
+                if not record or record.get("event_id") != event_id or record.get("status") != "uncertain" or not registration:
+                    return False
+                payload = json.loads(record["body"])
+                if self._scope(payload) != self._scope(registration):
                     return False
                 if delivered is True:
                     state["pending"].remove(record)
                     self._save(state)
                     return True
-                registration = state.get("registration")
-                if not registration:
+                if not explicit:
                     return False
-                self._flush(state, registration, explicit_event_id=event_id if explicit else None)
-                self._save(state)
+                self._flush(state, registration, explicit_event_id=event_id)
                 return not any(item.get("event_id") == event_id for item in state["pending"])
         except (LockBusy, OSError, ValueError, KeyError, TypeError):
             return False

@@ -22,7 +22,7 @@ def main():
 
     def handler(event_name, _event, ctx):
         readiness = None
-        if event_name in {"turn_end", "agent_end", "agent_settled"}:
+        if event_name in {"agent_end", "agent_settled"}:
             try: readiness = "ready" if ctx.is_idle() else "not_ready"
             except Exception: readiness = "unknown"
         outbox.emit(event_name, ctx, readiness)

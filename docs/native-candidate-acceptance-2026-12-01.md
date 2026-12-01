@@ -44,3 +44,14 @@ This is a review candidate, not an activation instruction. Before adopting it, p
 ## Remaining limitations
 
 No live hardware Zellij binding was established here; if process lifetime continuity is unavailable, the native state must remain unbound. Retention is included in this candidate, but native status/readiness still must not be treated as an input-authority grant. The PiG adapter still requires a human-configured loopback endpoint and credentials; no installation, pairing, or live activation was performed.
+
+## Supervisor follow-up — 2026-12-01 13:06 UTC
+
+Candidate committed base `d8b520be5049b8eb75ccf378753b8355051991c2` plus uncommitted supervisor edits in `integrations/pig-native-telemetry/{main.py,outbox.py,test_outbox.py}`. These edits supersede the earlier positive review of receipt-loss handling: the initial integrated implementation could send a later sequence past an unresolved head, did not persist the send intent before transport, and accepted status-only HTTP success. The revised implementation persists intent, validates receipts against event identity, blocks unresolved/rejected head sequences and refuses corrupt state. No live adapter or server was modified.
+
+Ken independently reported the following offline tests on the revised candidate:
+
+- Task `c7bc7b59-f735-4c43-802d-26c65f9b15ff`: `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v integrations/pig-native-telemetry/test_outbox.py` — 10 passed, 0 failed.
+- Task `045f89bd-ef8b-4178-9a07-b3e6fbe9cb02`: full sequential Node suite with existing `NODE_PATH` and `PYTHONDONTWRITEBYTECODE=1` — 209 passed, 0 failed, 0 skipped, 0 cancelled. Expected negative-fixture unsafe-source diagnostic did not fail its test.
+
+These are worker-reported results, corroborated by accepted structured result records; not supervisor-executed full-suite results. Release acceptance remains blocked on focused review of competing stale-lock reclamation and ambiguous registration/reconnect recovery. Main has advanced separately to `1676febc` (TUI refresh fix), which is not yet incorporated into this candidate. Reconcile main and candidate changes and rerun tests before any authorized release or activation.

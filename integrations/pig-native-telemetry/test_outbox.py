@@ -65,9 +65,9 @@ class TestOutbox(unittest.TestCase):
             state = json.loads(Path(directory, "outbox.json").read_text())
             event_id = state["pending"][0]["event_id"]
             outbox.emit("turn_end", Context("session"))
-            self.assertEqual([call[0] for call in server.calls], [event_id, "instance:session:7:2"])
+            self.assertEqual([call[0] for call in server.calls], [event_id])
             self.assertTrue(outbox.retry_uncertain(event_id))
-            self.assertEqual([call[0] for call in server.calls].count(event_id), 2)
+            self.assertEqual([call[0] for call in server.calls], [event_id, event_id, "instance:session:7:2"])
             self.assertEqual(json.loads(Path(directory, "outbox.json").read_text())["pending"], [])
 
     def test_reconnect_fences_old_epoch_and_restarts_sequence_scope(self):
@@ -85,22 +85,66 @@ class TestOutbox(unittest.TestCase):
 
     def test_lock_is_owner_only_and_dead_owner_is_recoverable(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            first = _OwnerLock(root / "outbox.lock", now=time.time, stale_seconds=0.01, wait_seconds=0.001, timeout_seconds=0.02)
+            lock = Path(directory) / "outbox.lock"
+            def owner():
+                return _OwnerLock(lock, now=time.time, stale_seconds=0.01,
+                                  wait_seconds=0.001, timeout_seconds=0.1)
+            first, second = owner(), owner()
             first.acquire()
-            second = _OwnerLock(root / "outbox.lock", now=time.time, stale_seconds=0.01, wait_seconds=0.001, timeout_seconds=0.02)
+            inode = lock.stat().st_ino
             second.release()
-            self.assertTrue((root / "outbox.lock").exists())
             with self.assertRaises(LockBusy):
                 second.acquire()
             first.release()
+            self.assertEqual(lock.stat().st_ino, inode)
+            script = """
+import sys, time
+sys.path.insert(0, sys.argv[2])
+from outbox import _OwnerLock
+from pathlib import Path
+lock = _OwnerLock(Path(sys.argv[1]), now=time.time, stale_seconds=0.01,
+                  wait_seconds=0.001, timeout_seconds=0.1)
+lock.acquire()
+print('locked', flush=True)
+time.sleep(30)
+"""
+            child = subprocess.Popen([sys.executable, "-c", script, str(lock),
+                                      str(Path(__file__).parent)], stdout=subprocess.PIPE,
+                                     text=True)
+            try:
+                self.assertEqual(child.stdout.readline().strip(), "locked")
+                with self.assertRaises(LockBusy):
+                    second.acquire()
+            finally:
+                child.kill()
+                child.wait(timeout=5)
+                child.stdout.close()
+            second.acquire()
+            second.release()
+            self.assertEqual(lock.stat().st_ino, inode)
+
+    def test_legacy_directory_lock_and_symlink_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
             lock = root / "outbox.lock"
             lock.mkdir()
-            (lock / "owner.json").write_text(json.dumps({"token": "dead", "pid": 99999999, "acquired_at": time.time() - 10}))
-            recovered = _OwnerLock(lock, now=time.time, stale_seconds=0.01, wait_seconds=0.001, timeout_seconds=0.1)
-            recovered.acquire()
-            recovered.release()
-            self.assertFalse(lock.exists())
+            marker = lock / "owner.json"
+            marker.write_text("legacy owner")
+            def owner():
+                return _OwnerLock(lock, now=time.time, stale_seconds=0.01,
+                                  wait_seconds=0.001, timeout_seconds=0.1)
+            with self.assertRaises(LockBusy):
+                owner().acquire()
+            self.assertEqual(marker.read_text(), "legacy owner")
+            marker.unlink()
+            lock.rmdir()
+            target = root / "target"
+            target.write_text("untouched")
+            lock.symlink_to(target)
+            with self.assertRaises(LockBusy):
+                owner().acquire()
+            self.assertEqual(target.read_text(), "untouched")
+
 
     def test_simultaneous_python_subprocesses_preserve_unique_sequences(self):
         received = []
@@ -108,9 +152,14 @@ class TestOutbox(unittest.TestCase):
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 size = int(self.headers["Content-Length"])
-                received.append(json.loads(self.rfile.read(size)))
+                payload = json.loads(self.rfile.read(size))
+                received.append(payload)
+                receipt = json.dumps({**payload, "event_id": "receipt-" + str(payload["sequence"])}).encode()
                 self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(receipt)))
                 self.end_headers()
+                self.wfile.write(receipt)
 
             def log_message(self, *_args):
                 pass
@@ -175,6 +224,175 @@ for _ in range(8):
             result = outbox.emit("turn_end", Context("session"))
             self.assertTrue(result["outbox_full"])
             self.assertEqual(len(json.loads(Path(directory, "outbox.json").read_text())["pending"]), 1)
+
+
+    def test_definite_rejection_blocks_later_sequences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+            def sender(_kind, _route, body, _token):
+                calls.append(json.loads(body)["sequence"])
+                return SendResult(False, ambiguous=False, error="HTTP 400")
+            outbox = Outbox(directory, env=self.env(directory), sender=sender)
+            self.assertTrue(outbox.emit("turn_start", Context("session"))["delivery_rejected"])
+            self.assertTrue(outbox.emit("turn_end", Context("session"))["delivery_rejected"])
+            self.assertEqual(calls, [1])
+            state = json.loads(Path(directory, "outbox.json").read_text())
+            self.assertEqual([item["status"] for item in state["pending"]], ["rejected", "pending"])
+            self.assertFalse(outbox.retry_uncertain(state["pending"][0]["event_id"]))
+
+    def test_crash_before_receipt_leaves_durable_uncertain_head(self):
+        class SimulatedCrash(BaseException):
+            pass
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+            def crash(_kind, _route, body, _token):
+                calls.append(json.loads(body)["sequence"])
+                state = json.loads(Path(directory, "outbox.json").read_text())
+                self.assertEqual(state["pending"][0]["status"], "uncertain")
+                raise SimulatedCrash()
+            outbox = Outbox(directory, env=self.env(directory), sender=crash)
+            with self.assertRaises(SimulatedCrash):
+                outbox.emit("turn_start", Context("session"))
+            recovered = Outbox(directory, env=self.env(directory), sender=lambda *args: calls.append("unexpected") or SendResult(True))
+            self.assertTrue(recovered.emit("turn_end", Context("session"))["receipt_unknown"])
+            self.assertEqual(calls, [1])
+            state = json.loads(Path(directory, "outbox.json").read_text())
+            self.assertEqual([item["payload"]["sequence"] for item in state["pending"]], [1, 2])
+
+    def test_corrupt_state_does_not_restart_sequence_allocation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory, "outbox.json")
+            state_path.write_text("{broken")
+            calls = []
+            outbox = Outbox(directory, env=self.env(directory), sender=lambda *args: calls.append(args) or SendResult(True))
+            self.assertTrue(outbox.emit("turn_start", Context("session"))["delivery_failed"])
+            self.assertEqual(calls, [])
+            self.assertEqual(state_path.read_text(), "{broken")
+
+    def test_unconfigured_plugin_data_never_creates_outbox(self):
+        env = self.env("unused")
+        del env["PLUGIN_DATA"]
+        outbox = Outbox(env=env, sender=lambda *_: SendResult(True))
+        self.assertIsNone(outbox.file)
+        self.assertEqual(outbox.emit("turn_start", Context("session")), {"sent": False, "opted_in": False})
+
+    def test_registration_lost_response_is_durable_and_not_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+            env = self.env(directory)
+            del env["EASY_MCP_NATIVE_TELEMETRY_TOKEN"]
+            del env["EASY_MCP_NATIVE_INSTANCE_ID"]
+            del env["EASY_MCP_NATIVE_EPOCH"]
+            env["EASY_MCP_NATIVE_PAIRING_CODE"] = "one-use-pairing"
+
+            def lost_registration(kind, route, _body, _token):
+                calls.append((kind, route))
+                raise OSError("connection closed after server accepted registration")
+
+            outbox = Outbox(directory, env=env, sender=lost_registration)
+            self.assertTrue(outbox.emit("turn_start", Context("session"))["delivery_failed"])
+            state = json.loads(Path(directory, "outbox.json").read_text())
+            self.assertEqual(state["registration_intent"]["state"], "uncertain")
+            recovered = Outbox(directory, env=env, sender=lambda *args: calls.append(args) or {"token": "must-not-use"})
+            self.assertTrue(recovered.emit("turn_end", Context("session"))["delivery_failed"])
+            self.assertEqual(len(calls), 1)
+
+    def test_malformed_registration_receipt_blocks_pairing_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+            env = self.env(directory)
+            for key in ("EASY_MCP_NATIVE_TELEMETRY_TOKEN", "EASY_MCP_NATIVE_INSTANCE_ID", "EASY_MCP_NATIVE_EPOCH"):
+                del env[key]
+            env["EASY_MCP_NATIVE_PAIRING_CODE"] = "one-use-pairing"
+
+            def malformed(kind, route, _body, _token):
+                calls.append(route)
+                return {"session_id": "session", "epoch": 1}
+
+            outbox = Outbox(directory, env=env, sender=malformed)
+            self.assertTrue(outbox.emit("turn_start", Context("session"))["delivery_failed"])
+            self.assertEqual(json.loads(Path(directory, "outbox.json").read_text())["registration_intent"]["state"], "uncertain")
+            self.assertTrue(outbox.emit("turn_end", Context("session"))["delivery_failed"])
+            self.assertEqual(calls, ["/native-telemetry/v1/register"])
+
+    def test_reconnect_lost_response_blocks_event_send_and_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+            env = self.env(directory)
+
+            def lost_reconnect(kind, route, _body, _token):
+                calls.append(route)
+                if route.endswith("/events"):
+                    return SendResult(True)
+                raise OSError("connection closed after server advanced epoch")
+
+            outbox = Outbox(directory, env=env, sender=lost_reconnect)
+            self.assertTrue(outbox.emit("turn_start", Context("old"))["sent"])
+            self.assertTrue(outbox.emit("turn_end", Context("new"))["delivery_failed"])
+            state = json.loads(Path(directory, "outbox.json").read_text())
+            self.assertEqual(state["reconnect_intent"]["state"], "uncertain")
+            self.assertTrue(outbox.emit("agent_end", Context("new"))["delivery_failed"])
+            self.assertEqual(calls, ["/native-telemetry/v1/events", "/native-telemetry/v1/reconnect"])
+
+    def test_unresolved_reconnect_intent_blocks_reconcile_without_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+
+            def lost_reconnect(kind, route, _body, _token):
+                calls.append(route)
+                if route.endswith("/events"):
+                    return SendResult(False, ambiguous=True, error="receipt lost")
+                raise OSError("connection closed after server advanced epoch")
+
+            outbox = Outbox(directory, env=self.env(directory), sender=lost_reconnect)
+            outbox.emit("turn_start", Context("old"))
+            state_path = Path(directory, "outbox.json")
+            event_id = json.loads(state_path.read_text())["pending"][0]["event_id"]
+            outbox.emit("turn_end", Context("new"))
+            before = state_path.read_bytes()
+            calls_before = list(calls)
+            self.assertFalse(outbox.retry_uncertain(event_id))
+            self.assertFalse(outbox.reconcile(event_id, True))
+            self.assertEqual(calls, calls_before)
+            self.assertEqual(state_path.read_bytes(), before)
+
+    def test_malformed_intents_fail_closed_without_reconcile_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outbox = Outbox(directory, env=self.env(directory), sender=lambda *args: (_ for _ in ()).throw(AssertionError("network send")))
+            state_path = Path(directory, "outbox.json")
+            state_path.write_text(json.dumps({
+                "version": 2,
+                "sequence": {"instance:session:7": 1},
+                "pending": [{"event_id": "event-1", "status": "uncertain", "body": json.dumps({"instance_id": "instance", "session_id": "session", "epoch": 7})}],
+                "registration": {"token": "token", "instance_id": "instance", "session_id": "session", "epoch": 7},
+                "reconnect_intent": {"state": "uncertain", "request_id": "missing-session"},
+            }))
+            before = state_path.read_bytes()
+            self.assertFalse(outbox.retry_uncertain("event-1"))
+            self.assertFalse(outbox.reconcile("event-1", True))
+            self.assertEqual(state_path.read_bytes(), before)
+
+    def test_crash_before_registration_receipt_leaves_pending_intent(self):
+        class SimulatedCrash(BaseException):
+            pass
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = self.env(directory)
+            for key in ("EASY_MCP_NATIVE_TELEMETRY_TOKEN", "EASY_MCP_NATIVE_INSTANCE_ID", "EASY_MCP_NATIVE_EPOCH"):
+                del env[key]
+            env["EASY_MCP_NATIVE_PAIRING_CODE"] = "one-use-pairing"
+
+            def crash(*_args):
+                raise SimulatedCrash()
+
+            with self.assertRaises(SimulatedCrash):
+                Outbox(directory, env=env, sender=crash).emit("turn_start", Context("session"))
+            state = json.loads(Path(directory, "outbox.json").read_text())
+            self.assertEqual(state["registration_intent"]["state"], "pending")
+            calls = []
+            recovered = Outbox(directory, env=env, sender=lambda *args: calls.append(args) or {"token": "must-not-use"})
+            self.assertTrue(recovered.emit("turn_end", Context("session"))["delivery_failed"])
+            self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
