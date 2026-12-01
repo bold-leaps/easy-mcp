@@ -141,3 +141,25 @@ test('every credential operation fails closed after verified target replacement'
     () => server.snapshot(registration.token)
   ]) assert.throws(operation, /invalid|revoked/);
 });
+
+test('durable registry reconciles credentials after restart and requires explicit re-pairing', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-native-durable-'));
+  const file = path.join(root, 'registry.json');
+  try {
+    const first = new (require('../lib/native-telemetry').NativeTelemetryServer)({ file });
+    const pairing = first.createPairing({ projectRoot: root, workspaceGeneration: 7, clientFamily: 'pig' });
+    const registration = first.register({ pairingCode: pairing.pairing_code, projectRoot: root, workspaceGeneration: 7, clientFamily: 'pig', clientSessionId: 'pig-session-1' });
+    first.append(registration.token, { protocol_version: 'native-telemetry-v1', event_type: 'pig.session_start', instance_id: registration.instance_id, session_id: registration.session_id, epoch: registration.epoch, sequence: 1, fields: { execution: 'unknown', source: 'pig-extension' } });
+    const restarted = new (require('../lib/native-telemetry').NativeTelemetryServer)({ file });
+    assert.throws(() => restarted.snapshot(registration.token), /invalid or revoked/);
+    assert.throws(() => restarted.register({ pairingCode: pairing.pairing_code, projectRoot: root, workspaceGeneration: 7, clientFamily: 'pig', clientSessionId: 'pig-session-2' }), /invalid|revoked/);
+    const freshPairing = restarted.createPairing({ projectRoot: root, workspaceGeneration: 7, clientFamily: 'pig' });
+    const fresh = restarted.register({ pairingCode: freshPairing.pairing_code, projectRoot: root, workspaceGeneration: 7, clientFamily: 'pig', clientSessionId: 'pig-session-3' });
+    assert.ok(fresh.token);
+    const durable = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.ok(durable.audit.some(item => item.type === 'server_restart_reconciliation'));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

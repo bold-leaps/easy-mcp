@@ -71,6 +71,7 @@ const { NativeTelemetryServer } = require('./lib/native-telemetry');
 const { handleNativeTelemetry } = require('./lib/native-telemetry-http');
 const { createGoalController } = require('./lib/native-goals');
 const browserWorker = require('./lib/browser-worker-inbox');
+const { storageRoot } = require('./lib/persistent-store');
 
 let VERSION = '2.3.1';
 try {
@@ -78,7 +79,7 @@ try {
 } catch {}
 
 const ZELLIJ = createZellijController();
-const nativeTelemetry = new NativeTelemetryServer();
+const nativeTelemetry = new NativeTelemetryServer({ file: path.join(storageRoot(), 'native-telemetry', 'registry.json') });
 state.nativeGoalController = createGoalController({ enabled: false });
 state.nativeTelemetryWorkspaceGeneration = 1;
 function localSocket(req) {
