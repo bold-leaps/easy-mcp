@@ -8,6 +8,9 @@ const path = require('path');
 const { SupervisorPlanStore } = require('../lib/supervisor-plan-store');
 const { SupervisorService, formatSupervisorStatus } = require('../lib/supervisor-service');
 const { LedgerError } = require('../lib/supervisor-ledger');
+const { SupervisorLedgerStore } = require('../lib/supervisor-ledger-store');
+const { SupervisorLeaseStore } = require('../lib/supervisor-lease-store');
+const { SupervisorReconciliationDriver } = require('../lib/supervisor-reconciliation');
 const { runStatus } = require('../lib/supervisor-cli');
 
 const scope = { installation_id: 'install-1', workspace_id: '/project', supervisor_scope: 'supervisor-1' };
@@ -28,10 +31,11 @@ test('service blocks a prepared intent when the current projection no longer mak
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-stale-prepared-')); const store = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') });
   try {
     store.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [{ id: 'item-1', objective_id: 'objective-1', text: 'objective', state: 'pending', depends_on: [], acceptance_scope: 'acceptance', criteria_revision: 1, priority: 1 }] });
-    const driver = { status: () => ({ unresolved: [] }), cycle: () => { throw new Error('must not dispatch'); }, ledger: { unresolved: () => [{ transport_state: 'prepared', work_item_id: 'item-1' }] } };
-    const service = new SupervisorService({ planStore: store, reconciliationDriver: driver, enabled: true, backlogProjector: input => ({ state: 'actionable', items: input.items.map(item => ({ id: item.id, state: 'blocked' })), eligible: [] }), inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: '/project', items: [{ ...itemFor('item-1'), scope }], attempts: [], policy_revision: 0, scope }) });
+    const ledger = { unresolved: () => [{ transport_state: 'prepared', work_item_id: 'item-1', scope, attempt_id: 'old', idempotency_key: 'old' }], read: () => ({ revision: 0 }), transition: () => ({ state: { revision: 1 } }) };
+    const driver = { status: () => ({ unresolved: [] }), cycle: () => ({ state: 'completed', decisions: [] }), ledger };
+    const service = new SupervisorService({ planStore: store, assignmentLedger: ledger, reconciliationDriver: driver, enabled: true, backlogProjector: input => ({ state: 'actionable', items: input.items.map(item => ({ id: item.id, state: 'blocked' })), eligible: [] }), inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: '/project', items: [{ ...itemFor('item-1'), scope }], attempts: [], policy_revision: 0, scope }) });
     const result = await service.cycle();
-    assert.equal(result.reconciliation_cycle.reason, 'prepared_intent_no_longer_eligible');
+    assert.equal(result.quarantined[0].state, 'quarantined');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -44,6 +48,29 @@ test('service rejects duplicate projection and selection identities before cycli
     assert.equal((await duplicateProjection.status()).reason, 'duplicate_projection_identity');
     const item = itemFor('item-1'); const duplicateSelection = new SupervisorService({ planStore: store, backlogProjector: input => ({ state: 'actionable', items: [item], eligible: [item] }), selection: input => [input.eligible[0], input.eligible[0]], inventoryAdapter });
     assert.equal((await duplicateSelection.status()).reason, 'duplicate_selection_identity');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('enabled cycle prepares selected assignments only for dispatchable verified targets', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-assignment-composition-')); const plan = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') }); const ledger = new SupervisorLedgerStore({ scope, file: path.join(root, 'ledger.json') }); const lease = new SupervisorLeaseStore({ scope, file: path.join(root, 'lease.json') });
+  try {
+    plan.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [{ id: 'item-1', objective_id: 'objective-1', text: 'objective', state: 'pending', depends_on: [], acceptance_scope: 'acceptance', criteria_revision: 1, priority: 1 }] });
+    const binding = { principal_id: 'agent', agent_instance_id: 'instance', session_id: 'session', session_generation: 1 };
+    const item = { ...itemFor('item-1'), target_binding: binding, input_readiness: 'ready', target_grant: true };
+    const driver = new SupervisorReconciliationDriver({ ledger, lease, owner_id: 'supervisor-1', dispatch_enabled: true });
+    const service = new SupervisorService({ planStore: plan, assignmentLedger: ledger, reconciliationDriver: driver, enabled: true, backlogProjector: input => ({ state: 'actionable', items: [item], eligible: [item] }), inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: '/project', items: [item], attempts: [], policy_revision: 0, scope }) });
+    const result = await service.cycle({ dispatch: ({ intent }) => ({ receipt_id: `receipt-${intent.attempt_id}`, reservation_id: intent.dispatch_reservation.reservation_id, owner_id: intent.dispatch_reservation.owner_id, attempt_id: intent.attempt_id, fence_generation: intent.dispatch_reservation.fence_generation }) });
+    assert.equal(result.prepared[0].state, 'prepared'); assert.equal(result.reconciliation_cycle.decisions[0].state, 'submitted'); assert.equal(ledger.all()[0].idempotency_key, 'assignment:0:item-1:attempt:0:item-1');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('blocked and observe projections never invoke reconciliation', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-dispatch-guard-')); const plan = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') });
+  try {
+    plan.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [{ id: 'item-1', objective_id: 'objective-1', text: 'objective', state: 'pending', depends_on: [], acceptance_scope: 'acceptance', criteria_revision: 1, priority: 1 }] });
+    let calls = 0; const driver = { status: () => ({}), cycle: () => { calls += 1; throw new Error('must not reconcile'); } };
+    const service = new SupervisorService({ planStore: plan, reconciliationDriver: driver, enabled: true, backlogProjector: input => ({ state: 'blocked', items: input.items, eligible: [] }), inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: '/project', items: [{ ...itemFor('item-1'), scope }], attempts: [], policy_revision: 0, scope }) });
+    const result = await service.cycle(); assert.equal(result.reconciliation_cycle.reason, 'status_not_dispatchable'); assert.equal(calls, 0);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

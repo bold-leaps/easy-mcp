@@ -155,4 +155,6 @@ test('dispatch reservation is CAS-bound to the attempt and fence receipt', () =>
   errorCode(() => updateTransport(reserved.state, { ...base, transport_state: 'submitted', receipt: { receipt_id: 'receipt-1', attempt_id: 'attempt-1', fence_generation: 2 }, expected_revision: 3 }), 'RECEIPT_FENCE_MISMATCH');
   const submitted = updateTransport(reserved.state, { ...base, transport_state: 'submitted', receipt: { receipt_id: 'receipt-1', attempt_id: 'attempt-1', reservation_id: 'reservation-1', owner_id: 'supervisor-1', fence_generation: 3 }, expected_revision: 3 });
   assert.equal(submitted.intent.dispatch_reservation.reservation_id, 'reservation-1');
+  const refused = updateTransport(reserved.state, { ...base, transport_state: 'refused', reason: 'stale prepared intent', expected_revision: 3 });
+  assert.equal(refused.intent.dispatch_reservation, undefined);
 });

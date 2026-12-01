@@ -67,15 +67,15 @@ test('zellij: remembered enablement requires exact session and pane identity', (
   identityList[1].process_identity = { family: 'codex', pid: 4242, start_time_ticks: 100, source: 'fixture_process' };
   const identityPanes = JSON.stringify(identityList);
   const original = make('session-a', identityPanes);
-  const grants = original.rememberedAgentGrants(['tab:1/pane:1']);
+  const grants = original.rememberedAgentGrants(['tab:1/pane:1'], '/workspace/a');
   assert.strictEqual(grants.length, 1);
-  assert.deepStrictEqual(original.restoreRememberedAgents(grants).enabledAgents, ['tab:1/pane:1']);
-  assert.deepStrictEqual(make('session-b', identityPanes).restoreRememberedAgents(grants).enabledAgents, []);
+  assert.deepStrictEqual(original.restoreRememberedAgents(grants, '/workspace/a').enabledAgents, ['tab:1/pane:1']);
+  assert.deepStrictEqual(make('session-b', identityPanes).restoreRememberedAgents(grants, '/workspace/a').enabledAgents, []);
   const renamed = identityPanes.replace('"title":"Codex"', '"title":"replacement"');
-  assert.deepStrictEqual(make('session-a', renamed).restoreRememberedAgents(grants).enabledAgents, ['tab:1/pane:1']);
+  assert.deepStrictEqual(make('session-a', renamed).restoreRememberedAgents(grants, '/workspace/a').enabledAgents, ['tab:1/pane:1']);
   const pidReuse = identityPanes.replace('"start_time_ticks":100', '"start_time_ticks":101');
-  assert.deepStrictEqual(make('session-a', pidReuse).restoreRememberedAgents(grants).enabledAgents, []);
-  assert.deepStrictEqual(make('session-a', '[]').restoreRememberedAgents(grants).enabledAgents, []);
+  assert.deepStrictEqual(make('session-a', pidReuse).restoreRememberedAgents(grants, '/workspace/a').enabledAgents, []);
+  assert.deepStrictEqual(make('session-a', '[]').restoreRememberedAgents(grants, '/workspace/a').enabledAgents, []);
   assert.deepStrictEqual(original.rememberedAgentGrants([]), []);
 });
 
@@ -88,7 +88,7 @@ test('zellij: missing stable process identity remains pending instead of restori
   const legacy = [{ workspace: '/workspace/a', session_id: 'session-a', agent_id: 'tab:1/pane:1', pane_identity: 'old' }];
   const result = controller.restoreRememberedAgents(legacy, '/workspace/a');
   assert.deepStrictEqual(result.enabledAgents, []);
-  assert.equal(result.details[0].state, 'pending_stable_identity');
+  assert.equal(result.details[0].state, 'unsupported_identity');
 });
 
 test('zellij: sends file-backed instructions and reads scrollback', async () => {
