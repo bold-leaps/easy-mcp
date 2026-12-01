@@ -6,7 +6,7 @@ on:
       source_sha:
         description: 'Reviewed source SHA to package'
         required: true
-        default: '0fc25d729c2d52190532d1dcacc1ad40ece92fdc'
+        default: 'a0da47f3da5f95c132200aad5082c538bbf4fcf7'
         type: string
 
 permissions:
