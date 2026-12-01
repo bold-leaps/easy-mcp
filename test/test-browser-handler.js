@@ -29,6 +29,9 @@ test('popup mutation cannot omit scope to reach another conversation', async () 
   assert.equal(rejected.ok, false);
   const accepted = await harness.invoke({ type: 'queue_state', tabId: 7, conversationKey: 'normal:https://chatgpt.com:conversation:abc', bindingId: 'one', bindingRevision: 1, queueId: 'q-one', revision: 1, action: 'pause' }, harness.popup);
   assert.equal(accepted.ok, true);
+  const stale = await harness.invoke({ type: 'queue_state', tabId: 7, conversationKey: 'normal:https://chatgpt.com:conversation:abc', bindingId: 'one', bindingRevision: 1, queueId: 'q-one', revision: 1, action: 'resume' }, harness.popup);
+  assert.equal(stale.ok, false);
+  assert.match(stale.error, /revision|paused/);
 });
 
 test('control-only mock preparation uses the authoritative queue and holds the lease for review', async () => {

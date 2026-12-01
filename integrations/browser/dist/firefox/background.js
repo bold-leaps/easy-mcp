@@ -63,12 +63,12 @@ async function handleMessage(message, sender) {
   if (message.type === 'open_control_center') { if (page !== 'popup' && page !== 'control') throw new Error('Control center request must originate in an extension page'); return openControlCenter(); }
   if (message.type === 'control_snapshot') { if (page !== 'control') throw new Error('Global snapshot is control-center only'); return coordinator.snapshot(); }
   const popupScope = page === 'popup';
-  if (message.type === 'queue_edit') { await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision); }
-  if (message.type === 'queue_manual') { await requireBindingRevision(message, popupScope); const result = await coordinator.addManual(message.bindingId, message.text); await updateBadge(); return result; }
-  if (message.type === 'queue_state') { await requireBindingRevision(message, popupScope); const result = await coordinator.setState(message.queueId, message.action); await updateBadge(); return result; }
-  if (message.type === 'queue_handled') { await requireBindingRevision(message, popupScope); const result = await coordinator.markHandled(message.queueId, message.revision); await updateBadge(); return result; }
-  if (message.type === 'queue_archive') { await requireBindingRevision(message, popupScope); const result = await coordinator.archive(message.queueId, message.revision); await updateBadge(); return result; }
-  if (message.type === 'queue_reorder') { await requireBindingRevision(message, popupScope); return coordinator.reorder(message.queueId, message.direction); }
+  if (message.type === 'queue_edit') { const binding = await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision, binding.binding_id, binding.revision); }
+  if (message.type === 'queue_manual') { const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.addManual(message.bindingId, message.text, binding.revision); await updateBadge(); return result; }
+  if (message.type === 'queue_state') { const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.setState(message.queueId, message.action, message.revision, binding.binding_id, binding.revision); await updateBadge(); return result; }
+  if (message.type === 'queue_handled') { const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.markHandled(message.queueId, message.revision, binding.binding_id, binding.revision); await updateBadge(); return result; }
+  if (message.type === 'queue_archive') { const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.archive(message.queueId, message.revision, binding.binding_id, binding.revision); await updateBadge(); return result; }
+  if (message.type === 'queue_reorder') { const binding = await requireBindingRevision(message, popupScope); return coordinator.reorder(message.queueId, message.direction, message.revision, binding.binding_id, binding.revision); }
   if (message.type === 'queue_batch') { const binding = await requireBindingRevision(message, popupScope); return coordinator.batch(binding.conversation_key); }
   if (message.type === 'prepare_mock_draft' || message.type === 'mock_prepare_draft') throw new Error('Test-only mock delivery is unavailable in production background packages');
   if (message.type === 'prepare_draft') throw new Error('Draft preparation is unavailable in this milestone; use Copy and review manually');

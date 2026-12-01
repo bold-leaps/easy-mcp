@@ -2,10 +2,11 @@
 const api = globalThis.browser || globalThis.chrome;
 const unwrap = response => { if (!response?.ok) throw new Error(response?.error || 'Extension request failed'); return response.result; };
 function actionButton(label, callback, disabled = false) { const button = document.createElement('button'); button.type = 'button'; button.textContent = label; button.disabled = disabled; button.onclick = callback; return button; }
+function rowButtons(row) { return Array.from(row.children).filter(child => child.tagName === 'BUTTON' || child.tagName === 'button'); }
 function render(data) {
   const scope = document.querySelector('#scope'); const queue = document.querySelector('#queue'); queue.innerHTML = '';
   if (!data?.supported) { scope.textContent = 'Current conversation unavailable. Open a supported ChatGPT conversation and reopen this popup.'; return; }
-  const bindingsById = new Map((data.snapshot.bindings || []).map(binding => [binding.binding_id, binding])); const scopedHealth = (data.snapshot.bindings || []).map(binding => data.snapshot.healthByBinding?.[binding.binding_id]?.state || 'not polled'); const hasGap = (data.snapshot.bindings || []).some(binding => data.snapshot.gapByBinding?.[binding.binding_id]?.active);
+  const bindingsById = new Map((data.snapshot.bindings || []).map(binding => [binding.binding_id, binding])); const scopedHealth = (data.snapshot.bindings || []).map(binding => `${binding.binding_id}: ${data.snapshot.healthByBinding?.[binding.binding_id]?.state || 'not polled'}`); const hasGap = (data.snapshot.bindings || []).some(binding => data.snapshot.gapByBinding?.[binding.binding_id]?.active);
   scope.textContent = `Current conversation: ${data.conversationKey} · ${scopedHealth.join(', ') || 'Health: not polled'}${hasGap ? ' · replay gap needs review' : ''}`;
   if (hasGap) { const warning = document.createElement('p'); warning.textContent = 'The server reported a replay gap. Use Control Center to acknowledge it after reviewing the queue.'; queue.append(warning); }
   for (const item of data.snapshot.queue || []) {
@@ -13,9 +14,10 @@ function render(data) {
     const binding = bindingsById.get(item.binding_id); const editable = ['queued', 'paused'].includes(item.delivery_state); const text = document.createElement('textarea'); text.value = item.message_text; text.maxLength = 16384; text.readOnly = !editable; text.setAttribute('aria-label', 'Queued message');
     const label = document.createElement('small'); label.textContent = `${item.delivery_state} · ${item.task_id || 'manual'} · revision ${item.revision}`; row.append(label, text);
     const common = { surface: 'popup', tabId: data.tabId, conversationKey: data.conversationKey, bindingId: item.binding_id, bindingRevision: binding?.revision, queueId: item.queue_id, revision: item.revision };
-    const invoke = message => Promise.resolve().then(() => api.runtime.sendMessage(message)).then(unwrap);
-    const refresh = () => invoke({ type: 'popup_snapshot', tabId: data.tabId }).then(render).catch(error => { label.textContent = `Action failed; nothing was applied: ${error.message}`; });
-    const mutate = message => invoke(message).then(refresh).catch(error => { label.textContent = `Action failed; nothing was applied: ${error.message}`; });
+    const invoke = message => Promise.resolve().then(() => api.runtime.sendMessage(message)).then(response => { if (!response?.ok) { const error = new Error(response?.error || 'Extension rejected the mutation'); error.kind = 'rejected'; throw error; } return response.result; }, error => { error.kind = 'transport'; throw error; });
+    const lockRow = () => rowButtons(row).forEach(button => { button.disabled = true; });
+    const refreshAfterMutation = () => invoke({ type: 'popup_snapshot', tabId: data.tabId }).then(render).catch(error => { label.textContent = `Mutation succeeded, but refresh failed; reopen the popup to reconcile: ${error.message}`; lockRow(); });
+    const mutate = message => invoke(message).then(refreshAfterMutation).catch(error => { label.textContent = error.kind === 'rejected' ? `Mutation rejected; no change was applied: ${error.message}` : `Mutation outcome unknown; reopen the popup to reconcile: ${error.message}`; lockRow(); });
     const copy = actionButton('Copy', async () => {
       try {
         const tabs = await Promise.resolve().then(() => api.tabs.query({ active: true, currentWindow: true })); const active = tabs?.[0]; const latest = await invoke({ type: 'popup_snapshot', tabId: active?.id }); const latestItem = latest?.supported && latest.conversationKey === data.conversationKey ? latest.snapshot.queue.find(entry => entry.queue_id === item.queue_id) : null;
@@ -24,7 +26,7 @@ function render(data) {
         await navigator.clipboard.writeText(text.value); label.textContent = text.value === item.message_text ? 'Copied; paste into the current conversation when ready.' : 'Copied unsaved edited text; save it first if the queue should retain the edit.';
       } catch (error) { label.textContent = `Copy unavailable; nothing was copied: ${error.message}`; }
     });
-    const save = actionButton('Save', () => invoke({ type: 'queue_edit', ...common, text: text.value }).then(refresh).catch(error => { label.textContent = `Save failed; refresh required: ${error.message}`; }), !editable);
+    const save = actionButton('Save', () => mutate({ type: 'queue_edit', ...common, text: text.value }), !editable);
     const pause = actionButton(item.paused ? 'Resume' : 'Pause', () => mutate({ type: 'queue_state', ...common, action: item.paused ? 'resume' : 'pause' }), !['queued', 'paused'].includes(item.delivery_state));
     const cancel = actionButton('Cancel', () => mutate({ type: 'queue_state', ...common, action: 'cancel' }), ['cancelled', 'handled', 'archived'].includes(item.delivery_state));
     const handled = actionButton('Mark handled', () => mutate({ type: 'queue_handled', ...common }), ['cancelled', 'handled', 'archived', 'preparing'].includes(item.delivery_state));

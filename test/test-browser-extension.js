@@ -150,6 +150,10 @@ test('concurrent queue writes serialize and browser builds retain split backgrou
   for (const browser of ['chrome', 'firefox']) { assert.equal(fs.existsSync(`integrations/browser/dist/${browser}/delivery.js`), false); for (const file of fs.readdirSync(`integrations/browser/dist/${browser}`)) { const contents = fs.readFileSync(`integrations/browser/dist/${browser}/${file}`, 'utf8'); assert.doesNotMatch(contents, /EasyMcpBrowserDelivery|tabs\.sendMessage|importScripts\(['"]delivery\.js/); } }
 });
 
+test('queue mutations use item and binding compare-and-swap inside the transaction', async () => {
+  const coordinator = new CompletionCoordinator(); const destination = binding(); await coordinator.addBinding(destination); const item = await coordinator.addManual(destination.binding_id, 'race'); const attempts = await Promise.allSettled([coordinator.setState(item.queue_id, 'cancel', item.revision, destination.binding_id, destination.revision), coordinator.setState(item.queue_id, 'cancel', item.revision, destination.binding_id, destination.revision)]); assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1); assert.equal(attempts.filter(result => result.status === 'rejected').length, 1); await assert.rejects(() => coordinator.edit(item.queue_id, 'stale', item.revision, destination.binding_id, destination.revision), /conflict/);
+});
+
 test('production build uses an explicit allowlist and rejects unexpected or symlinked source files', () => {
   const source = path.join(__dirname, '../integrations/browser/src'); const expected = ['background.js', 'content.js', 'control-center.html', 'control-center.js', 'core.js', 'icon.png.b64', 'manifest-chrome.json', 'manifest-firefox.json', 'popup.html', 'popup.js', 'ui.css'].sort(); assert.deepEqual(fs.readdirSync(source).sort(), expected);
   const unexpected = path.join(source, '.unexpected-browser-source'); fs.symlinkSync('core.js', unexpected); try { assert.throws(() => execFileSync(process.execPath, ['integrations/browser/build.js'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }), /Unexpected or unsafe/); } finally { fs.unlinkSync(unexpected); }
