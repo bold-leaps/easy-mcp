@@ -82,7 +82,7 @@ test('legacy task migration preserves old result paths across real process resta
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('legacy delivery records migrate and killed lock owners are recoverable', () => {
+test('legacy delivery records migrate and killed lock owners require offline recovery', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-delivery-migration-'));
   const storage = path.join(root, 'storage');
   const legacyFile = path.join(root, 'legacy-deliveries.json');
@@ -100,6 +100,9 @@ test('legacy delivery records migrate and killed lock owners are recoverable', (
   const dead = spawnSync(process.execPath, ['-e', acquireAndDie], { env: { ...process.env, ...env }, encoding: 'utf8' });
   assert.equal(dead.status, 0, dead.stderr);
   const recover = 'const { writeJson } = require(' + JSON.stringify(persistentPath) + '); writeJson(' + JSON.stringify(lockFile) + ', { recovered: true }, 10000);';
+  const refused = spawnSync(process.execPath, ['-e', recover], { env: { ...process.env, ...env }, encoding: 'utf8' });
+  assert.notEqual(refused.status, 0);
+  fs.unlinkSync(`${lockFile}.lock`);
   assert.equal(spawnSync(process.execPath, ['-e', recover], { env: { ...process.env, ...env }, encoding: 'utf8' }).status, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(lockFile, 'utf8')), { recovered: true });
   fs.rmSync(root, { recursive: true, force: true });
