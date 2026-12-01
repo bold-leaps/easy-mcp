@@ -2,137 +2,68 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  DurableMemoryStore,
-  DeliveryCoordinator,
-  MockComposer,
-  sameTarget
-} = require('../integrations/browser/src/delivery');
+const http = require('node:http');
+const core = require('../integrations/browser/src/core');
+const { MockComposer, MockDeliveryScheduler } = require('../integrations/browser/src/delivery');
+const fixture = require('../integrations/browser/contract-v1.json');
 
-const target = (conversation = 'conversation-a', profile = 'normal') => ({
-  profile,
-  window_id: 'window-1',
-  tab_id: 'tab-7',
-  origin: 'https://chatgpt.com',
-  conversation_id: conversation,
-  document_id: `document-${conversation}`
+const makeTarget = (id = 'abc', profile = 'normal') => ({ profile, window_id: 'window-1', tab_id: 'tab-7', origin: 'https://chatgpt.com', conversation_id: id, document_id: `document-${id}` });
+const makeBinding = (id = 'binding-a', conversation = 'abc', server = 'server-a') => ({ binding_id: id, server_id: server, workspace_id: 'workspace-a', subscription_id: `subscription-${id}`, server_key: `${server}@https://mcp.example.test`, workspace_key: `${server}/workspace-a`, conversation_key: core.conversationKey({ origin: 'https://chatgpt.com', id: conversation }), target: makeTarget(conversation), revision: 1 });
+
+test('one core queue scopes snapshots, attempts, leases, and history', async () => {
+  const coordinator = new core.CompletionCoordinator();
+  const first = makeBinding(); const second = makeBinding('binding-b', 'def', 'server-b');
+  await coordinator.addBinding(first); await coordinator.addBinding(second);
+  const a = await coordinator.addManual(first.binding_id, 'first'); const b = await coordinator.addManual(second.binding_id, 'second');
+  const scheduler = new MockDeliveryScheduler(coordinator); const lease = await scheduler.prepare(a.queue_id, a.revision, first.target, 'attempt-a', new MockComposer(first.target));
+  assert.equal(lease.review_required, true);
+  const scoped = await coordinator.snapshot(first.conversation_key); const global = await coordinator.snapshot();
+  assert.equal(scoped.queue.length, 1); assert.equal(scoped.attempts['attempt-a'].state, 'prepared'); assert.ok(scoped.leases[first.conversation_key]); assert.equal(scoped.history.length, 0); assert.equal(global.queue.some(item => item.queue_id === b.queue_id), true);
 });
 
-const binding = (id = 'binding-a', conversation = 'conversation-a', profile = 'normal', server = 'server-a') => ({
-  binding_id: id,
-  profile,
-  server_key: `${server}@https://mcp.example.test`,
-  workspace_key: `${server}/workspace-a`,
-  conversation_key: `${profile}:https://chatgpt.com:conversation:${conversation}`,
-  target: target(conversation, profile)
+test('prepared work keeps its lease until explicit human review', async () => {
+  const coordinator = new core.CompletionCoordinator(); const destination = makeBinding(); await coordinator.addBinding(destination);
+  const item = await coordinator.addManual(destination.binding_id, 'review me'); const scheduler = new MockDeliveryScheduler(coordinator);
+  await scheduler.prepare(item.queue_id, item.revision, destination.target, 'attempt-review', new MockComposer(destination.target));
+  let snapshot = await coordinator.snapshot(destination.conversation_key); assert.equal(snapshot.queue[0].delivery_state, 'prepared'); assert.ok(snapshot.leases[destination.conversation_key]);
+  const handled = await scheduler.reviewHandled(item.queue_id, snapshot.queue[0].revision); assert.equal(handled.delivery_state, 'handled'); snapshot = await coordinator.snapshot(destination.conversation_key); assert.equal(snapshot.leases[destination.conversation_key], undefined); assert.equal(snapshot.history[0].outcome, 'handled');
 });
 
-test('partitions identical task text and IDs by server, workspace, profile, and conversation', async () => {
-  const coordinator = new DeliveryCoordinator();
-  await coordinator.bind(binding('a', 'conversation-a', 'normal', 'server-a'));
-  await coordinator.bind(binding('b', 'conversation-a', 'incognito', 'server-b'));
-  const first = await coordinator.enqueue('a', 'same task', 'completion', ['event-1']);
-  const second = await coordinator.enqueue('b', 'same task', 'completion', ['event-1']);
-  assert.notEqual(first.partition_key, second.partition_key);
-  const scoped = await coordinator.snapshot(first.conversation_key);
-  assert.equal(scoped.queue.length, 1);
-  assert.equal(scoped.queue[0].binding_id, 'a');
+test('batch scheduler freezes same-destination IDs and text in one lease', async () => {
+  const coordinator = new core.CompletionCoordinator(); const destination = makeBinding(); await coordinator.addBinding(destination);
+  const first = await coordinator.addManual(destination.binding_id, 'batch first'); const second = await coordinator.addManual(destination.binding_id, 'batch second'); const scheduler = new MockDeliveryScheduler(coordinator);
+  const result = await scheduler.prepareBatch([first, second], destination.target, 'attempt-batch', new MockComposer(destination.target));
+  assert.equal(result.prepared, true); assert.deepEqual(result.queue_ids, [first.queue_id, second.queue_id]); const snapshot = await coordinator.snapshot(destination.conversation_key); assert.deepEqual(snapshot.queue.map(item => item.delivery_state), ['prepared', 'prepared']); assert.equal(snapshot.leases[destination.conversation_key].mode, 'batch');
 });
 
-test('binding destinations are immutable and automatic submission is always disabled', async () => {
-  const coordinator = new DeliveryCoordinator();
-  const original = await coordinator.bind(binding());
-  assert.equal(original.consent.autoSubmit, false);
-  await assert.rejects(() => coordinator.bind({ ...binding(), target: target('conversation-other') }), /immutable|required/);
-  await coordinator.bind({ ...binding(), consent: { autoSubmit: true } });
-  const snapshot = await coordinator.snapshot();
-  assert.equal(snapshot.bindings[0].consent.autoSubmit, false);
+test('pause settings affect future work and invalidate in-flight leases without replay', async () => {
+  const coordinator = new core.CompletionCoordinator(); const destination = makeBinding(); await coordinator.addBinding(destination);
+  const first = await coordinator.addManual(destination.binding_id, 'first'); const scheduler = new MockDeliveryScheduler(coordinator); await scheduler.prepare(first.queue_id, first.revision, destination.target, 'attempt-pause', new MockComposer(destination.target));
+  await coordinator.pause('binding', destination.binding_id, true); const second = await coordinator.addManual(destination.binding_id, 'future'); const snapshot = await coordinator.snapshot(destination.conversation_key);
+  assert.equal(snapshot.queue.find(item => item.queue_id === first.queue_id).delivery_state, 'uncertain'); assert.equal(snapshot.queue.find(item => item.queue_id === second.queue_id).delivery_state, 'paused'); assert.equal(snapshot.leases[destination.conversation_key], undefined);
+  await coordinator.pause('binding', destination.binding_id, false); await assert.rejects(() => coordinator.beginAttempt(second.queue_id, second.revision, 'attempt-replay'), /eligible/);
 });
 
-test('sequential and batch leases freeze queue IDs, revisions, text, and exact target', async () => {
-  const coordinator = new DeliveryCoordinator();
-  const destination = binding();
-  await coordinator.bind(destination);
-  const first = await coordinator.enqueue(destination.binding_id, 'first');
-  const second = await coordinator.enqueue(destination.binding_id, 'second');
-  const lease = await coordinator.claim(destination.conversation_key, destination.target, 'batch');
-  assert.deepEqual(lease.queue_ids, [first.queue_id, second.queue_id]);
-  assert.deepEqual(lease.texts, ['first', 'second']);
-  assert.deepEqual(lease.revisions, [first.revision, second.revision]);
-  await assert.rejects(() => coordinator.claim(destination.conversation_key, destination.target), /lease is held/);
-  await coordinator.finishLease(destination.conversation_key, lease.lease_id, 'failed');
-  await coordinator.enqueue(destination.binding_id, 'third');
-  await assert.rejects(() => coordinator.claim(destination.conversation_key, target('conversation-other')), /bound conversation/);
-  assert.equal(sameTarget(lease.target, destination.target), true);
+test('navigation and human-draft races fail closed and preserve the queue record', async () => {
+  const coordinator = new core.CompletionCoordinator(); const destination = makeBinding(); await coordinator.addBinding(destination); const item = await coordinator.addManual(destination.binding_id, 'exact text'); const scheduler = new MockDeliveryScheduler(coordinator);
+  await assert.rejects(() => scheduler.prepare(item.queue_id, item.revision, makeTarget('different'), 'attempt-navigation', new MockComposer(destination.target)), /target identity/);
+  const second = await coordinator.addManual(destination.binding_id, 'human draft'); const composer = new MockComposer(destination.target); composer.value = 'human text'; const human = await scheduler.prepare(second.queue_id, second.revision, destination.target, 'attempt-human', composer); assert.equal(human.prepared, false); assert.equal(human.state, 'waiting_for_empty_draft');
 });
 
-test('stale revision edits and terminal transitions fail closed', async () => {
-  const coordinator = new DeliveryCoordinator();
-  const destination = binding();
-  await coordinator.bind(destination);
-  const item = await coordinator.enqueue(destination.binding_id, 'editable');
-  const edited = await coordinator.edit(item.queue_id, item.revision, 'human edit');
-  await assert.rejects(() => coordinator.edit(item.queue_id, item.revision, 'stale edit'), /conflict/);
-  await coordinator.pause('item', item.queue_id, true);
-  const paused = (await coordinator.snapshot()).queue[0];
-  await coordinator.pause('item', item.queue_id, false);
-  await coordinator.handled(item.queue_id, (await coordinator.snapshot()).queue[0].revision);
-  await coordinator.pause('item', item.queue_id, false);
-  assert.equal(edited.message_text, 'human edit');
-  assert.equal(paused.delivery_state, 'paused');
-  assert.equal((await coordinator.snapshot()).queue[0].delivery_state, 'handled');
+test('restart recovery marks prepared and active attempts uncertain with no silent replay', async () => {
+  const store = new core.MemoryStore(); const coordinator = new core.CompletionCoordinator(store); const destination = makeBinding(); await coordinator.addBinding(destination); const item = await coordinator.addManual(destination.binding_id, 'restart me'); const scheduler = new MockDeliveryScheduler(coordinator); await scheduler.prepare(item.queue_id, item.revision, destination.target, 'attempt-restart', new MockComposer(destination.target));
+  const recovered = await new core.CompletionCoordinator(store).recoverAfterRestart(); assert.deepEqual(recovered, ['attempt-restart']); const snapshot = await coordinator.snapshot(destination.conversation_key); assert.equal(snapshot.queue[0].delivery_state, 'uncertain'); assert.equal(snapshot.leases[destination.conversation_key], undefined); assert.deepEqual(await scheduler.recoverAfterRestart(), []);
 });
 
-test('global, emergency, and conversation pause gates prevent claims', async () => {
-  const coordinator = new DeliveryCoordinator();
-  const destination = binding();
-  await coordinator.bind(destination);
-  await coordinator.enqueue(destination.binding_id, 'blocked');
-  await coordinator.pause('global', null, true);
-  await assert.rejects(() => coordinator.claim(destination.conversation_key, destination.target), /paused/);
-  await coordinator.pause('global', null, false);
-  await coordinator.pause('emergency', null, true);
-  await assert.rejects(() => coordinator.claim(destination.conversation_key, destination.target), /paused/);
-  await coordinator.pause('emergency', null, false);
-  await coordinator.pause('conversation', destination.conversation_key, true);
-  assert.equal(await coordinator.claim(destination.conversation_key, destination.target), null);
+test('HTTP fixture to polling to authoritative queue to mock composer works', async () => {
+  const server = http.createServer((request, response) => { assert.match(request.url, /after_cursor=0/); response.setHeader('content-type', 'application/json'); response.end(JSON.stringify(fixture)); }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const origin = `http://127.0.0.1:${server.address().port}`; const destination = { ...makeBinding(), server_id: 'server-demo', workspace_id: 'workspace-demo', subscription_id: 'subscription-demo', server_key: `server-demo@${origin}`, workspace_key: 'server-demo/workspace-demo' }; const coordinator = new core.CompletionCoordinator(); await coordinator.addBinding(destination); const feed = await core.fetchCompletionPage({ origin, token: 'mock-token', afterCursor: 0 }); await coordinator.ingest(destination.binding_id, feed); const item = (await coordinator.snapshot(destination.conversation_key)).queue[0]; const scheduler = new MockDeliveryScheduler(coordinator); const result = await scheduler.prepare(item.queue_id, item.revision, destination.target, 'attempt-http', new MockComposer(destination.target)); assert.equal(result.prepared, true); assert.equal((await coordinator.snapshot(destination.conversation_key)).queue[0].delivery_state, 'prepared');
+  } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
-test('restart recovery turns an active lease uncertain and never requeues it', async () => {
-  const store = new DurableMemoryStore();
-  const coordinator = new DeliveryCoordinator(store);
-  const destination = binding();
-  await coordinator.bind(destination);
-  const item = await coordinator.enqueue(destination.binding_id, 'do not replay');
-  const lease = await coordinator.claim(destination.conversation_key, destination.target);
-  const recovered = await new DeliveryCoordinator(store).restartRecover();
-  assert.equal(recovered.outcome, 'uncertain');
-  const snapshot = await coordinator.snapshot();
-  assert.equal(snapshot.queue[0].delivery_state, 'uncertain');
-  assert.equal(snapshot.leases[destination.conversation_key], undefined);
-  assert.equal(await coordinator.claim(destination.conversation_key, destination.target), null);
-  assert.equal(item.queue_id, snapshot.queue[0].queue_id);
-  assert.equal(lease.queue_ids[0], item.queue_id);
+test('tombstones are binding-scoped and do not suppress a same-ID event from another server', async () => {
+  const coordinator = new core.CompletionCoordinator(); const first = makeBinding('binding-a', 'abc', 'server-a'); const second = makeBinding('binding-b', 'def', 'server-b'); await coordinator.addBinding(first); await coordinator.addBinding(second);
+  await coordinator.addManual(first.binding_id, 'cancelled'); const item = (await coordinator.snapshot(first.conversation_key)).queue[0]; await coordinator.setState(item.queue_id, 'cancel'); const state = await coordinator.snapshot(); assert.ok(Object.keys(state.tombstones).every(key => key.startsWith('binding-a\0') || !key));
+  const feed = { ...fixture, server_id: 'server-b', workspace_id: 'workspace-a', subscription_id: 'subscription-binding-b', next_cursor: 2, events: [{ ...fixture.events[0], event_id: 'shared-event', cursor: 1 }] }; await coordinator.ingest(second.binding_id, feed); assert.equal((await coordinator.snapshot(second.conversation_key)).queue.length, 1);
 });
-
-test('mock composer requires stable affirmative idle and empty draft and never sends', async () => {
-  const destination = target();
-  const composer = new MockComposer(destination);
-  assert.equal(composer.readiness(destination).state, 'idle');
-  composer.busy = true;
-  assert.equal(composer.readiness(destination).state, 'busy');
-  composer.busy = false;
-  composer.attachments = true;
-  assert.equal(composer.readiness(destination).state, 'unknown');
-  composer.attachments = false;
-  composer.value = 'human text';
-  assert.equal(composer.readiness(destination).state, 'waiting_for_empty_draft');
-  composer.value = '';
-  const prepared = await composer.prepare(destination, 'exact text');
-  assert.equal(prepared.prepared, true);
-  assert.throws(() => composer.send(), /disabled/);
-  assert.equal(composer.sends, 1);
-  assert.equal(composer.writes, 1);
-  assert.equal(composer.readiness(target('navigated')).state, 'unknown');
-});
-

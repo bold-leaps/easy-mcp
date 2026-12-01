@@ -1,9 +1,10 @@
 # Next-generation browser delivery acceptance
 
 This document describes the deliberately non-production delivery model in
-`src/delivery.js`. It is a durable queue, lease, revision, partition, and
-mock-composer contract for future review. It does not insert text into a real
-ChatGPT page and it cannot click Send or press Enter.
+`src/core.js` and its `src/delivery.js` scheduler adapter. The core is the one
+authoritative durable queue; the adapter does not maintain a second queue. It
+does not insert text into a real ChatGPT page and it cannot click Send or press
+Enter.
 
 ## Release gates
 

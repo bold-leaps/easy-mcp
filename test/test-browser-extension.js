@@ -145,5 +145,5 @@ test('integrated local server response feeds the browser contract and queue', as
 });
 test('concurrent queue writes serialize and browser builds retain split background compatibility', async () => {
   const store = new MemoryStore(); const coordinator = new CompletionCoordinator(store); await coordinator.addBinding(binding()); await Promise.all(Array.from({ length: 10 }, (_, i) => coordinator.addManual('binding-1', `manual-${i}`))); assert.equal((await coordinator.snapshot()).queue.length, 10);
-  const firefox = JSON.parse(fs.readFileSync('integrations/browser/src/manifest-firefox.json', 'utf8')); assert.deepEqual(firefox.background.scripts, ['core.js', 'background.js']); assert.match(fs.readFileSync('integrations/browser/src/background.js', 'utf8'), /if \(!globalThis\.EasyMcpBrowserCore/);
+  const firefox = JSON.parse(fs.readFileSync('integrations/browser/src/manifest-firefox.json', 'utf8')); assert.deepEqual(firefox.background.scripts, ['core.js', 'delivery.js', 'background.js']); assert.match(fs.readFileSync('integrations/browser/src/background.js', 'utf8'), /if \(!globalThis\.EasyMcpBrowserCore/);
 });

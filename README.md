@@ -128,14 +128,14 @@ Agent readiness decisions are debug-level, privacy-safe records containing the a
 
 ### Next-generation browser delivery (mock-only)
 
-The isolated `liv/browser-delivery-next` worktree also contains a durable,
-versioned delivery coordinator in
-[`integrations/browser/src/delivery.js`](integrations/browser/src/delivery.js).
-It adds immutable profile/server/workspace/conversation/tab/document identity,
-revisioned queue edits, one lease per conversation, sequential or frozen batch
-claims, bounded history/backpressure, global and emergency pause, and explicit
-`uncertain` recovery after restart. The bundled `MockComposer` verifies stable
-idle/empty-draft conditions but its `send()` method always fails closed.
+The isolated `liv/browser-delivery-next` worktree extends the authoritative
+`CompletionCoordinator` queue with immutable profile/server/workspace/
+conversation/tab/document identity, revisioned queue edits, one lease per
+conversation, sequential or frozen batch claims, bounded history/backpressure,
+global and emergency pause, and explicit `uncertain` recovery after restart.
+[`integrations/browser/src/delivery.js`](integrations/browser/src/delivery.js)
+is only the scheduler/mock-composer adapter over that queue; its `send()` method
+always fails closed.
 
 This next-generation coordinator is not wired to real ChatGPT insertion or
 automatic submission. The current manual notification flow remains the safe
