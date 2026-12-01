@@ -71,3 +71,9 @@ The saved Codex prompt-policy persistence change was integrated into `main` whil
 Liv’s active `easy-mcp-state-detection-review` worktree was explicitly skipped. The corrected Browser TUI, native adapters, browser-server-next, and plan04 worktrees also remain registered.
 
 No force removal, push, restart, live setting change, or external contact was performed.
+
+## Final consolidation pass
+
+The corrected Browser TUI commits `cbaaa6a` and `4fbceb5` were integrated into `main`. Plan04 diagnostics and tests from `58cf3dd`, plus browser-server-next’s fail-closed enrollment requirements and negative tests from `05262b3` and `88a2bda`, were integrated before retiring both source worktrees and branches.
+
+The only registered worktrees remaining are `easy-mcp`, `easy-mcp-state-detection-review`, and `easy-mcp-native-adapters-review`. The state-detection worktree had an uncommitted `test/test-tui-headless.js` change and was not touched.
