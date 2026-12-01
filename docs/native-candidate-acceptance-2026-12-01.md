@@ -55,3 +55,4 @@ Ken independently reported the following offline tests on the revised candidate:
 - Task `045f89bd-ef8b-4178-9a07-b3e6fbe9cb02`: full sequential Node suite with existing `NODE_PATH` and `PYTHONDONTWRITEBYTECODE=1` — 209 passed, 0 failed, 0 skipped, 0 cancelled. Expected negative-fixture unsafe-source diagnostic did not fail its test.
 
 These are worker-reported results, corroborated by accepted structured result records; not supervisor-executed full-suite results. Release acceptance remains blocked on focused review of competing stale-lock reclamation and ambiguous registration/reconnect recovery. Main has advanced separately to `1676febc` (TUI refresh fix), which is not yet incorporated into this candidate. Reconcile main and candidate changes and rerun tests before any authorized release or activation.
+
