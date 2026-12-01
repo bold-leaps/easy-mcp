@@ -9,7 +9,7 @@ const { spawnSync } = require('child_process');
 
 const root = path.resolve(__dirname, '..');
 const packager = path.join(root, 'scripts', 'package-browser-manual.js');
-const sourceSha = '0fc25d729c2d52190532d1dcacc1ad40ece92fdc';
+const sourceSha = '1c95034ff0b746493623c32332011caef22cada6';
 
 test('packaging rejects altered browser input even with the approved SHA', () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-packaging-negative-'));

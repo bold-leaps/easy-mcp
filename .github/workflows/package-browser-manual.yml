@@ -1,4 +1,4 @@
-name: Package browser manual milestone
+name: Package browser manual prerelease .2
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       source_sha:
         description: 'Reviewed source SHA to package'
         required: true
-        default: '0fc25d729c2d52190532d1dcacc1ad40ece92fdc'
+        default: '1c95034ff0b746493623c32332011caef22cada6'
         type: string
 
 permissions:
@@ -48,7 +48,7 @@ jobs:
       - name: Upload packaging artifact only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: easy-mcp-browser-manual-v1-${{ inputs.source_sha }}
+          name: easy-mcp-browser-manual-v1.2-${{ inputs.source_sha }}
           path: release/browser-manual-v1/
           if-no-files-found: error
           retention-days: 14

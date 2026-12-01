@@ -39,7 +39,7 @@ function run(files) {
     process.exitCode = 1;
     throw new Error(`bounded regression failed${regularResult.timedOut ? ' by timeout' : ''}`);
   }
-  const output = path.join(root, 'release/browser-manual-v1/TEST-RESULTS.md');
+  const output = path.join(root, 'release/browser-manual-v1.2/TEST-RESULTS.md');
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.writeFileSync(output, `# Packaging test results\n\n- Regular bounded suite: passed\n- Optional headless TUI suite: ${unavailable ? 'unavailable (@xterm/headless is not installed)' : 'passed'}\n- Per-process timeout: ${timeoutMs} ms\n`);
 })().catch(error => { console.error(error.message); process.exitCode = 1; });
