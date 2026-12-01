@@ -49,6 +49,16 @@ test('sanitization excludes prompt, reasoning, credentials, and tool arguments',
   assert.throws(() => sanitizeEvent({ event_type: 'codex.Stop', sequence: 1, fields: { source: 'arbitrary-client' } }), /source is not allowed/);
 });
 
+test('readiness cannot be claimed by Codex Stop or unrelated PiG lifecycle events', () => {
+  const server = new (require('../lib/native-telemetry').NativeTelemetryServer)();
+  const codexPairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex' });
+  const codex = server.register({ pairingCode: codexPairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex' });
+  assert.throws(() => server.append(codex.token, { event_type: 'codex.Stop', instance_id: codex.instance_id, session_id: codex.session_id, epoch: 1, sequence: 1, fields: { readiness: 'ready', source: 'codex-hook' } }), /readiness evidence/);
+  const pigPairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'pig' });
+  const pig = server.register({ pairingCode: pigPairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'pig' });
+  assert.throws(() => server.append(pig.token, { event_type: 'pig.session_start', instance_id: pig.instance_id, session_id: pig.session_id, epoch: 1, sequence: 1, fields: { readiness: 'ready', source: 'pig-extension' } }), /readiness evidence/);
+});
+
 test('Codex hooks preserve separate unknown readiness semantics', () => {
   const mapped = codexHookToTelemetry({ hook_event_name: 'Stop', session_id: 'session-1', turn_id: 'turn-1' });
   assert.equal(mapped.fields.execution, 'unknown');
