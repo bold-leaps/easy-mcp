@@ -73,6 +73,11 @@ try {
 } catch {}
 
 const ZELLIJ = createZellijController();
+// Prime the display-only inventory before the first dashboard request.  The
+// dashboard path intentionally avoids synchronous refreshes, but an entirely
+// cold cache otherwise renders an empty agent panel and leaves every toggle
+// without a target until a later asynchronous refresh completes.
+if (ZELLIJ.available) ZELLIJ.listPanes(true);
 const currentWorkspace = () => workspaceId(state.projectRoot);
 function workspaceRecord(workspace = currentWorkspace()) {
   const record = state.rememberedAgentWorkspaces[workspace];
@@ -420,6 +425,7 @@ const server = http.createServer(async (req, res) => {
         gitCommitSupported: state.gitCommitSupported,
         agentTaskReportingEnabled: state.agentTaskReportingEnabled,
         nativeAgentInterfacesSupported: state.nativeAgentInterfacesSupported === true,
+        allowUnknownReadiness: state.allowUnknownReadiness === true,
         showToolArgumentPreviews: state.showToolArgumentPreviews !== false,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
@@ -480,6 +486,10 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.showToolArgumentPreviews === 'boolean') {
         state.showToolArgumentPreviews = body.showToolArgumentPreviews;
         saveConfig({ showToolArgumentPreviews: state.showToolArgumentPreviews });
+      }
+      if (typeof body.allowUnknownReadiness === 'boolean') {
+        if (!saveConfig({ allowUnknownReadiness: body.allowUnknownReadiness })) return sendJson(res, 500, { success: false, error: 'unknown_readiness_policy_persistence_failed' });
+        state.allowUnknownReadiness = body.allowUnknownReadiness;
       }
       if (typeof body.skipJail === 'boolean') state.skipJail = body.skipJail;
       if (body.codexModelPromptPolicy != null) {
