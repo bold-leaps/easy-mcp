@@ -85,8 +85,9 @@ test('bridge enforces identity, epoch, capacity, cursor safety, and field expiry
 
 test('verified native binding is explicit and reconciles only fresh individual dimensions', () => {
   const server = new (require('../lib/native-telemetry').NativeTelemetryServer)();
-  const pairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex', scopes: { agent_id: 'tab:2/pane:4', binding_target: { agent_id: 'tab:2/pane:4', session_id: 'zellij-1', pane_identity: 'stable-pane', process_pid: 1234 } } });
-  const registration = server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex', agentId: 'tab:2/pane:4', clientSessionId: 'codex-session-bound' });
+  const bindingTarget = { agent_id: 'tab:2/pane:4', session_id: 'zellij-1', pane_identity: 'stable-pane', process_pid: 1234 };
+  const pairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex', scopes: { agent_id: bindingTarget.agent_id, binding_target: bindingTarget } });
+  const registration = server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex', agentId: bindingTarget.agent_id, clientSessionId: 'codex-session-bound', bindingTarget });
   assert.equal(registration.binding.state, 'verified');
   assert.throws(() => server.append(registration.token, { protocol_version: 'native-telemetry-v1', agent_id: 'tab:9/pane:9', event_type: 'codex.Stop', instance_id: registration.instance_id, session_id: registration.session_id, epoch: 1, sequence: 1, fields: { readiness: 'unknown', source: 'codex-hook' } }), /agent_id/);
   const terminal = { agent_id: 'tab:2/pane:4', status: 'idle', execution_state: 'idle', input_readiness: 'unknown', draft_present: false, interactive_menu_state: 'none', signals: [] };
@@ -96,4 +97,47 @@ test('verified native binding is explicit and reconciles only fresh individual d
   assert.equal(merged.input_readiness, 'unknown');
   assert.equal(merged.native_telemetry.fields.readiness.value, 'ready');
   assert.equal(reconcileNativeObservation({ ...terminal, draft_present: true }, { ...merged.native_telemetry, binding: registration.binding, fields: { readiness: { value: 'ready', received_at: new Date(now).toISOString() } } }, { now }).input_readiness, 'unknown');
+});
+
+test('expired credentials cannot reconnect and pending pairings can be revoked', () => {
+  let now = 1000;
+  const server = new (require('../lib/native-telemetry').NativeTelemetryServer)({ clock: () => now, heartbeatTtlMs: 100 });
+  const pairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex' });
+  const registration = server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex', clientSessionId: 'session-a' });
+  now += 101;
+  assert.throws(() => server.reconnect(registration.token, 'session-a', 'session-b'), /expired/);
+  const restarted = new (require('../lib/native-telemetry').NativeTelemetryServer)({ clock: () => now, heartbeatTtlMs: 100 });
+  assert.throws(() => restarted.snapshot(registration.token), /invalid or revoked/);
+  const pending = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex' });
+  const other = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex' });
+  assert.throws(() => server.revokePairing({ pairingCode: pending.pairing_code, pairingId: other.pairing_id, projectRoot: '/tmp/project' }), /invalid/);
+  assert.equal(server.revokePairing({ pairingCode: pending.pairing_code, projectRoot: '/tmp/project' }).revoked, true);
+  assert.throws(() => server.register({ pairingCode: pending.pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex', clientSessionId: 'session-c' }), /revoked/);
+});
+
+test('native attribution is workspace scoped and stale verified bindings fail closed', () => {
+  const server = new (require('../lib/native-telemetry').NativeTelemetryServer)();
+  const target = { agent_id: 'tab:1/pane:1', session_id: 'zellij', pane_identity: 'p', process_pid: 10 };
+  const pairing = server.createPairing({ projectRoot: '/tmp/project-a', clientFamily: 'codex', scopes: { agent_id: target.agent_id, binding_target: target } });
+  assert.throws(() => server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project-a', clientFamily: 'codex', agentId: target.agent_id, clientSessionId: 's', bindingTarget: { ...target, process_pid: 11 } }), /stale/);
+  const registration = server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project-a', clientFamily: 'codex', agentId: target.agent_id, clientSessionId: 's', bindingTarget: target });
+  assert.equal(server.snapshotForAgent(target.agent_id, () => target, '/tmp/project-b').binding.state, 'unbound');
+  assert.equal(server.snapshotForAgent(target.agent_id, () => ({ ...target, process_pid: 11 }), '/tmp/project-a').binding.state, 'unbound');
+  assert.throws(() => server.snapshot(registration.token), /telemetry/);
+});
+
+test('every credential operation fails closed after verified target replacement', () => {
+  const server = new (require('../lib/native-telemetry').NativeTelemetryServer)();
+  const target = { agent_id: 'tab:1/pane:2', session_id: 'z', pane_identity: 'p', process_pid: 20 };
+  const pairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex', scopes: { agent_id: target.agent_id, binding_target: target } });
+  const registration = server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex', agentId: target.agent_id, clientSessionId: 's', bindingTarget: target });
+  const replacement = () => ({ ...target, process_pid: 21 });
+  assert.throws(() => server.assertLiveBinding(registration.token, replacement), /stale/);
+  for (const operation of [
+    () => server.append(registration.token, {}),
+    () => server.heartbeat(registration.token, 1),
+    () => server.reconnect(registration.token, 's', 's2'),
+    () => server.replay(registration.token),
+    () => server.snapshot(registration.token)
+  ]) assert.throws(operation, /invalid|revoked/);
 });

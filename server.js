@@ -77,6 +77,7 @@ try {
 
 const ZELLIJ = createZellijController();
 const nativeTelemetry = new NativeTelemetryServer();
+state.nativeTelemetryWorkspaceGeneration = 1;
 function localSocket(req) {
   const address = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
   return address === '127.0.0.1' || address === '::1';
@@ -85,7 +86,7 @@ const bindingForAgent = agentId => {
   if (!state.enabledAgents.includes(agentId)) return null;
   try { return ZELLIJ.authorizationTarget(agentId, state.enabledAgents); } catch { return null; }
 };
-state.nativeTelemetryForAgent = agentId => nativeTelemetry.snapshotForAgent(agentId, bindingForAgent);
+state.nativeTelemetryForAgent = agentId => nativeTelemetry.snapshotForAgent(agentId, bindingForAgent, state.projectRoot, state.nativeTelemetryWorkspaceGeneration);
 // Prime the display-only inventory before the first dashboard request.  The
 // dashboard path intentionally avoids synchronous refreshes, but an entirely
 // cold cache otherwise renders an empty agent panel and leaves every toggle
@@ -100,7 +101,9 @@ function workspaceRecord(workspace = currentWorkspace()) {
 }
 function activateProject(project) {
   for (const agentId of state.enabledAgents) coordination.revoke({ agentId });
+  const previousProject = state.projectRoot;
   setProject(project);
+  if (previousProject !== state.projectRoot) { state.nativeTelemetryWorkspaceGeneration += 1; nativeTelemetry.invalidateProject(previousProject); }
   const record = workspaceRecord();
   state.rememberedAgents = record.grants;
   state.rememberEnabledAgents = record.policy === 'on' && record.revoked !== true;
@@ -208,11 +211,12 @@ const server = http.createServer(async (req, res) => {
   try {
     const nativeHandled = await handleNativeTelemetry(req, res, {
       store: nativeTelemetry,
-      projectRoot: state.projectRoot,
+      projectRoot: () => state.projectRoot,
+      workspaceGeneration: () => state.nativeTelemetryWorkspaceGeneration,
       loopback: isLoopbackHost(req.headers.host, PORT),
       localTransport: localSocket(req),
-      enabled: state.nativeTelemetryEnabled === true,
-      adminAuthorized: isLocalAdminRequest(req, PORT) && safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET),
+      enabled: () => state.nativeTelemetryEnabled === true,
+      adminAuthorized: () => isLocalAdminRequest(req, PORT) && safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET),
       bindingForAgent
     });
     if (nativeHandled) return;
@@ -583,7 +587,7 @@ const server = http.createServer(async (req, res) => {
           : { restored: 0, skipped: 'remembered_enablement_disabled', details: nextRecord.grants.map(item => ({ agent_id: item.agent_id, state: 'policy_off' })) };
       }
       state.enabledAgents = nextEnabled;
-      if (selectionChanged) for (const agentId of previousEnabled) if (!nextEnabled.includes(agentId)) coordination.revoke({ agentId });
+      if (selectionChanged) for (const agentId of previousEnabled) if (!nextEnabled.includes(agentId)) { coordination.revoke({ agentId }); nativeTelemetry.invalidateAgent(agentId); }
       notifyToolsChanged();
       return sendJson(res, 200, {
         success: true,

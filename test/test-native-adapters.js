@@ -51,6 +51,7 @@ test('PiG installed extension SDK validates the actual adapter source offline', 
   const extension = path.join(root, 'easy-mcp-native-telemetry');
   fs.mkdirSync(extension);
   fs.copyFileSync(path.join(__dirname, '../integrations/pig-native-telemetry/main.py'), path.join(extension, 'main.py'));
+  fs.copyFileSync(path.join(__dirname, '../integrations/pig-native-telemetry/outbox.py'), path.join(extension, 'outbox.py'));
   fs.chmodSync(path.join(extension, 'main.py'), 0o700);
   const output = execFileSync('/usr/local/bin/pig', ['install', extension, '--validate-only', '--json'], { encoding: 'utf8', env: { ...process.env, PI_OFFLINE: '1' } });
   const result = JSON.parse(output);
