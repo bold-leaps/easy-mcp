@@ -340,6 +340,41 @@ test('zellij: Codex composer classification is bottom-anchored and conservative'
   assert.strictEqual(new Set(wrapped.signals).size, wrapped.signals.length);
 });
 
+test('zellij: flattened Codex completion footer recognizes only the exact trailing empty composer', () => {
+  const pane = { command: 'codex', title: 'codex', tabName: 'Hugo', exited: false, held: false };
+  const flattened = fs.readFileSync(path.join(__dirname, 'fixtures', 'codex-flattened-completion-footer.txt'), 'utf8').trimEnd();
+  const ready = statusResult(pane, flattened, null, 1000);
+  assert.strictEqual(ready.status, 'waiting_for_input');
+  assert.strictEqual(ready.input_readiness, 'ready');
+  assert.strictEqual(ready.accepts_input, true);
+  assert.strictEqual(ready.draft_present, false);
+  assert.deepStrictEqual(ready.submission_modes, ['auto']);
+
+  const staleHistory = statusResult(pane, `old output\n${flattened}`, null, 1000);
+  assert.strictEqual(staleHistory.input_readiness, 'ready');
+  const historicalProgress = statusResult(pane, `• Working (23m • esc to interrupt)\n${flattened}`, null, 1000);
+  assert.strictEqual(historicalProgress.status, 'waiting_for_input');
+  assert.strictEqual(historicalProgress.input_readiness, 'ready');
+  const quoted = statusResult(pane, `assistant said: ${flattened}`, null, 1000);
+  assert.strictEqual(quoted.input_readiness, 'unknown');
+  const draft = statusResult(pane, flattened.replace('› Ask Codex to do anything', '› review the failing CI lane'), null, 1000);
+  assert.strictEqual(draft.input_readiness, 'unknown');
+  assert.strictEqual(draft.draft_present, false);
+  const multipleMarkers = statusResult(pane, flattened.replace('Inventory Actions artifacts', 'Inventory › Actions artifacts'), null, 1000);
+  assert.strictEqual(multipleMarkers.input_readiness, 'unknown');
+
+  for (const unsafe of [
+    `${flattened}\n• Working (2m • esc to interrupt)`,
+    `${flattened}\nSelect a model:\n1. Keep current`,
+    `${flattened}\nWaiting for background terminal\n1 background terminal running`,
+    flattened.replace('← for agents · ? for shortcuts', '← for agents')
+  ]) {
+    const result = statusResult(pane, unsafe, null, 1000);
+    assert.notStrictEqual(result.input_readiness, 'ready');
+    assert.deepStrictEqual(result.submission_modes, []);
+  }
+});
+
 test('zellij: readiness decisions log bounded evidence without terminal text', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-readiness-log-'));
   try {
