@@ -110,6 +110,18 @@ test('preview rejects deterministic content drift before mutation', async () => 
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('preview refuses an external writer that advances the branch before mutation', async () => {
+  const root = repo();
+  const s = state(root); const tools = toolsFor(s);
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'previewed\n');
+  const preview = await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'external writer' }, s);
+  git(root, ['add', '--', 'tracked.txt']); git(root, ['commit', '-qm', 'external writer']);
+  const result = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'external-writer-1' }, s);
+  assert.equal(result.error_code, 'preview_stale');
+  assert.equal(git(root, ['rev-list', '--count', 'HEAD']), '2');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('nested repository and literal hyphen filename are explicitly bound', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-git-nested-root-'));
   const nested = path.join(root, 'nested'); fs.mkdirSync(nested); git(nested, ['init', '-q']);
