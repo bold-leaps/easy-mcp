@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Easy MCP Completion Notifications (Firefox)",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Firefox WebExtension for safe, human-reviewed Easy MCP completion notifications.",
   "permissions": ["storage", "alarms", "tabs", "notifications"],
   "optional_host_permissions": ["https://*/*", "http://127.0.0.1/*", "http://localhost/*"],
