@@ -63,6 +63,7 @@ test('zellij: remembered enablement requires exact session and pane identity', (
   });
   const identityList = JSON.parse(paneJson);
   identityList[1].pane_pid = 4242;
+  identityList[1].process_identity = { family: 'codex', pid: 4242, start_time_ticks: 100, source: 'fixture_process' };
   const identityPanes = JSON.stringify(identityList);
   const original = make('session-a', identityPanes);
   const grants = original.rememberedAgentGrants(['tab:1/pane:1']);
@@ -706,8 +707,46 @@ test('zellij: incomplete inventory is uncertainty, not replacement, before paste
     exec: async (file, args) => { calls.push(args); return { stdout: args.includes('dump-screen') ? '› Ask Codex to do anything' : '', stderr: '' }; }
   });
   try {
-    await assert.rejects(() => controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'do not send'), /continuity unavailable/);
+    const requestId = '00000000-0000-4000-8000-000000000079';
+    await assert.rejects(() => controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'do not send', { request_id: requestId }), /continuity unavailable/);
     assert.equal(calls.some(args => args.includes('paste') || args.includes('write')), false);
+    assert.equal(controller.getDeliveryStatus(requestId).transport_state, 'not_attempted');
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
+test('zellij: server workspace grant is independent of mutable pane cwd', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-liv-cwd-'));
+  const panes = paneJson.replace('"pane_cwd":"/repo"', '"pane_cwd":"/root"').replace('"process_identity":{"family":"codex","source":"fixture_process"}', '"process_identity":{"family":"codex","pid":4242,"start_time_ticks":100,"source":"fixture_process"}');
+  const calls = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'liv-cwd' }, tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : panes,
+    exec: async (file, args) => { calls.push(args); return { stdout: args.includes('dump-screen') ? '› Ask Codex to do anything' : '', stderr: '' }; }
+  });
+  try {
+    const sent = await controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'use the authorized server workspace', {
+      project_root: '/root/repos/ai',
+      authorization: () => ({ enabled: true, project_root: '/root/repos/ai', allow_unknown_readiness: false, read_only: false })
+    });
+    assert.equal(sent.delivery_state, 'submitted');
+    assert.ok(calls.some(args => args.includes('paste')) && calls.some(args => args.includes('write')));
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
+test('zellij: live authorization revocation stops before the second terminal effect', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-revocation-race-'));
+  let enabled = true; const calls = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'revocation-race' }, tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson,
+    exec: async (file, args) => { calls.push(args); if (args.includes('paste')) enabled = false; return { stdout: args.includes('dump-screen') ? '› Ask Codex to do anything' : '', stderr: '' }; }
+  });
+  try {
+    await assert.rejects(() => controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'stop after paste', {
+      authorization: () => ({ enabled, project_root: '/repo', allow_unknown_readiness: false, read_only: false }), project_root: '/repo'
+    }), /authorization was revoked/);
+    assert.equal(calls.some(args => args.includes('paste')), true);
+    assert.equal(calls.some(args => args.includes('write')), false);
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
