@@ -557,6 +557,11 @@
     <strong>⚠ CRITICAL SECURITY ALERT:</strong> Folder jail is completely disabled (<kbd>--dangerously-skip-jail</kbd>). Connected AI clients have unrestrained read, write, and command execution access to the entire file system.
   </div>
 
+  <div class="danger-alert" id="contextRecoveryNotice" style="display:none; border-color:#f0a000; color:#ffd166;">
+    <strong id="contextRecoveryTitle"></strong>
+    <div id="contextRecoveryBody" style="margin-top:6px; font-weight:400;"></div>
+  </div>
+
   <div class="grid">
 
     <!-- Card 1: MCP Tunnel Endpoint & Integrations (Full Width) -->
@@ -694,6 +699,17 @@
             <span class="slider"></span>
           </label>
         </div>
+
+        <div class="toggle-item" data-tip="Remember only exact agent instances approved in this workspace. Missing, replaced, or uncertain panes remain pending and are never silently re-enabled.">
+          <div class="toggle-meta">
+            <div class="t-title">Remember Enabled Agents</div>
+            <div class="t-desc">Workspace-specific policy; restore only verified surviving agent processes after restart.</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="togRememberAgents" onchange="saveSetting('rememberEnabledAgents', this.checked)">
+            <span class="slider"></span>
+          </label>
+        </div>
       </div>
       </details>
 
@@ -715,6 +731,7 @@
           <div class="telemetry-lbl">Registered Tools</div>
         </div>
       </div>
+      <div id="agentRestoreStatus" class="observer-help" style="margin-top:12px;"></div>
     </div>
 
     <!-- Browser observer provisioning: local human control only -->
@@ -1008,17 +1025,53 @@ function fmtUptime(s){
   return Math.floor(s/3600) + 'h ' + Math.floor((s%3600)/60) + 'm';
 }
 
+let tickInFlight = false;
 async function tick(){
+  if (tickInFlight) return;
+  tickInFlight = true;
   try {
     const res = await fetch('/api/dashboard' + q, { headers: { 'X-Easy-Mcp-Admin': ADMIN } });
     const d = await res.json();
+    let liveRecovery = null;
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 1500);
+      const rr = await fetch('/api/context-recovery' + q, { headers: { 'X-Easy-Mcp-Admin': ADMIN }, signal: controller.signal });
+      clearTimeout(timeout);
+      liveRecovery = await rr.json();
+    } catch {}
     
     // Status line in badge
     const badgeParts = ['ONLINE', 'v' + (d.version || '?'), d.project];
     if (d.readOnly) badgeParts.push('READ-ONLY');
     if (d.disableShell) badgeParts.push('SHELL OFF');
     if (d.skipJail) badgeParts.push('JAIL BYPASSED');
+    const recoveryAgents = liveRecovery?.observation_state === 'fresh' ? (liveRecovery.agents || []) : [];
+    if (recoveryAgents.some(a => a.context_fault?.observation_state === 'detected')) badgeParts.push('413 FAULT: MANUAL REVIEW');
+    if (recoveryAgents.some(a => a.context_fault?.observation_state === 'unknown')) badgeParts.push('413 OBSERVATION: AMBIGUOUS');
     document.getElementById('statusLine').textContent = badgeParts.join(' · ');
+
+    const notice = document.getElementById('contextRecoveryNotice');
+    if (notice) {
+      const title = document.getElementById('contextRecoveryTitle');
+      const body = document.getElementById('contextRecoveryBody');
+      if (liveRecovery?.observation_state === 'stale' || liveRecovery?.observation_state === 'unavailable' || !liveRecovery) {
+        notice.style.display = 'block';
+        title.textContent = '⚠ Context recovery observation is unavailable or stale';
+        body.textContent = 'No current 413 classification is shown. Preserve the current task/session and refresh the dashboard; Easy MCP will not compact, retry, or start a new session automatically.';
+      } else {
+        const faults = recoveryAgents.map(agent => ({ agent, fault: agent.context_fault })).filter(item => item.fault?.observation_state === 'detected' || item.fault?.observation_state === 'unknown');
+        notice.style.display = faults.length ? 'block' : 'none';
+        if (faults.length) {
+          const detected = faults.filter(item => item.fault.observation_state === 'detected');
+          const ambiguous = faults.filter(item => item.fault.observation_state === 'unknown');
+          title.textContent = detected.length ? '⚠ 413 request-too-large observation — manual review required' : '⚠ 413 evidence is ambiguous — manual review required';
+          const names = [...detected, ...ambiguous].map(item => item.agent.agent_id || 'unknown agent').join(', ');
+          const times = [...new Set(faults.map(item => item.fault.observed_at || 'unknown time'))].join(', ');
+          body.textContent = `Agents ${names} observed at ${times}. This does not prove model-context exhaustion. Check proxy/request-body limits, preserve the current task/session, and review native Pi/PiG recovery commands manually; Easy MCP will not compact, retry, or start a new session automatically.`;
+        }
+      }
+    }
 
     document.getElementById('jailWarn').style.display = d.skipJail ? 'block' : 'none';
     document.getElementById('togReadOnly').checked = d.readOnly;
@@ -1026,6 +1079,15 @@ async function tick(){
     const gitCommitToggle = document.getElementById('togGitCommit');
     if (gitCommitToggle) gitCommitToggle.checked = d.gitCommitEnabled === true;
     document.getElementById('togSkipJail').checked = d.skipJail;
+    const rememberAgents = document.getElementById('togRememberAgents');
+    if (rememberAgents) rememberAgents.checked = d.rememberEnabledAgents === true;
+    const restoreStatus = document.getElementById('agentRestoreStatus');
+    if (restoreStatus) {
+      const restore = d.enablementRestore || {};
+      restoreStatus.textContent = d.rememberEnabledAgents
+        ? `Agent memory: ON for this workspace · restored ${restore.restored || 0}${restore.skipped ? ` · ${restore.skipped}` : ''}`
+        : 'Agent memory: OFF for this workspace · selected agents are not restored on restart.';
+    }
 
     document.getElementById('mcpUrl').value = d.mcpUrl || '(tunnel starting...)';
     const tc = document.getElementById('tunCloudflare'), tf = document.getElementById('tunFunnel');
@@ -1079,6 +1141,8 @@ async function tick(){
 
   } catch (e) {
     document.getElementById('statusLine').textContent = 'SERVER DISCONNECTED';
+  } finally {
+    tickInFlight = false;
   }
 }
 

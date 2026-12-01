@@ -78,3 +78,15 @@ test('dashboard browser onboarding renders bounded data and explicit copy/dismis
   assert.equal(result.style.display, 'none');
   assert.equal(ui.calls.filter(call => call.request.method === 'POST').length, 1);
 });
+
+test('dashboard context recovery uses bounded single-flight status observations', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'lib', 'dashboard.html'), 'utf8');
+  assert.match(html, /fetch\('\/api\/context-recovery' \+ q/);
+  assert.match(html, /let tickInFlight = false/);
+  assert.match(html, /if \(tickInFlight\) return/);
+  assert.match(html, /setTimeout\(\(\) => controller\.abort\(\), 1500\)/);
+  assert.match(html, /faults\.filter\(item => item\.fault\.observation_state === 'detected'\)/);
+  assert.match(html, /Agents \$\{names\} observed at/);
+  assert.match(html, /getElementById\('contextRecoveryBody'\)/);
+  assert.match(html, /body\.textContent =/);
+});

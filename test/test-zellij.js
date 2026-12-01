@@ -61,15 +61,30 @@ test('zellij: remembered enablement requires exact session and pane identity', (
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : panes,
     exec: async () => ({ stdout: '', stderr: '' })
   });
-  const original = make('session-a', paneJson);
+  const identityList = JSON.parse(paneJson);
+  identityList[1].pane_pid = 4242;
+  const identityPanes = JSON.stringify(identityList);
+  const original = make('session-a', identityPanes);
   const grants = original.rememberedAgentGrants(['tab:1/pane:1']);
   assert.strictEqual(grants.length, 1);
   assert.deepStrictEqual(original.restoreRememberedAgents(grants).enabledAgents, ['tab:1/pane:1']);
-  assert.deepStrictEqual(make('session-b', paneJson).restoreRememberedAgents(grants).enabledAgents, []);
-  const renamed = paneJson.replace('"title":"Codex"', '"title":"replacement"');
+  assert.deepStrictEqual(make('session-b', identityPanes).restoreRememberedAgents(grants).enabledAgents, []);
+  const renamed = identityPanes.replace('"title":"Codex"', '"title":"replacement"');
   assert.deepStrictEqual(make('session-a', renamed).restoreRememberedAgents(grants).enabledAgents, []);
   assert.deepStrictEqual(make('session-a', '[]').restoreRememberedAgents(grants).enabledAgents, []);
   assert.deepStrictEqual(original.rememberedAgentGrants([]), []);
+});
+
+test('zellij: missing stable process identity remains pending instead of restoring', () => {
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'session-a' },
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson,
+    exec: async () => ({ stdout: '', stderr: '' })
+  });
+  const legacy = [{ workspace: '/workspace/a', session_id: 'session-a', agent_id: 'tab:1/pane:1', pane_identity: 'old' }];
+  const result = controller.restoreRememberedAgents(legacy, '/workspace/a');
+  assert.deepStrictEqual(result.enabledAgents, []);
+  assert.equal(result.details[0].state, 'pending_stable_identity');
 });
 
 test('zellij: sends file-backed instructions and reads scrollback', async () => {
@@ -355,13 +370,26 @@ test('zellij: flattened Codex completion footer recognizes only the exact traili
   assert.strictEqual(liveReady.input_readiness, 'ready');
   assert.strictEqual(liveReady.accepts_input, true);
 
+  const quota = flattened.replace('06:48›', '06:48     ⚠ 5h limit: 35% left · resets at 09:50 · /status›');
+  const quotaReady = statusResult(pane, quota, null, 1000);
+  assert.strictEqual(quotaReady.input_readiness, 'ready');
+  assert.strictEqual(quotaReady.accepts_input, true);
+  assert.strictEqual(quotaReady.codex_composer_reason, null);
+  const quotaWhitespace = quota.replace('09:50 · /status', '09:50        ·        /status');
+  assert.strictEqual(statusResult(pane, quotaWhitespace, null, 1000).input_readiness, 'ready');
+  const quotaWrapped = quota.replace(' GPT-5.6-Luna medium · ', '\nGPT-5.6-Luna medium · ');
+  assert.strictEqual(statusResult(pane, quotaWrapped, null, 1000).input_readiness, 'ready');
+
   const staleHistory = statusResult(pane, `old output\n${flattened}`, null, 1000);
   assert.strictEqual(staleHistory.input_readiness, 'ready');
   const historicalProgress = statusResult(pane, `• Working (23m • esc to interrupt)\n${flattened}`, null, 1000);
-  assert.strictEqual(historicalProgress.status, 'waiting_for_input');
-  assert.strictEqual(historicalProgress.input_readiness, 'ready');
+  assert.strictEqual(historicalProgress.input_readiness, 'unknown');
+  assert.deepStrictEqual(historicalProgress.submission_modes, []);
   const quoted = statusResult(pane, `assistant said: ${flattened}`, null, 1000);
   assert.strictEqual(quoted.input_readiness, 'unknown');
+  const quotedQuota = statusResult(pane, `assistant said: ${quota}`, null, 1000);
+  assert.strictEqual(quotedQuota.input_readiness, 'unknown');
+  assert.match(String(quotedQuota.codex_composer_reason), /completion|no_candidate/);
   const draft = statusResult(pane, flattened.replace('› Ask Codex to do anything', '› review the failing CI lane'), null, 1000);
   assert.strictEqual(draft.input_readiness, 'unknown');
   assert.strictEqual(draft.draft_present, false);
@@ -378,8 +406,11 @@ test('zellij: flattened Codex completion footer recognizes only the exact traili
     `${flattened}\n• Working (2m • esc to interrupt)`,
     `${flattened}\nSelect a model:\n1. Keep current`,
     `${flattened}\nWaiting for background terminal\n1 background terminal running`,
+    `previous instruction marker\n${flattened}`,
     flattened.replace('← for agents · ? for shortcuts', '← for agents'),
     flattened.replace('... ⚠ 3 warnings', '... Working ... ⚠ 3 warnings'),
+    quota.replace('/status› Ask Codex', '/unknown› Ask Codex'),
+    quota.replace('⚠ 5h limit: 35% left · resets at 09:50', '⚠ 5h limit: 35% left · unknown notification'),
     flattened + ' unexpected trailing text'
   ]) {
     const result = statusResult(pane, unsafe, null, 1000);

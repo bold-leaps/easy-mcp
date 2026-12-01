@@ -8,7 +8,10 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 
-const { renderTuiView, TuiClient, startTui, stringWidth, stripAnsi } = require('../lib/tui');
+const { renderTuiView, renderActivityRow, TuiClient, startTui, stringWidth, stripAnsi } = require('../lib/tui');
+const { buildToolArgumentPreview, truncateGrapheme, cellWidth } = require('../lib/argument-preview');
+const { recordCall, getStats } = require('../lib/stats');
+const { callTool } = require('../lib/tools');
 
 test('tui: renderTuiView renders all dashboard fields correctly', () => {
   const mockData = {
@@ -49,6 +52,11 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   assert.ok(clean.includes('job-1'));
   assert.ok(clean.includes('read_file'));
   assert.ok(clean.includes('Settings updated'));
+  assert.ok(clean.includes('[a] Agents'));
+  assert.ok(clean.includes('[o] Tools'));
+  const narrowFooter = stripAnsi(renderTuiView(mockData, 45, 24));
+  assert.ok(narrowFooter.includes('[a] Agents'));
+  assert.ok(narrowFooter.includes('[o] Tools'));
 
   // Test help overlay view
   const helpOutput = renderTuiView(mockData, 80, 24, '', '', true);
@@ -103,6 +111,103 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   // Test string display width
   assert.strictEqual(stringWidth('hello'), 5);
   assert.strictEqual(stringWidth('中文'), 4);
+});
+
+test('tui: argument previews are allowlisted, bounded, inert, and exact-width', () => {
+  const safe = buildToolArgumentPreview('read_file', { path: 'lib/工具.js', start_line: 12, end_line: 40, content: 'do not show this' });
+  assert.ok(safe.preview.includes('path=lib/工具.js'));
+  assert.ok(safe.preview.includes('lines=12-40'));
+  assert.ok(!safe.preview.includes('do not show'));
+  const secrets = buildToolArgumentPreview('fetch_url', { url: 'https://user:password@example.org/path?token=secret' });
+  assert.strictEqual(secrets.preview, 'host=[omitted]');
+  assert.strictEqual(buildToolArgumentPreview('fetch_url', { url: 'https://example.org/public' }).preview, 'host=[omitted]');
+  const unknown = buildToolArgumentPreview('new_role_tool', { prompt: 'hidden', token: 'secret', value: 'also hidden' });
+  assert.strictEqual(unknown.preview, 'args=1');
+  const inert = buildToolArgumentPreview('search_files', { path: 'docs', query: '\u001b[31msecret\nquery' });
+  assert.strictEqual(inert.preview, 'path=docs query=[redacted]');
+  assert.strictEqual(buildToolArgumentPreview('read_file', { path: 'docs/naïve/工具.js' }).preview, 'path=docs/naïve/工具.js');
+  for (const path of [
+    'https://user:pass@example.org/file',
+    'docs/file?sig=secret',
+    'docs/file#fragment',
+    'docs/%2e%2e/private',
+    'docs/\u001b[31mprivate',
+    'docs/@user/file'
+  ]) {
+    const preview = buildToolArgumentPreview('read_file', { path }).preview;
+    assert.equal(preview, 'path=[omitted]', `unsafe path leaked: ${path}`);
+    assert.ok(!preview.includes('private') && !preview.includes('secret'));
+  }
+  const manyKeys = {};
+  for (let i = 0; i < 1000; i += 1) manyKeys[`secret_${i}_${'x'.repeat(200)}`] = 'hidden';
+  manyKeys.safe = 'not shown';
+  const boundedUnknown = buildToolArgumentPreview('future_tool', manyKeys);
+  assert.equal(boundedUnknown.preview, '');
+  assert.ok(!boundedUnknown.preview.includes('hidden') && !boundedUnknown.preview.includes('safe'));
+  assert.equal(buildToolArgumentPreview('send_agent_message', { agent_id: `tab:${'9'.repeat(40)}/pane:2`, text: 'hidden' }).preview, 'text=[6 bytes]');
+
+  for (const width of [45, 50, 60, 80, 100, 120, 160]) {
+    const boxW = width - 2;
+    const row = renderActivityRow({ ts: '2026-11-30T20:00:00.000Z', tool: 'search_files', ok: true, ms: 12, preview: 'path=docs/plans query=registrations and more', preview_truncated: false }, boxW);
+    assert.strictEqual(stringWidth(row), boxW, `row width at ${width}`);
+    assert.ok(!row.includes('\n'));
+    assert.ok(stripAnsi(row).startsWith('│  '));
+    assert.ok(stripAnsi(row).endsWith('  │'));
+  }
+  const clipped = renderActivityRow({ ts: '2026-11-30T20:00:00.000Z', tool: 'read_file', ok: false, ms: 99, preview: 'path=docs/very-long-name', preview_truncated: true }, 58);
+  assert.strictEqual((stripAnsi(clipped).match(/\.\.\./g) || []).length, 1);
+  assert.ok(!stripAnsi(clipped).includes('…'));
+  const hidden = renderActivityRow({ ts: '2026-11-30T20:00:00.000Z', tool: 'read_file', ok: true, ms: 1, preview: 'path=secret' }, 78, false);
+  assert.ok(!stripAnsi(hidden).includes('path=secret'));
+
+  const noPreview = { ts: '2026-11-30T20:00:00.000Z', tool: 'read_file', ok: true, ms: 1 };
+  const previewText = 'path=docs/this-is-a-long-preview';
+  const availableFor = boxW => {
+    const plain = stripAnsi(renderActivityRow(noPreview, boxW));
+    const content = plain.slice(3, -3).replace(/\s+$/, '');
+    return boxW - 6 - stringWidth(content) - 2;
+  };
+  for (const boundary of [0, 1, 2, 3]) {
+    const boxW = Array.from({ length: 180 }, (_, i) => i + 30).find(width => availableFor(width) === boundary);
+    assert.ok(boxW, `found width for remaining=${boundary}`);
+    const row = stripAnsi(renderActivityRow({ ...noPreview, preview: previewText }, boxW));
+    if (boundary < 3) assert.ok(!row.includes(previewText) && !row.includes('...'));
+    else assert.ok(row.includes('...'));
+  }
+  const upstream = stripAnsi(renderActivityRow({ ...noPreview, preview: 'x', preview_truncated: true }, 70));
+  assert.ok(upstream.includes('x...'));
+  const cluster = truncateGrapheme('👩‍💻🇺🇸1️⃣e\u0301', 2, cellWidth);
+  assert.strictEqual(cluster.text, '👩‍💻');
+  const malicious = buildToolArgumentPreview('read_file', { path: 'C:\\Users\\alice\\.ssh\\id_rsa' });
+  assert.ok(!malicious.preview.includes('id_rsa'));
+  const huge = buildToolArgumentPreview('read_files', { paths: Array.from({ length: 100000 }, () => 'secret-token.txt') });
+  assert.ok(huge.preview.length < 100);
+  const agent = buildToolArgumentPreview('send_agent_message', { agent_id: 'not-an-agent', submission_mode: 'danger', text: 'hidden' });
+  assert.strictEqual(agent.preview, 'text=[6 bytes]');
+});
+
+test('tui: recent-call previews are optional bounded in-memory fields', () => {
+  const before = getStats().recentCalls.length;
+  const safePreview = buildToolArgumentPreview('write_file', { path: 'docs/plan.md', content: 'private content' });
+  recordCall('write_file', false, 7, safePreview);
+  const recent = getStats().recentCalls[0];
+  assert.ok(getStats().recentCalls.length >= before);
+  assert.strictEqual(recent.tool, 'write_file');
+  assert.ok(recent.preview.includes('path=docs/plan.md'));
+  assert.ok(!recent.preview.includes('private content'));
+});
+
+test('tui: dispatch records safe previews for success and failure', async () => {
+  const tools = [
+    { name: 'write_file', run: async () => 'ok' },
+    { name: 'read_file', run: async () => { throw new Error('fixture failure'); } }
+  ];
+  await callTool(tools, 'write_file', { path: 'docs/plan.md', content: 'do not log this' }, {});
+  await assert.rejects(() => callTool(tools, 'read_file', { path: 'docs/plan.md' }, {}), /fixture failure/);
+  const recent = getStats().recentCalls.filter(call => ['write_file', 'read_file'].includes(call.tool));
+  assert.ok(recent.some(call => call.tool === 'write_file' && call.ok === true && call.preview === 'path=docs/plan.md content=[15 bytes]'));
+  assert.ok(recent.some(call => call.tool === 'read_file' && call.ok === false && call.preview === 'path=docs/plan.md'));
+  assert.ok(recent.every(call => !String(call.preview || '').includes('do not log this')));
 });
 
 const net = require('node:net');

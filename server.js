@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const { PORT, TOKEN, ADMIN_SECRET, state, setProject, saveConfig } = require('./lib/config');
+const { PORT, TOKEN, ADMIN_SECRET, state, setProject, saveConfig, workspaceId } = require('./lib/config');
 const {
   safeEqual,
   isPublicPath,
@@ -73,13 +73,57 @@ try {
 } catch {}
 
 const ZELLIJ = createZellijController();
+const currentWorkspace = () => workspaceId(state.projectRoot);
+function workspaceRecord(workspace = currentWorkspace()) {
+  const record = state.rememberedAgentWorkspaces[workspace];
+  if (Array.isArray(record)) return { version: 1, policy: 'on', grants: record, revoked: false };
+  if (!record || typeof record !== 'object') return { version: 1, policy: 'off', grants: [], revoked: false };
+  return { version: 1, policy: record.policy === 'on' ? 'on' : 'off', grants: Array.isArray(record.grants) ? record.grants : [], revoked: record.revoked === true };
+}
+function activateProject(project) {
+  for (const agentId of state.enabledAgents) coordination.revoke({ agentId });
+  setProject(project);
+  const record = workspaceRecord();
+  state.rememberedAgents = record.grants;
+  state.rememberEnabledAgents = record.policy === 'on' && record.revoked !== true;
+  state.enablementRestore = state.rememberEnabledAgents
+    ? ZELLIJ.restoreRememberedAgents(record.grants, currentWorkspace())
+    : { restored: 0, skipped: 'remembered_enablement_disabled', details: record.grants.map(item => ({ agent_id: item.agent_id, state: 'policy_off' })) };
+  state.enabledAgents = state.enablementRestore.enabledAgents;
+}
+const initialWorkspace = currentWorkspace();
+const initialRecord = workspaceRecord(initialWorkspace);
 if (state.rememberEnabledAgents) {
-  state.enablementRestore = ZELLIJ.restoreRememberedAgents(state.rememberedAgents);
+  state.rememberedAgents = initialRecord.grants;
+  state.enablementRestore = ZELLIJ.restoreRememberedAgents(initialRecord.grants, initialWorkspace);
   state.enabledAgents = state.enablementRestore.enabledAgents;
 } else {
-  state.enablementRestore = { restored: 0, skipped: 'remembered_enablement_disabled' };
+  state.enablementRestore = { restored: 0, skipped: 'remembered_enablement_disabled', details: [] };
 }
-const TOOLS = createTools(state, setProject, ZELLIJ);
+const TOOLS = createTools(state, activateProject, ZELLIJ);
+let contextRecoveryCache = null;
+let contextRecoveryInFlight = null;
+const CONTEXT_RECOVERY_CACHE_MS = 1500;
+
+async function contextRecoverySnapshot(agentId = null) {
+  const enabled = Array.isArray(state.enabledAgents) ? [...state.enabledAgents] : [];
+  const key = JSON.stringify({ enabled, agentId: agentId || null });
+  const now = Date.now();
+  if (contextRecoveryCache?.key === key && now - contextRecoveryCache.at < CONTEXT_RECOVERY_CACHE_MS) {
+    return { ...contextRecoveryCache.data, observation_state: 'fresh', source: 'cached_status' };
+  }
+  if (contextRecoveryInFlight?.key === key) return contextRecoveryInFlight.promise;
+  const promise = ZELLIJ.statusSnapshot(enabled, agentId).then(status => {
+    const data = { mode: 'suggest', observation_state: 'fresh', source: 'current_status', observed_at: new Date().toISOString(), agents: status.agents || [] };
+    contextRecoveryCache = { key, at: Date.now(), data };
+    return data;
+  }).catch(error => {
+    if (contextRecoveryCache?.key === key) return { ...contextRecoveryCache.data, observation_state: 'stale', source: 'stale_status', error: 'status_observation_failed' };
+    return { mode: 'suggest', observation_state: 'unavailable', source: 'status_unavailable', observed_at: new Date().toISOString(), agents: [], error: 'status_observation_failed' };
+  }).finally(() => { contextRecoveryInFlight = null; });
+  contextRecoveryInFlight = { key, promise };
+  return promise;
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -275,6 +319,11 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, await ZELLIJ.statusSnapshot(state.enabledAgents, agentId));
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/context-recovery') {
+      const agentId = url.searchParams.get('agent_id') || null;
+      return sendJson(res, 200, await contextRecoverySnapshot(agentId));
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/codex-model-prompt') {
       if (state.readOnly) return sendJson(res, 403, { success: false, error: 'server_read_only' });
       const body = JSON.parse(await readBody(req) || '{}');
@@ -310,7 +359,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/set-project') {
       const { path: p } = JSON.parse(await readBody(req) || '{}');
       try {
-        setProject(p);
+        activateProject(p);
         return sendJson(res, 200, { success: true, project: state.projectRoot });
       } catch (err) {
         return sendJson(res, 400, { success: false, error: err.message });
@@ -323,7 +372,7 @@ const server = http.createServer(async (req, res) => {
       const result = await pickFolderNative({ signal: ac.signal });
       if (result.status === 'ok') {
         try {
-          setProject(result.path);
+          activateProject(result.path);
           return sendJson(res, 200, { success: true, status: 'ok', project: state.projectRoot });
         } catch (err) {
           return sendJson(res, 400, { success: false, status: 'error', error: err.message });
@@ -371,6 +420,7 @@ const server = http.createServer(async (req, res) => {
         gitCommitSupported: state.gitCommitSupported,
         agentTaskReportingEnabled: state.agentTaskReportingEnabled,
         nativeAgentInterfacesSupported: state.nativeAgentInterfacesSupported === true,
+        showToolArgumentPreviews: state.showToolArgumentPreviews !== false,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
@@ -427,6 +477,10 @@ const server = http.createServer(async (req, res) => {
         state.gitCommitEnabled = body.gitCommitEnabled;
         saveConfig({ gitCommitEnabled: state.gitCommitEnabled });
       }
+      if (typeof body.showToolArgumentPreviews === 'boolean') {
+        state.showToolArgumentPreviews = body.showToolArgumentPreviews;
+        saveConfig({ showToolArgumentPreviews: state.showToolArgumentPreviews });
+      }
       if (typeof body.skipJail === 'boolean') state.skipJail = body.skipJail;
       if (body.codexModelPromptPolicy != null) {
         if (!POLICIES.has(String(body.codexModelPromptPolicy))) {
@@ -442,19 +496,50 @@ const server = http.createServer(async (req, res) => {
         const names = new Set(TOOLS.filter(tool => !tool.agentTool).map(tool => tool.name));
         state.disabledTools = [...new Set(body.disabledTools.filter(name => typeof name === 'string' && names.has(name)))];
       }
+      const workspace = currentWorkspace();
+      const record = workspaceRecord(workspace);
+      const selectionChanged = Array.isArray(body.enabledAgents);
+      const rememberChanged = typeof body.rememberEnabledAgents === 'boolean';
+      const forgetRequested = body.forgetRememberedAgents === true;
+      const previousEnabled = new Set(state.enabledAgents);
+      let nextEnabled = state.enabledAgents;
       if (Array.isArray(body.enabledAgents)) {
-        const previous = new Set(state.enabledAgents);
-        state.enabledAgents = body.enabledAgents.length ? ZELLIJ.validEnabledAgents(body.enabledAgents) : [];
-        for (const agentId of previous) if (!state.enabledAgents.includes(agentId)) coordination.revoke({ agentId });
+        nextEnabled = body.enabledAgents.length ? ZELLIJ.validEnabledAgents(body.enabledAgents) : [];
       }
-      if (typeof body.rememberEnabledAgents === 'boolean') state.rememberEnabledAgents = body.rememberEnabledAgents;
-      if (state.rememberEnabledAgents) {
-        state.rememberedAgents = ZELLIJ.rememberedAgentGrants(state.enabledAgents);
-        saveConfig({ rememberEnabledAgents: true, rememberedAgents: state.rememberedAgents });
-      } else if (typeof body.rememberEnabledAgents === 'boolean' && body.rememberEnabledAgents === false) {
-        state.rememberedAgents = [];
-        saveConfig({ rememberEnabledAgents: false, rememberedAgents: [] });
+      const nextPolicy = rememberChanged ? body.rememberEnabledAgents : (record.policy === 'on' && !record.revoked);
+      let nextGrants = record.grants;
+      if (selectionChanged && nextPolicy) {
+        const fresh = new Map(ZELLIJ.rememberedAgentGrants(nextEnabled, workspace).map(grant => [grant.agent_id, grant]));
+        const liveIds = new Set(ZELLIJ.listPanes(true).map(pane => pane.agentId));
+        const desired = new Map();
+        for (const grant of record.grants) {
+          if (!liveIds.has(grant?.agent_id) || nextEnabled.includes(grant?.agent_id)) desired.set(grant.agent_id, grant);
+        }
+        for (const agentId of nextEnabled) if (fresh.has(agentId)) desired.set(agentId, fresh.get(agentId));
+        nextGrants = [...desired.values()];
+      } else if (rememberChanged && nextPolicy) {
+        const fresh = ZELLIJ.rememberedAgentGrants(nextEnabled, workspace);
+        const desired = new Map(record.grants.map(grant => [grant.agent_id, grant]));
+        for (const grant of fresh) desired.set(grant.agent_id, grant);
+        nextGrants = [...desired.values()];
       }
+      if (forgetRequested) nextGrants = [];
+      const persistenceAction = selectionChanged || rememberChanged || forgetRequested;
+      if (persistenceAction) {
+        const nextRecord = { version: 1, policy: nextPolicy ? 'on' : 'off', grants: nextPolicy ? nextGrants : [], revoked: rememberChanged && body.rememberEnabledAgents === false };
+        const nextRecords = { ...state.rememberedAgentWorkspaces, [workspace]: nextRecord };
+        if (!saveConfig({ rememberEnabledAgents: nextPolicy, rememberedAgents: nextRecord.grants, rememberedAgentWorkspaces: nextRecords })) {
+          return sendJson(res, 500, { success: false, error: 'remembered_agent_persistence_failed' });
+        }
+        state.rememberedAgentWorkspaces = nextRecords;
+        state.rememberedAgents = nextRecord.grants;
+        state.rememberEnabledAgents = nextPolicy;
+        state.enablementRestore = nextPolicy
+          ? ZELLIJ.restoreRememberedAgents(nextRecord.grants, workspace)
+          : { restored: 0, skipped: 'remembered_enablement_disabled', details: nextRecord.grants.map(item => ({ agent_id: item.agent_id, state: 'policy_off' })) };
+      }
+      state.enabledAgents = nextEnabled;
+      if (selectionChanged) for (const agentId of previousEnabled) if (!nextEnabled.includes(agentId)) coordination.revoke({ agentId });
       notifyToolsChanged();
       return sendJson(res, 200, {
         success: true,
@@ -464,6 +549,7 @@ const server = http.createServer(async (req, res) => {
         gitCommitSupported: state.gitCommitSupported,
         agentTaskReportingEnabled: state.agentTaskReportingEnabled,
         nativeAgentInterfacesSupported: state.nativeAgentInterfacesSupported === true,
+        showToolArgumentPreviews: state.showToolArgumentPreviews !== false,
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
