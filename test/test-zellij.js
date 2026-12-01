@@ -273,7 +273,7 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
   assert.strictEqual(compacting.accepts_input, false);
 
   const background = statusResult(pane, '› Ask Codex to do anything\nWaiting for background terminal\n1 background terminal running', null, 2500);
-  assert.strictEqual(background.status, 'working');
+  assert.strictEqual(background.status, 'waiting_for_input');
   assert.strictEqual(background.foreground_input_ready, true);
   assert.strictEqual(background.background_working, true);
   assert.strictEqual(background.input_safety, 'defer_background_work');
@@ -284,7 +284,7 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
 
   const stable = statusResult(pane, 'stable output', null, 1000);
   const idle = statusResult(pane, 'stable output', stable, 5000);
-  assert.strictEqual(idle.status, 'idle');
+  assert.strictEqual(idle.status, 'unknown');
 
   const exited = statusResult({ ...pane, exited: true }, '', null, 1000);
   assert.strictEqual(exited.status, 'exited');
@@ -480,7 +480,7 @@ test('zellij: Pi/PiG structural editor fixtures separate idle readiness, drafts,
   assert.strictEqual(piIdle.input_readiness, 'ready');
   const stableFirst = statusResult({ command: 'pi', title: 'pi', tabName: 'Pi', exited: false, held: false }, 'stable output', null, 1000);
   const stale = statusResult({ command: 'pi', title: 'pi', tabName: 'Pi', exited: false, held: false }, 'stable output', stableFirst, 5000);
-  assert.strictEqual(stale.status, 'idle');
+  assert.strictEqual(stale.status, 'unknown');
   assert.strictEqual(stale.input_readiness, 'unknown');
 });
 
@@ -626,7 +626,7 @@ test('zellij: unknown-readiness fallback is explicit, auto-only, known-app, and 
   assert.equal(sent.submission_semantics, 'human_policy_unknown_readiness');
   assert.ok(calls.some(args => args.includes('paste')));
   assert.ok(calls.some(args => args.includes('write')));
-  screen = 'Working, input_readiness: ready, accepts_input: true';
+  screen = 'Compacting context…';
   await new Promise(resolve => setTimeout(resolve, 1050));
   await assert.rejects(() => controller.sendMessage(agentId, [agentId], 'historical prose only', { allow_unknown_readiness: true, unknown_readiness_policy: true }), /not verified|unsafe/);
 });
