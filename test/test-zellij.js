@@ -362,17 +362,28 @@ test('zellij: flattened Codex completion footer recognizes only the exact traili
   assert.strictEqual(draft.draft_present, false);
   const multipleMarkers = statusResult(pane, flattened.replace('Inventory Actions artifacts', 'Inventory › Actions artifacts'), null, 1000);
   assert.strictEqual(multipleMarkers.input_readiness, 'unknown');
+  const staleCompletion = statusResult(pane, `${flattened}\nstale earlier output`, null, 1000);
+  assert.strictEqual(staleCompletion.input_readiness, 'unknown');
+  const multipleFlattened = statusResult(pane, `${flattened}\n${flattened}`, null, 1000);
+  assert.strictEqual(multipleFlattened.input_readiness, 'unknown');
+  const modelMasquerade = statusResult(pane, flattened.replace('GPT-5.6-Luna', 'draft text'), null, 1000);
+  assert.strictEqual(modelMasquerade.input_readiness, 'unknown');
 
   for (const unsafe of [
     `${flattened}\n• Working (2m • esc to interrupt)`,
     `${flattened}\nSelect a model:\n1. Keep current`,
     `${flattened}\nWaiting for background terminal\n1 background terminal running`,
-    flattened.replace('← for agents · ? for shortcuts', '← for agents')
+    flattened.replace('← for agents · ? for shortcuts', '← for agents'),
+    flattened.replace('... ⚠ 3 warnings', '... Working ... ⚠ 3 warnings'),
+    flattened + ' unexpected trailing text'
   ]) {
     const result = statusResult(pane, unsafe, null, 1000);
     assert.notStrictEqual(result.input_readiness, 'ready');
     assert.deepStrictEqual(result.submission_modes, []);
   }
+  const spinner = statusResult({ ...pane, title: 'codex ⠋' }, flattened, null, 1000);
+  assert.notStrictEqual(spinner.input_readiness, 'ready');
+  assert.deepStrictEqual(spinner.submission_modes, []);
 });
 
 test('zellij: readiness decisions log bounded evidence without terminal text', () => {
@@ -578,6 +589,31 @@ test('zellij: delivery status separates temporary pane loss from verified replac
   const unavailableStatus = unavailable.getDeliveryStatus(requestId);
   assert.strictEqual(unavailableStatus.delivery_state, 'target_unavailable');
   assert.strictEqual(unavailableStatus.availability.reason, 'zellij_unavailable');
+});
+
+test('zellij: fresh delivery recapture rejects a flattened footer when work starts', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-flattened-recapture-'));
+  const flattened = fs.readFileSync(path.join(__dirname, 'fixtures', 'codex-flattened-completion-footer.txt'), 'utf8').trimEnd();
+  let captures = 0;
+  const calls = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1' },
+    tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"codex"'),
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('dump-screen')) {
+        captures += 1;
+        return { stdout: captures === 1 ? flattened : `${flattened}\n• Working (2m • esc to interrupt)`, stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    }
+  });
+  try {
+    await assert.rejects(() => controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'do not send during active work'), /target became unsafe before delivery/);
+    assert.ok(captures >= 2);
+    assert.equal(calls.some(args => args.includes('paste') || args.includes('write')), false);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
 test('zellij: Codex working editor accepts non-interrupting auto steering', async () => {
