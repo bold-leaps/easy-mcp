@@ -66,3 +66,22 @@ test('unavailable or incomplete observation fails closed instead of claiming com
     assert.equal(result.reason, 'incomplete_or_malformed_inventory');
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
+
+test('inventory rejects an observation containing an unconfigured agent', async () => {
+  const f = fixture();
+  f.state.enabledAgents = ['tab:1/pane:1'];
+  const zellij = {
+    available: true,
+    statusSnapshot: async () => ({ available: true, agents: [
+      { agent_id: 'tab:1/pane:1', status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' },
+      { agent_id: 'tab:1/pane:2', status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' }
+    ] })
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    assert.equal(result.state, 'observe');
+    assert.equal(result.reason, 'incomplete_or_malformed_inventory');
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
