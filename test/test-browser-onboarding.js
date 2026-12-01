@@ -26,4 +26,5 @@ test('connection import rejects malformed, oversize, unknown, unsafe, and creden
 test('onboarding source is transient and redacts credentials from the preview/persistence surfaces', () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/browser/src/control-center.js'), 'utf8'); const background = fs.readFileSync(path.join(__dirname, '../integrations/browser/src/background.js'), 'utf8');
   assert.doesNotMatch(source, /localStorage|storage\.local/); assert.match(source, /One-time token held in memory until Connect/); assert.match(source, /source_tab_id/); assert.match(background, /Observer credential does not match/); assert.match(background, /credentialStore\.put/);
+  assert.match(source, /configure_worker/); assert.match(source, /worker_ack/); assert.match(source, /worker_result/); assert.match(source, /role_intent/); assert.match(background, /worker_credentials/); assert.match(background, /easyMcpWorkerAssignments/);
 });
