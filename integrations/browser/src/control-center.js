@@ -77,7 +77,7 @@ function renderWorkers(assignments = []) {
   for (const assignment of assignments) {
     const row = document.createElement('article'); row.setAttribute('aria-label', `Worker assignment ${assignment.assignment_id}`);
     const title = document.createElement('strong'); title.textContent = `${assignment.assignment_id} · ${assignment.state} · revision ${assignment.revision}`;
-    const detail = document.createElement('p'); detail.textContent = `Role ${assignment.role_intent} · worker ${assignment.worker_id} · task ${assignment.task_id} · ${assignment.scope.server_id}/${assignment.scope.workspace_id}`;
+    const detail = document.createElement('p'); detail.textContent = `Role ${assignment.role_intent} · worker ${assignment.worker_id} · task ${assignment.task_id} · target ${assignment.target?.binding_id || 'unknown'} / ${assignment.target?.conversation_key || 'unknown'} · ${assignment.scope.server_id}/${assignment.scope.workspace_id}`;
     const payload = document.createElement('pre'); payload.textContent = JSON.stringify(assignment.payload, null, 2); payload.className = 'worker-payload';
     row.append(title, detail, payload);
     if (assignment.state === 'queued') row.append(button('Acknowledge', () => workerMutation({ type: 'worker_ack', assignment_id: assignment.assignment_id, revision: assignment.revision }, row)));

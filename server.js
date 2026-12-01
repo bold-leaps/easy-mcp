@@ -233,7 +233,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const body = JSON.parse(await readBody(req) || '{}');
         if (url.pathname.endsWith('/provision')) return sendJson(res, 200, { success: true, ...browserWorker.provision({ state, projectRoot: state.projectRoot, workspaceId: currentWorkspace(), workerId: body.worker_id }) });
-        return sendJson(res, 200, { success: true, ...browserWorker.publish({ state, projectRoot: state.projectRoot, workspaceId: currentWorkspace(), workerId: body.worker_id, assignmentId: body.assignment_id, taskId: body.task_id, payload: body.payload }) });
+        return sendJson(res, 200, { success: true, ...browserWorker.publish({ state, projectRoot: state.projectRoot, workspaceId: currentWorkspace(), workerId: body.worker_id, assignmentId: body.assignment_id, taskId: body.task_id, target: body.target, payload: body.payload }) });
       } catch (error) { return sendJson(res, 400, { error: error.message }); }
     }
     if (url.pathname === '/browser/worker/inbox' && req.method === 'GET') {

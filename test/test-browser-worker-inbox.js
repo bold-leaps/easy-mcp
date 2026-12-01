@@ -18,7 +18,7 @@ test('worker inbox is separately authenticated, scoped, revisioned and durable',
   try {
     const connection = h.inbox.provision({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a' });
     const principal = h.inbox.authenticate(connection.worker_token, state);
-    const assignment = h.inbox.publish({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a', taskId: 'task-a', payload: { instruction_ref: 'task/a' } });
+    const assignment = h.inbox.publish({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a', taskId: 'task-a', target: { binding_id: 'binding-a', conversation_key: 'normal:https://chatgpt.com:conversation:abc' }, payload: { instruction_ref: 'task/a' } });
     assert.equal(h.inbox.inbox({ principal })[0].assignment_id, assignment.assignment_id);
     const ack = h.inbox.update({ principal, assignmentId: assignment.assignment_id, revision: 1, kind: 'ack' });
     assert.equal(ack.state, 'acknowledged');
@@ -32,7 +32,7 @@ test('worker inbox is default-off and rejects cross-scope or malformed writes', 
     assert.throws(() => h.inbox.provision({ state: { ...state, browserWorkerBridgeEnabled: false }, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'w' }), /unavailable/);
     const connection = h.inbox.provision({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a' });
     const principal = h.inbox.authenticate(connection.worker_token, state);
-    assert.throws(() => h.inbox.publish({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a', taskId: 't', payload: { huge: 'x'.repeat(17000) } }), /payload/);
+    assert.throws(() => h.inbox.publish({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a', taskId: 't', target: { binding_id: 'b', conversation_key: 'c' }, payload: { huge: 'x'.repeat(17000) } }), /payload/);
     assert.deepEqual(h.inbox.inbox({ principal: { ...principal, scope: { ...principal.scope, workspace_id: 'workspace-b' } } }), []);
   } finally { h.cleanup(); }
 });

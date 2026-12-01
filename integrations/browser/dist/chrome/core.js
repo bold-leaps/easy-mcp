@@ -109,15 +109,18 @@ async function fetchCompletionPage({ origin, token, afterCursor = 0, limit = 50,
 }
 function allowedWorkerOrigin(value) { return allowedObserverOrigin(value); }
 function safeWorkerId(value) { return typeof value === 'string' && /^[A-Za-z0-9._:-]{1,200}$/.test(value) ? value : null; }
+function validateWorkerTarget(value) { return value && typeof value === 'object' && !Array.isArray(value) && safeId(value.binding_id) && typeof value.conversation_key === 'string' && value.conversation_key.length > 0 && value.conversation_key.length <= 400 ? { binding_id: value.binding_id, conversation_key: value.conversation_key } : null; }
 function validateWorkerAssignment(value, expected = {}) {
   if (!value || value.protocol_version !== WORKER_PROTOCOL_VERSION || value.kind !== 'task_assignment') return null;
   const assignmentId = safeId(value.assignment_id); const taskId = safeId(value.task_id); const workerId = safeWorkerId(value.worker_id);
   const scope = value.scope;
   if (!assignmentId || !taskId || !workerId || value.role_intent !== 'worker' || !scope || !safeId(scope.server_id) || !safeId(scope.workspace_id) || typeof scope.project_root !== 'string' || scope.project_root.length > 0x400) return null;
+  const target = validateWorkerTarget(value.target);
+  if (!target || (expected.binding_id && target.binding_id !== expected.binding_id) || (expected.conversation_key && target.conversation_key !== expected.conversation_key)) return null;
   if ((expected.server_id && scope.server_id !== expected.server_id) || (expected.workspace_id && scope.workspace_id !== expected.workspace_id) || (expected.worker_id && workerId !== expected.worker_id)) return null;
   if (!Number.isSafeInteger(value.revision) || value.revision < 1 || !['queued', 'acknowledged', 'completed', 'failed', 'cancelled'].includes(value.state)) return null;
   if (!value.payload || typeof value.payload !== 'object' || Array.isArray(value.payload) || utf8Bytes(JSON.stringify(value.payload)) > MAX_MESSAGE_BYTES) return null;
-  return { protocol_version: WORKER_PROTOCOL_VERSION, kind: 'task_assignment', assignment_id: assignmentId, task_id: taskId, worker_id: workerId, scope: { server_id: scope.server_id, workspace_id: scope.workspace_id, project_root: scope.project_root }, role_intent: 'worker', revision: value.revision, state: value.state, payload: value.payload };
+  return { protocol_version: WORKER_PROTOCOL_VERSION, kind: 'task_assignment', assignment_id: assignmentId, task_id: taskId, worker_id: workerId, scope: { server_id: scope.server_id, workspace_id: scope.workspace_id, project_root: scope.project_root }, target, role_intent: 'worker', revision: value.revision, state: value.state, payload: value.payload };
 }
 async function workerRequest({ origin, token, path, method = 'GET', body = null, fetchImpl = globalThis.fetch, timeoutMs = 10000 }) {
   const safeOrigin = allowedWorkerOrigin(origin);

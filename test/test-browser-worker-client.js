@@ -12,7 +12,7 @@ test('browser worker client validates scoped assignments and keeps worker transp
   const calls = [];
   const fetchImpl = async (url, options) => {
     calls.push({ url, options });
-    if (url.endsWith('/inbox')) return response({ protocol_version: 1, assignments: [{ protocol_version: 1, kind: 'task_assignment', assignment_id: 'assignment-1', task_id: 'task-1', worker_id: 'worker-1', scope: { server_id: 'server-1', workspace_id: 'workspace-1', project_root: '/workspace' }, role_intent: 'worker', revision: 1, state: 'queued', payload: { instruction_ref: 'task-1' } }] });
+    if (url.endsWith('/inbox')) return response({ protocol_version: 1, assignments: [{ protocol_version: 1, kind: 'task_assignment', assignment_id: 'assignment-1', task_id: 'task-1', worker_id: 'worker-1', scope: { server_id: 'server-1', workspace_id: 'workspace-1', project_root: '/workspace' }, target: { binding_id: 'binding-1', conversation_key: 'normal:https://chatgpt.com:conversation:abc' }, role_intent: 'worker', revision: 1, state: 'queued', payload: { instruction_ref: 'task-1' } }] });
     return response({ assignment_id: 'assignment-1', revision: 2, state: url.endsWith('/ack') ? 'acknowledged' : 'completed', result: url.endsWith('/ack') ? null : { outcome: 'completed', summary: 'done' } });
   };
   const assignments = await core.fetchWorkerInbox({ origin: 'https://mcp.example', token: 'worker-secret', serverId: 'server-1', workspaceId: 'workspace-1', workerId: 'worker-1', fetchImpl });
