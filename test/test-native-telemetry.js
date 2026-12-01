@@ -13,12 +13,12 @@ function connected(clock = () => 1000) {
 
 test('pairing is one-use and registration issues server identity', () => {
   const { server } = connected();
-  const pairing = server.createPairing({ projectRoot: '/tmp/project' });
-  const first = server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project' });
+  const pairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex' });
+  const first = server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex' });
   assert.equal(first.role, 'telemetry');
   assert.ok(first.instance_id && first.session_id && first.epoch);
   assert.throws(() => server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project' }), /already used/);
-  assert.throws(() => server.register({ pairingCode: server.createPairing({ projectRoot: '/tmp/other' }).pairing_code, projectRoot: '/tmp/project' }), /scope/);
+  assert.throws(() => server.register({ pairingCode: server.createPairing({ projectRoot: '/tmp/other', clientFamily: 'codex' }).pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex' }), /scope/);
   const familyPairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex' });
   assert.throws(() => server.register({ pairingCode: familyPairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'pig' }), /client family/);
 });
@@ -45,6 +45,7 @@ test('heartbeat expiry is enforced', () => {
 test('sanitization excludes prompt, reasoning, credentials, and tool arguments', () => {
   const clean = sanitizeEvent({ event_type: 'codex.Stop', sequence: 1, fields: { readiness: 'ready', prompt: 'secret', reasoning: 'secret', tool_args: 'secret', source: 'codex-hook' }, prompt: 'secret', token: 'secret' });
   assert.deepEqual(clean.fields, { readiness: 'ready', source: 'codex-hook' });
+  assert.throws(() => sanitizeEvent({ event_type: 'codex.Stop', sequence: 1, fields: { source: 'arbitrary-client' } }), /source is not allowed/);
 });
 
 test('Codex hooks preserve separate unknown readiness semantics', () => {
@@ -63,7 +64,7 @@ test('bridge enforces identity, epoch, capacity, cursor safety, and field expiry
   server.append(registration.token, { instance_id: registration.instance_id, session_id: registration.session_id, epoch: 1, event_type: 'codex.SessionStart', sequence: 1, fields: { execution: 'unknown', source: 'codex-hook' } });
   assert.equal(server.replay(registration.token, 0).replay_gap, false);
   assert.throws(() => server.replay(registration.token, -1), /cursor/);
-  assert.throws(() => server.append(registration.token, { instance_id: 'other', session_id: registration.session_id, epoch: 1, event_type: 'x', sequence: 2, fields: {} }), /instance_id/);
+  assert.throws(() => server.append(registration.token, { instance_id: 'other', session_id: registration.session_id, epoch: 1, event_type: 'codex.Stop', sequence: 2, fields: {} }), /instance_id/);
   assert.equal(server.snapshot(registration.token).fields.execution.value, 'unknown');
   now += 31_000;
   assert.deepEqual(server.snapshot(registration.token).fields, {});

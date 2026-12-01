@@ -34,3 +34,37 @@ The installed PiG release exposes the required extension lifecycle and `is_idle(
 Tests are offline and disposable. No live model, agent contact, pairing, credential, client config, or production telemetry endpoint is used. Full native enablement remains blocked by design pending a verified readiness contract; this is a capability gap, not a test failure.
 
 The Codex CLI 0.172.0 exposes plugin add/list/remove and marketplace commands but no local `validate-only` command; invoking add would install and mutate client state, so it was not used. The package was instead checked with the repository-local, non-mutating command `node scripts/validate-native-adapters.js`, which validates the manifest, documented nested hook groups, command paths, and required adapter files. PiG’s documented `pig install <temporary-dir>/ext --validate-only --json` was run against a disposable copy of the real adapter and succeeded.
+
+## Human opt-in setup
+
+The production server exposes a loopback-only, telemetry-only endpoint. It is
+off unless a human creates a pairing from the local admin control plane:
+
+1. `POST /api/native-telemetry/pairing` with the local-admin header and
+   `{"client_family":"codex"}` or `{"client_family":"pig"}`.
+2. Give the one-use pairing code to the local adapter, together with the exact
+   active project path. Register at `/native-telemetry/v1/register` and keep
+   the returned credential only in the temporary client home or plugin data
+   directory.
+3. Configure the adapter's local URL and credential manually. No installer,
+   persistent client configuration edit, restart, model call, or remote
+   endpoint is performed by Easy MCP.
+4. Revoke the credential with the local-admin
+   `POST /api/native-telemetry/revoke` route. Revocation immediately rejects
+   heartbeat, replay, snapshot, and event requests.
+
+The endpoint accepts only bounded, family-specific lifecycle event names and
+the two verified source labels (`codex-hook` and `pig-extension`). Pairing is
+project- and family-bound; credentials bind to one instance/session/epoch,
+and reconnect clears prior-epoch events. The endpoint never accepts prompt
+text, reasoning, tool arguments, tool output, or credentials as telemetry
+fields. Native execution and settlement evidence may inform those dimensions
+when fresh, but readiness, drafts, menus, and terminal continuity remain
+unknown unless separately verified by the terminal observation path.
+
+Codex install/uninstall is manual: place the reviewed plugin under a temporary
+or explicitly chosen plugin directory, configure its loopback URL/token, and
+remove that directory and the local token when revoking. PiG uses the same
+manual pattern with a temporary extension source and its documented
+`pig install ... --validate-only --json` check; do not run `pig install` into a
+real client home as part of this integration.

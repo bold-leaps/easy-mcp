@@ -66,6 +66,8 @@ const { renderDashboardHtml, dashboardData } = require('./lib/dashboard');
 const coordination = require('./lib/agent-coordination');
 const browserFeed = require('./lib/browser-completion-feed');
 const { listTaskStatuses } = require('./lib/agent-tasks');
+const { NativeTelemetryServer } = require('./lib/native-telemetry');
+const { handleNativeTelemetry } = require('./lib/native-telemetry-http');
 
 let VERSION = '2.3.1';
 try {
@@ -73,6 +75,7 @@ try {
 } catch {}
 
 const ZELLIJ = createZellijController();
+const nativeTelemetry = new NativeTelemetryServer();
 // Prime the display-only inventory before the first dashboard request.  The
 // dashboard path intentionally avoids synchronous refreshes, but an entirely
 // cold cache otherwise renders an empty agent panel and leaves every toggle
@@ -193,6 +196,14 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    const nativeHandled = await handleNativeTelemetry(req, res, {
+      store: nativeTelemetry,
+      projectRoot: state.projectRoot,
+      loopback: isLoopbackHost(req.headers.host, PORT),
+      adminAuthorized: isLocalAdminRequest(req, PORT) && safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET)
+    });
+    if (nativeHandled) return;
+
     if (url.pathname === '/browser/completions' && req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
       if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 503, { error: 'browser_completion_feed_unavailable' });
