@@ -34,6 +34,18 @@ test('popup mutation cannot omit scope to reach another conversation', async () 
   assert.match(stale.error, /revision|paused/);
 });
 
+test('production queue handlers require finite integer item revisions and binding CAS for revoke', async () => {
+  const harness = loadHandler();
+  for (const type of ['queue_edit', 'queue_state', 'queue_handled', 'queue_archive', 'queue_reorder']) {
+    const base = { type, tabId: 7, conversationKey: 'normal:https://chatgpt.com:conversation:abc', bindingId: 'one', bindingRevision: 1, queueId: 'q-one', action: 'pause', direction: 'down', text: 'updated' };
+    assert.equal((await harness.invoke(base, harness.popup)).ok, false, `${type} must reject omitted revision`);
+    assert.match((await harness.invoke({ ...base, revision: Number.NaN }, harness.popup)).error, /revision/);
+    assert.match((await harness.invoke({ ...base, revision: 99 }, harness.popup)).error, /revision/);
+  }
+  assert.match((await harness.invoke({ type: 'revoke_binding', surface: 'control', bindingId: 'one' }, harness.control)).error, /revision/);
+  assert.match((await harness.invoke({ type: 'revoke_binding', surface: 'control', bindingId: 'one', bindingRevision: 99 }, harness.control)).error, /revision/);
+});
+
 test('control-only mock preparation uses the authoritative queue and holds the lease for review', async () => {
   const harness = loadHandler();
   const target = { profile: 'normal', window_id: 'window-3', tab_id: '7', origin: 'https://chatgpt.com', conversation_id: 'abc', document_id: 'doc-1' };

@@ -102,6 +102,14 @@ async function requireBindingRevision(message, popup = message.surface === 'popu
   if (message.conversationKey && message.conversationKey !== binding.conversation_key) throw new Error('Requested conversation does not match binding destination');
   return binding;
 }
+async function requireBindingMutationRevision(message) {
+  const snapshot = await coordinator.snapshot(); const binding = snapshot.bindings.find(entry => entry.binding_id === message.bindingId);
+  if (!binding || !Number.isInteger(message.bindingRevision) || message.bindingRevision < 1 || message.bindingRevision !== binding.revision) throw new Error('Explicit binding revision is stale or required');
+  return binding;
+}
+function requireQueueMutationRevision(message) {
+  if (!Number.isInteger(message.revision) || message.revision < 1) throw new Error('Explicit queue item revision is required');
+}
 async function handleMessage(message, sender) {
   const page = senderPage(sender); if (!message || typeof message.type !== 'string' || !page) throw new Error('Invalid extension message sender');
   if (message.surface && message.surface !== page) throw new Error('Caller scope assertion does not match sender page');
@@ -112,17 +120,17 @@ async function handleMessage(message, sender) {
   if (message.type === 'control_snapshot') { if (page !== 'control') throw new Error('Global snapshot is control-center only'); return { ...(await coordinator.snapshot()), pending_source_target: await readPendingControlTarget(sender.tab?.id) }; }
   if (message.type === 'acknowledge_source_target') { if (page !== 'control') throw new Error('Target acknowledgement is control-center only'); await clearPendingControlTarget(sender.tab?.id, message.generation); return { acknowledged: true, generation: message.generation || null }; }
   const popupScope = page === 'popup';
-  if (message.type === 'queue_edit') { const binding = await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision, binding.binding_id, binding.revision); }
+  if (message.type === 'queue_edit') { requireQueueMutationRevision(message); const binding = await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision, binding.binding_id, binding.revision); }
   if (message.type === 'queue_manual') { const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.addManual(message.bindingId, message.text, binding.revision); await updateBadge(); return result; }
-  if (message.type === 'queue_state') { const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.setState(message.queueId, message.action, message.revision, binding.binding_id, binding.revision); await updateBadge(); return result; }
-  if (message.type === 'queue_handled') { const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.markHandled(message.queueId, message.revision, binding.binding_id, binding.revision); await updateBadge(); return result; }
-  if (message.type === 'queue_archive') { const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.archive(message.queueId, message.revision, binding.binding_id, binding.revision); await updateBadge(); return result; }
-  if (message.type === 'queue_reorder') { const binding = await requireBindingRevision(message, popupScope); return coordinator.reorder(message.queueId, message.direction, message.revision, binding.binding_id, binding.revision); }
+  if (message.type === 'queue_state') { requireQueueMutationRevision(message); const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.setState(message.queueId, message.action, message.revision, binding.binding_id, binding.revision); await updateBadge(); return result; }
+  if (message.type === 'queue_handled') { requireQueueMutationRevision(message); const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.markHandled(message.queueId, message.revision, binding.binding_id, binding.revision); await updateBadge(); return result; }
+  if (message.type === 'queue_archive') { requireQueueMutationRevision(message); const binding = await requireBindingRevision(message, popupScope); const result = await coordinator.archive(message.queueId, message.revision, binding.binding_id, binding.revision); await updateBadge(); return result; }
+  if (message.type === 'queue_reorder') { requireQueueMutationRevision(message); const binding = await requireBindingRevision(message, popupScope); return coordinator.reorder(message.queueId, message.direction, message.revision, binding.binding_id, binding.revision); }
   if (message.type === 'queue_batch') { const binding = await requireBindingRevision(message, popupScope); return coordinator.batch(binding.conversation_key); }
   if (message.type === 'prepare_mock_draft' || message.type === 'mock_prepare_draft') throw new Error('Test-only mock delivery is unavailable in production background packages');
   if (message.type === 'prepare_draft') throw new Error('Draft preparation is unavailable in this milestone; use Copy and review manually');
   if (message.type === 'configure_binding') { if (page !== 'control') throw new Error('Binding configuration is control-center only'); return configureBinding(message); }
-  if (message.type === 'revoke_binding') { if (page !== 'control') throw new Error('Binding revocation is control-center only'); return revokeBinding(message.bindingId); }
+  if (message.type === 'revoke_binding') { if (page !== 'control') throw new Error('Binding revocation is control-center only'); await requireBindingMutationRevision(message); return revokeBinding(message.bindingId, message.bindingRevision); }
   if (message.type === 'acknowledge_gap') { if (page !== 'control') throw new Error('Gap acknowledgement is control-center only'); return coordinator.acknowledgeGap(message.bindingId); }
   throw new Error('Unsupported extension message');
 }
@@ -152,7 +160,7 @@ function configureBinding(message) {
     catch (error) { return { ...result, saved: true, reconciliation: 'pending', reconciliation_error: error.message }; }
   });
 }
-function revokeBinding(bindingId) { if (typeof bindingId !== 'string' || !bindingId) return Promise.reject(new Error('Binding identity required')); return serializeBindingWork(async () => { await coordinator.revokeBinding(bindingId); await credentialStore.remove(bindingId); await updateBadge(); return { revoked: true, binding_id: bindingId }; }); }
+function revokeBinding(bindingId, bindingRevision) { if (typeof bindingId !== 'string' || !bindingId) return Promise.reject(new Error('Binding identity required')); return serializeBindingWork(async () => { await coordinator.revokeBinding(bindingId, bindingRevision); await credentialStore.remove(bindingId); await updateBadge(); return { revoked: true, binding_id: bindingId }; }); }
 async function updateBadge() { const snapshot = await coordinator.snapshot(); const count = snapshot.queue.filter(item => !['cancelled', 'failed', 'handled', 'archived'].includes(item.delivery_state)).length; const badge = browserApi.action || browserApi.browserAction; if (badge?.setBadgeText) await badge.setBadgeText({ text: count ? String(Math.min(99, count)) : '' }); if (badge?.setBadgeBackgroundColor) await badge.setBadgeBackgroundColor({ color: '#b3261e' }); return count; }
 async function notifyCompletion() { if (!browserApi.notifications?.create) return; await browserApi.notifications.create(`easy-mcp-${Date.now()}`, { type: 'basic', iconUrl: browserApi.runtime.getURL('icon.png'), title: 'Easy MCP completion available', message: 'A completion notification is ready. Open Easy MCP to review or copy it.' }).catch(() => {}); }
 async function pollBindings() {
