@@ -1,0 +1,15 @@
+{
+  "protocol_version": 1,
+  "event_keys": [
+    "agent_id",
+    "cursor",
+    "event_id",
+    "event_kind",
+    "outcome",
+    "protocol_version",
+    "revision",
+    "server_observed_at",
+    "task_id",
+    "verification_status"
+  ]
+}
