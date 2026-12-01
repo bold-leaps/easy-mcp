@@ -62,5 +62,12 @@ disposable user data:
 `easy-mcp-release-candidate`, `easy-mcp-safe-git-commit`, and
 `easy-mcp-unknown-readiness-final`.
 
-No branches were deleted, no force removal or cleanup was used, and no live
-service or setting was changed.
+## Second pass
+
+Patch equivalence was checked with `git cherry main <branch>`, not ancestry alone. Retired branches were preserved under `refs/archive/worktree-cleanup-2026-12-01/` before their worktrees and original branch refs were removed. Meaningful uncommitted planning documents were committed into their archive refs; disposable `playground/` and `node_modules/` contents were not archived.
+
+The saved Codex prompt-policy persistence change was integrated into `main` while preserving the existing atomic config writer. An older stale-base integration attempt was detected before finalization; its complete tip is archived at `refs/archive/worktree-cleanup-2026-12-01/unsafe-integration-attempt`, and `main` was restored to the verified checkpoint before the safe integration.
+
+Liv’s active `easy-mcp-state-detection-review` worktree was explicitly skipped. The corrected Browser TUI, native adapters, browser-server-next, and plan04 worktrees also remain registered.
+
+No force removal, push, restart, live setting change, or external contact was performed.
