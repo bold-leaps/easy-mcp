@@ -136,7 +136,7 @@ it('recovery actions require consent, persist receipts, and never retry uncertai
   let calls = 0;
   const store = createStore({ dir, clock: () => 1000 });
   const record = store.begin({ fault: { observation_state: 'detected', adapter: 'pig', diagnosis: 'proxy_or_request_body_limit', confidence: 0.9, evidence: 'fixture' }, idempotencyKey: 'action-1', workspace: '/tmp/project', sessionId: 'session', agentId: 'agent', paneIdentity: 'pane' });
-  const controller = createRecoveryActionController({ store, consent: () => true, adapter: { capabilities: () => ({ compaction: true, new_session: true, bootstrap: true, session_binding: { session_id: 'session', agent_id: 'agent', pane_identity: 'pane' } }), compact() { calls += 1; return { state: 'uncertain', evidence: 'response_lost' }; }, newSession() { return { state: 'confirmed', receipt: 'session-2' }; }, bootstrap() { return { state: 'acknowledged', receipt: 'bootstrap-1' }; } } });
+  const controller = createRecoveryActionController({ store, consent: () => true, adapter: { capabilities: () => ({ compaction: true, new_session: true, bootstrap: true, session_binding: { session_id: 'session', agent_id: 'agent', pane_identity: 'pane', workspace: '/tmp/project' } }), compact() { calls += 1; return { state: 'uncertain', evidence: 'response_lost' }; }, newSession() { return { state: 'confirmed', receipt: 'session-2' }; }, bootstrap() { return { state: 'acknowledged', receipt: 'bootstrap-1' }; } } });
   const handover = controller.prepareHandover(record.recovery_id, { taskId: 'task', sessionId: 'session', summary: 'bounded', nextAction: 'manual review', idempotencyKey: 'h1' });
   assert.equal(handover.recovery_id, record.recovery_id);
   const uncertain = controller.requestCompaction(record.recovery_id, { idempotencyKey: 'c1' });
@@ -165,18 +165,18 @@ it('recovery reserves actions durably, marks thrown transport uncertain, and bin
   const fault = { observation_state: 'detected', adapter: 'pig', diagnosis: 'x', confidence: 0.9, evidence: 'fixture' };
   const failed = store.begin({ fault, idempotencyKey: 'thrown', ...scope });
   let thrownCalls = 0;
-  const thrown = createRecoveryActionController({ store, consent: () => true, adapter: { capabilities: () => ({ compaction: true, session_binding: { session_id: 'old-session', agent_id: 'agent', pane_identity: 'pane' } }), compact() { thrownCalls += 1; throw new Error('lost'); } } });
+  const thrown = createRecoveryActionController({ store, consent: () => true, adapter: { capabilities: () => ({ compaction: true, session_binding: { session_id: 'old-session', agent_id: 'agent', pane_identity: 'pane', workspace: '/tmp/project' } }), compact() { thrownCalls += 1; throw new Error('lost'); } } });
   assert.equal(thrown.requestCompaction(failed.recovery_id, { idempotencyKey: 'compact-throw' }).state, 'uncertain');
   assert.equal(thrown.requestCompaction(failed.recovery_id, { idempotencyKey: 'compact-throw' }).state, 'uncertain');
   assert.equal(thrownCalls, 1);
   assert.equal(store.get(failed.recovery_id).action_receipts.find(item => item.kind === 'compact').state, 'uncertain');
 
   const record = store.begin({ fault, idempotencyKey: 'successful', ...scope });
-  let currentBinding = { session_id: 'old-session', agent_id: 'agent', pane_identity: 'pane' };
+  let currentBinding = { session_id: 'old-session', agent_id: 'agent', pane_identity: 'pane', workspace: '/tmp/project' };
   const adapter = {
     capabilities: () => ({ compaction: true, new_session: true, bootstrap: true, session_binding: currentBinding }),
     compact() { return { state: 'succeeded', receipt: 'compact-1' }; },
-    newSession() { currentBinding = { session_id: 'new-session', agent_id: 'agent', pane_identity: 'pane' }; return { state: 'confirmed', receipt: 'session-2', session_binding: currentBinding }; },
+    newSession() { currentBinding = { session_id: 'new-session', agent_id: 'agent', pane_identity: 'pane', workspace: '/tmp/project' }; return { state: 'confirmed', receipt: 'session-2', session_binding: currentBinding }; },
     bootstrap() { return { state: 'acknowledged', receipt: 'bootstrap-1' }; }
   };
   const controller = createRecoveryActionController({ store, consent: () => true, adapter });
