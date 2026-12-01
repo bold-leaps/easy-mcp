@@ -1,0 +1,10 @@
+[
+  {"id":"binding-only-scope","status":"blocked","expected_error":"browser_observer_scope_mismatch"},
+  {"id":"mixed-exact-and-binding-scope","status":"blocked","expected_error":"browser_observer_scope_mismatch"},
+  {"id":"mutable-pane-title-cwd-command","status":"blocked","reason":"no stable process continuity"},
+  {"id":"recycled-pane-id","status":"blocked","reason":"pane identity is not authorization"},
+  {"id":"workspace-or-server-mismatch","status":"blocked","reason":"grant scope mismatch"},
+  {"id":"expired-or-revoked-grant","status":"blocked","reason":"grant is not live"},
+  {"id":"malformed-grant-store","status":"blocked","reason":"authorization storage fails closed"},
+  {"id":"restart-and-a-b-a-switch","status":"blocked","reason":"no implicit continuity or scope transfer"}
+]
