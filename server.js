@@ -66,6 +66,7 @@ const { renderDashboardHtml, dashboardData } = require('./lib/dashboard');
 const coordination = require('./lib/agent-coordination');
 const browserFeed = require('./lib/browser-completion-feed');
 const { listTaskStatuses } = require('./lib/agent-tasks');
+const { reconcileNativeObservation } = require('./lib/agent-observation');
 const { NativeTelemetryServer } = require('./lib/native-telemetry');
 const { handleNativeTelemetry } = require('./lib/native-telemetry-http');
 
@@ -76,6 +77,11 @@ try {
 
 const ZELLIJ = createZellijController();
 const nativeTelemetry = new NativeTelemetryServer();
+const bindingForAgent = agentId => {
+  if (!state.enabledAgents.includes(agentId)) return null;
+  try { return ZELLIJ.authorizationTarget(agentId, state.enabledAgents); } catch { return null; }
+};
+state.nativeTelemetryForAgent = agentId => nativeTelemetry.snapshotForAgent(agentId, bindingForAgent);
 // Prime the display-only inventory before the first dashboard request.  The
 // dashboard path intentionally avoids synchronous refreshes, but an entirely
 // cold cache otherwise renders an empty agent panel and leaves every toggle
@@ -200,7 +206,8 @@ const server = http.createServer(async (req, res) => {
       store: nativeTelemetry,
       projectRoot: state.projectRoot,
       loopback: isLoopbackHost(req.headers.host, PORT),
-      adminAuthorized: isLocalAdminRequest(req, PORT) && safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET)
+      adminAuthorized: isLocalAdminRequest(req, PORT) && safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET),
+      bindingForAgent
     });
     if (nativeHandled) return;
 
@@ -332,7 +339,8 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/api/agent-status') {
       const agentId = url.searchParams.get('agent_id') || null;
-      return sendJson(res, 200, await ZELLIJ.statusSnapshot(state.enabledAgents, agentId));
+      const status = await ZELLIJ.statusSnapshot(state.enabledAgents, agentId);
+      return sendJson(res, 200, { ...status, agents: status.agents.map(agent => reconcileNativeObservation(agent, state.nativeTelemetryForAgent(agent.agent_id))) });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/context-recovery') {

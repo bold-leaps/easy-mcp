@@ -62,6 +62,8 @@ class Outbox:
         if event_name == "session_shutdown": fields["execution"] = "closed"
         if event_name == "agent_settled": fields.update(execution="settled", settlement="settled")
         payload = {"protocol_version": "native-telemetry-v1", "instance_id": self.instance, "session_id": session_id, "epoch": int(self.epoch), "event_type": "pig." + event_name, "sequence": sequence, "idempotency_key": f"{session_id}:{sequence}:{event_name}", "fields": fields}
+        if os.environ.get("EASY_MCP_NATIVE_AGENT_ID"):
+            payload["agent_id"] = os.environ["EASY_MCP_NATIVE_AGENT_ID"][:80]
         body = json.dumps(payload, separators=(",", ":"))
         if len(body.encode()) > MAX_BYTES: return
         state.setdefault("pending", []).append(body)

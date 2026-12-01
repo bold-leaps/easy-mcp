@@ -38,6 +38,7 @@ function emitTelemetry(event, { env = process.env, dataDir = env.PLUGIN_DATA } =
   if (!target) return done({ sent: false, opted_in: false });
   const { file, state } = readState(dataDir); const key = event.session_id; const sequence = (Number.isInteger(state.sequence[key]) ? state.sequence[key] : 0) + 1; state.sequence[key] = sequence;
   const payload = { protocol_version: 'native-telemetry-v1', instance_id: env.EASY_MCP_NATIVE_INSTANCE_ID, session_id: event.session_id, epoch: Number(env.EASY_MCP_NATIVE_EPOCH), event_type: event.event_type, sequence, idempotency_key: event.idempotency_key, fields: event.fields };
+  if (env.EASY_MCP_NATIVE_AGENT_ID) payload.agent_id = env.EASY_MCP_NATIVE_AGENT_ID;
   const body = JSON.stringify(payload); if (Buffer.byteLength(body) > MAX_EVENT_BYTES) return done({ sent: false, rejected_size: true });
   state.pending.push({ payload, body }); state.pending = state.pending.slice(-MAX_OUTBOX);
   const item = state.pending[0]; send(target, item.body, env.EASY_MCP_NATIVE_TELEMETRY_TOKEN, ok => { if (ok) state.pending.shift(); writeState(file, state); done({ sent: ok, pending: state.pending.length }); });

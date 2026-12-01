@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { MockTelemetryServer, sanitizeEvent } = require('../lib/native-telemetry');
 const { codexHookToTelemetry, pigSupport } = require('../lib/native-adapters');
+const { reconcileNativeObservation } = require('../lib/agent-observation');
 
 function connected(clock = () => 1000) {
   const server = new MockTelemetryServer({ clock });
@@ -70,4 +71,18 @@ test('bridge enforces identity, epoch, capacity, cursor safety, and field expiry
   assert.deepEqual(server.snapshot(registration.token).fields, {});
   server.revoke(registration.token);
   assert.throws(() => server.heartbeat(registration.token, 2), /revoked/);
+});
+
+test('verified native binding is explicit and reconciles only fresh individual dimensions', () => {
+  const server = new (require('../lib/native-telemetry').NativeTelemetryServer)();
+  const pairing = server.createPairing({ projectRoot: '/tmp/project', clientFamily: 'codex', scopes: { agent_id: 'tab:2/pane:4', binding_target: { agent_id: 'tab:2/pane:4', session_id: 'zellij-1', pane_identity: 'stable-pane' } } });
+  const registration = server.register({ pairingCode: pairing.pairing_code, projectRoot: '/tmp/project', clientFamily: 'codex', agentId: 'tab:2/pane:4' });
+  assert.equal(registration.binding.state, 'verified');
+  assert.throws(() => server.append(registration.token, { agent_id: 'tab:9/pane:9', event_type: 'codex.Stop', instance_id: registration.instance_id, session_id: registration.session_id, epoch: 1, sequence: 1, fields: { readiness: 'unknown', source: 'codex-hook' } }), /agent_id/);
+  const terminal = { agent_id: 'tab:2/pane:4', status: 'idle', execution_state: 'idle', input_readiness: 'unknown', draft_present: false, interactive_menu_state: 'none', signals: [] };
+  const now = Date.now();
+  const merged = reconcileNativeObservation(terminal, { binding: registration.binding, instance_id: registration.instance_id, session_id: registration.session_id, epoch: 1, fields: { execution: { value: 'working', received_at: new Date(now).toISOString() }, readiness: { value: 'ready', received_at: new Date(now).toISOString() } } }, { now });
+  assert.equal(merged.execution_state, 'working');
+  assert.equal(merged.input_readiness, 'ready');
+  assert.equal(reconcileNativeObservation({ ...terminal, draft_present: true }, { ...merged.native_telemetry, binding: registration.binding, fields: { readiness: { value: 'ready', received_at: new Date(now).toISOString() } } }, { now }).input_readiness, 'unknown');
 });
