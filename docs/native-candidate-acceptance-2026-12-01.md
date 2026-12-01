@@ -1,7 +1,7 @@
 # Native continuity/retention candidate acceptance checkpoint
 
-Candidate implementation HEAD: `c80033b08df0a97044487048eddda7c9181225f0`
-Candidate acceptance-report HEAD: `1276498911eaac1857908bc8f007bc823657ab14`
+Candidate implementation baseline: `c80033b08df0a97044487048eddda7c9181225f0`
+Liv PiG outbox reviewed/integrated exactly: `be7ea88efa9138622bd4561a9bc27201fb4b5880`
 
 This candidate combines continuity checkpoint `1efb505`, Liv delivery checkpoint `9ee6821`, and the retention files/hunks copied from main. Main was not modified, merged, pushed, restarted, or installed against during this checkpoint.
 
@@ -19,6 +19,14 @@ Focused native/retention/adapter run: 25/25 passed. Native plus delivery/Zellij 
 
 The browser build test intentionally emits an unsafe-source diagnostic as part of its negative fixture; the test passed and the diagnostic was not a regression.
 
+## Liv PiG outbox review
+
+The exact Liv commit was integrated into this isolated candidate as `1b610c2`. Its receipt-loss handling, explicit retry/reconciliation path, owner-verified process lock, instance/session/epoch sequence scope, stale-event fencing, and count/serialized-state bounds match the native protocol. No identity, authorization, epoch, or readiness blocker was found.
+
+The existing PiG adapter validation test initially failed because it staged only `main.py` after the outbox was split into `outbox.py`. This candidate's packaging correction stages both required files; the actual extension validator then passed. The correction is required for the adapter to run in PiG's isolated extension environment.
+
+Focused results after the correction: **25/25** Node native/production/retention tests and **6/6** PiG outbox tests passed. Main, Liv's worktree, and live configuration were not modified.
+
 ## Protocol compatibility review
 
 - Heartbeat and reconnect use the current session epoch; expired credentials cannot reconnect or resurrect.
@@ -35,5 +43,5 @@ This is a review candidate, not an activation instruction. Before adopting it, p
 
 ## Remaining limitations
 
-PiG adapter/outbox changes are not part of this candidate and remain Liv’s work. No live hardware Zellij binding was established here; if process lifetime continuity is unavailable, the native state must remain unbound. Retention is included in this candidate, but native status/readiness still must not be treated as an input-authority grant.
+No live hardware Zellij binding was established here; if process lifetime continuity is unavailable, the native state must remain unbound. Retention is included in this candidate, but native status/readiness still must not be treated as an input-authority grant. The PiG adapter still requires a human-configured loopback endpoint and credentials; no installation, pairing, or live activation was performed.
 
