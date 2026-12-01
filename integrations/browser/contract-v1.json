@@ -1,0 +1,24 @@
+{
+  "protocol_version": 1,
+  "server_id": "server-demo",
+  "workspace_id": "workspace-demo",
+  "subscription_id": "subscription-demo",
+  "next_cursor": 2,
+  "replay_gap": false,
+  "first_cursor": 1,
+  "server_time": "2026-11-30T20:00:00.000Z",
+  "catalog_revision": "browser-completion-feed-v1",
+  "events": [{
+    "protocol_version": 1,
+    "event_id": "event-1",
+    "cursor": 1,
+    "task_id": "423e4567-e89b-42d3-a456-426614174000",
+    "agent_label": "Liv",
+    "agent_id": "tab:2/pane:6",
+    "outcome": "completed",
+    "event_kind": "completion",
+    "server_observed_at": "2026-11-30T19:59:00.000Z",
+    "verification_status": "unverified",
+    "revision": "revision-1"
+  }]
+}

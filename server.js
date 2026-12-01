@@ -64,6 +64,8 @@ const {
 } = require('./lib/mcp');
 const { renderDashboardHtml, dashboardData } = require('./lib/dashboard');
 const coordination = require('./lib/agent-coordination');
+const browserFeed = require('./lib/browser-completion-feed');
+const { listTaskStatuses } = require('./lib/agent-tasks');
 
 let VERSION = '2.3.1';
 try {
@@ -90,7 +92,15 @@ const server = http.createServer(async (req, res) => {
     req._pathToken = decodeURIComponent(pathTokenMatch[1]);
     url.pathname = '/mcp';
   }
-  let principal = coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
+  const browserToken = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '';
+  const browserRoute = url.pathname === '/browser/completions' && req.method === 'GET';
+  let browserPrincipal = null;
+  let browserAuthStoreError = false;
+  if (browserToken) {
+    try { browserPrincipal = browserFeed.authenticate(browserToken, state); } catch { browserAuthStoreError = true; }
+  }
+  if (browserPrincipal && !browserRoute) return sendJson(res, 403, { error: 'browser_observer_endpoint_only' });
+  let principal = browserPrincipal || coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
   if (principal && ['agent', 'observer'].includes(principal.role) && state.nativeAgentInterfacesSupported !== true) principal = null;
   if (principal?.role === 'agent' && principal.target) {
     try {
@@ -134,6 +144,21 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (url.pathname === '/browser/completions' && req.method === 'GET') {
+      res.setHeader('Cache-Control', 'no-store');
+      if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 503, { error: 'browser_completion_feed_unavailable' });
+      if (browserAuthStoreError) return sendJson(res, 503, { error: 'browser_completion_feed_unavailable' });
+      if (!browserPrincipal) return sendJson(res, 401, { error: 'browser_observer_unauthorized' });
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const feed = browserFeed.poll({ state, principal: browserPrincipal, projectRoot: state.projectRoot, afterCursor: url.searchParams.get('after_cursor') ?? '0', limit: Number(url.searchParams.get('limit') || 50) });
+        return sendJson(res, 200, feed);
+      } catch (err) {
+        const status = err.message === 'browser_observer_scope_mismatch' ? 403 : ['browser_observer_invalid_cursor', 'browser_observer_invalid_limit', 'browser_observer_cursor_ahead'].includes(err.message) ? 400 : 503;
+        return sendJson(res, status, { error: status === 403 ? 'browser_observer_scope_mismatch' : status === 400 ? err.message : ['browser_completion_feed_capacity', 'browser_completion_feed_identity_changed', 'browser_completion_feed_identity_unknown'].includes(err.message) ? err.message : 'browser_completion_feed_unavailable' });
+      }
+    }
+
     const isAdminRoute = url.pathname === '/' || url.pathname === '/dashboard' || url.pathname.startsWith('/api/');
     if (isAdminRoute) {
       // Dashboard control plane: local browser only — never through the
@@ -209,6 +234,25 @@ const server = http.createServer(async (req, res) => {
         version: VERSION,
         zellij: ZELLIJ
       }));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/browser-observer/options') {
+      if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 200, { enabled: false, configured: state.browserCompletionFeedEnabled === true, server_id: state.browserServerId || null, workspace_id: browserFeed.workspaceId(state.projectRoot), project_root: state.projectRoot, enabled_agents: [], tasks: [], subscriptions: [] });
+      let tasks = [];
+      try {
+        tasks = listTaskStatuses(state.projectRoot).map(item => ({ task_id: item.task_id, agent_id: item.agent_id, state: item.state, target: item.target && item.target.session_id && item.target.pane_identity ? { session_id: item.target.session_id, pane_identity: item.target.pane_identity } : null }));
+      } catch {}
+      return sendJson(res, 200, {
+        enabled: state.browserCompletionFeedEnabled === true && Boolean(state.browserServerId),
+        configured: state.browserCompletionFeedEnabled === true,
+        server_id: state.browserServerId || null,
+        workspace_id: browserFeed.workspaceId(state.projectRoot),
+        project_root: state.projectRoot,
+        enabled_agents: [],
+        future_agent_monitoring: 'disabled_until_process_continuity_is_proven',
+        tasks,
+        subscriptions: browserFeed.listSubscriptions()
+      });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/status') {
@@ -337,6 +381,21 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/api/agent-onboarding') {
       return sendJson(res, 200, { policy: state.agentOnboardingPolicy, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, default: 'terminal_only', manual_configuration: state.nativeAgentInterfacesSupported === true ? 'Pairing is explicit and scoped. Easy MCP does not install packages or edit persistent client configuration automatically.' : 'Native pairing, registration, credentials, reporting, and observer feeds are unavailable pending authorization continuity review.', registrations: state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/browser-observer/provision') {
+      try {
+        res.setHeader('Cache-Control', 'no-store');
+        const body = JSON.parse(await readBody(req) || '{}');
+        return sendJson(res, 200, browserFeed.provision({ state, projectRoot: state.projectRoot, scope: body.scope || {}, validateTarget: binding => ZELLIJ.authorizationTarget(binding.agent_id, state.enabledAgents) }));
+      } catch (err) { return sendJson(res, ['browser_completion_feed_unavailable', 'browser_observer_capacity', 'browser_observer_target_validation_unavailable'].includes(err.message) ? 503 : 400, { success: false, error: err.message }); }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/browser-observer/revoke') {
+      try {
+        const body = JSON.parse(await readBody(req) || '{}');
+        return sendJson(res, 200, browserFeed.revoke({ state, subscriptionId: body.subscription_id }));
+      } catch (err) { return sendJson(res, err.message === 'browser_completion_feed_unavailable' ? 503 : 400, { success: false, error: err.message }); }
     }
 
     if (req.method === 'POST' && url.pathname === '/api/agent-pairing') {
