@@ -91,6 +91,7 @@ test('zellij: missing stable process identity remains pending instead of restori
 test('zellij: sends file-backed instructions and reads scrollback', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-zellij-test-'));
   const calls = [];
+  let screen = 'old\nlatest';
   const controller = createZellijController({
     env: { ZELLIJ: '0', ZELLIJ_SESSION_NAME: 'test' },
     tempRoot,
@@ -100,7 +101,9 @@ test('zellij: sends file-backed instructions and reads scrollback', async () => 
     },
     exec: async (file, args) => {
       calls.push([file, ...args]);
-      if (args.includes('dump-screen')) return { stdout: '\u001b[32mold\u001b[0m\nlatest\n', stderr: '' };
+      if (args.includes('paste')) screen = `› ${args.at(-1)}\nGPT low · /tmp · ? for shortcuts`;
+      if (args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13') screen = 'old\nlatest';
+      if (args.includes('dump-screen')) return { stdout: screen, stderr: '' };
       return { stdout: '', stderr: '' };
     }
   });
@@ -555,13 +558,16 @@ test('zellij: safe delivery lifecycle refuses busy panes and detects replacement
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-delivery-test-'));
   let panes = paneJson.replace('"title":"Codex"', '"title":"codex"');
   const calls = [];
+  let screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
   const controller = createZellijController({
     env: { ZELLIJ: '1' },
     tempRoot,
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : panes,
     exec: async (file, args) => {
       calls.push(args);
-      return args.includes('dump-screen') ? { stdout: '› Ask Codex to do anything', stderr: '' } : { stdout: '', stderr: '' };
+      if (args.includes('paste')) screen = `› ${args.at(-1)}\nGPT low · /tmp · ? for shortcuts`;
+      if (args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
+      return args.includes('dump-screen') ? { stdout: screen, stderr: '' } : { stdout: '', stderr: '' };
     }
   });
   const agentId = 'tab:1/pane:1';
@@ -702,9 +708,12 @@ test('zellij: incomplete inventory is uncertainty, not replacement, before paste
     execSync: (file, args) => {
       if (args[0] === '--version') return 'zellij 0.40';
       captures += 1;
-      return captures === 1 ? paneJson : '{partial';
+      return captures <= 2 ? paneJson : '{partial';
     },
-    exec: async (file, args) => { calls.push(args); return { stdout: args.includes('dump-screen') ? '› Ask Codex to do anything' : '', stderr: '' }; }
+    exec: async (file, args) => {
+      calls.push(args);
+      return { stdout: args.includes('dump-screen') ? '› Ask Codex to do anything' : '', stderr: '' };
+    }
   });
   try {
     const requestId = '00000000-0000-4000-8000-000000000079';
@@ -714,14 +723,95 @@ test('zellij: incomplete inventory is uncertainty, not replacement, before paste
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
+test('zellij: transient incomplete inventory retries read-only and writes terminal actions once', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-transient-inventory-'));
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-inventory-log-'));
+  let captures = 0;
+  let screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
+  const calls = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'transient-inventory' }, tempRoot,
+    execSync: (file, args) => {
+      if (args[0] === '--version') return 'zellij 0.40';
+      captures += 1;
+      return captures === 3 ? '{partial' : paneJson;
+    },
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('paste')) screen = `› ${args.at(-1)}\nGPT low · /tmp · ? for shortcuts`;
+      if (args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
+      return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
+    }
+  });
+  try {
+    configure({ directory: logDir, verbosity: 'debug' });
+    const sent = await controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'retry the read-only inventory');
+    assert.equal(sent.delivery_state, 'submitted');
+    assert.equal(calls.filter(args => args.includes('paste')).length, 1);
+    assert.equal(calls.filter(args => args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13').length, 1);
+    assert.ok(captures >= 4);
+    const log = fs.readFileSync(getLoggerSettings().file, 'utf8');
+    assert.match(log, /"event":"agent_inventory_observation"/);
+    assert.match(log, /"category":"incomplete_inventory"/);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+    fs.rmSync(logDir, { recursive: true, force: true });
+  }
+});
+
+test('zellij: complete replacement after incomplete retry blocks without terminal writes', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-replaced-inventory-'));
+  let captures = 0;
+  const calls = [];
+  const replacement = paneJson.replace('{"id":1,', '{"id":9,').replace('"title":"Codex"', '"title":"replacement"');
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'replacement-inventory' }, tempRoot,
+    execSync: (file, args) => {
+      if (args[0] === '--version') return 'zellij 0.40';
+      captures += 1;
+      return captures === 3 ? '{partial' : captures === 4 ? replacement : paneJson;
+    },
+    exec: async (file, args) => { calls.push(args); return { stdout: '› Ask Codex to do anything', stderr: '' }; }
+  });
+  try {
+    await assert.rejects(() => controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'do not cross a replacement'), /target changed|continuity unavailable/);
+    assert.equal(calls.some(args => args.includes('paste') || args.includes('write')), false);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
+test('zellij: conflicting human draft after paste blocks Enter', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-human-draft-'));
+  const calls = [];
+  let screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'human-draft' }, tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson,
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('paste')) screen = '› human text typed concurrently\nGPT low · /tmp · ? for shortcuts';
+      return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
+    }
+  });
+  try {
+    await assert.rejects(() => controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'must not overwrite human text'), /could not verify the pasted instruction/);
+    assert.equal(calls.filter(args => args.includes('paste')).length, 1);
+    assert.equal(calls.some(args => args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13'), false);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
 test('zellij: server workspace grant is independent of mutable pane cwd', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-liv-cwd-'));
   const panes = paneJson.replace('"pane_cwd":"/repo"', '"pane_cwd":"/root"').replace('"process_identity":{"family":"codex","source":"fixture_process"}', '"process_identity":{"family":"codex","pid":4242,"start_time_ticks":100,"source":"fixture_process"}');
   const calls = [];
+  let screen = '› Ask Codex to do anything\nGPT low · /root · ? for shortcuts';
   const controller = createZellijController({
     env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'liv-cwd' }, tempRoot,
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : panes,
-    exec: async (file, args) => { calls.push(args); return { stdout: args.includes('dump-screen') ? '› Ask Codex to do anything' : '', stderr: '' }; }
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('paste')) screen = `› ${args.at(-1)}\nGPT low · /root · ? for shortcuts`;
+      return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
+    }
   });
   try {
     const sent = await controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'use the authorized server workspace', {
@@ -777,13 +867,16 @@ test('zellij: fresh delivery recapture rejects a flattened footer when work star
 
 test('zellij: Codex working editor accepts non-interrupting auto steering', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-codex-steer-test-'));
+  let screen = '• Working (2m 25s • esc to interrupt)\n› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
   const controller = createZellijController({
     env: { ZELLIJ: '1' },
     tempRoot,
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"codex"'),
-    exec: async (file, args) => args.includes('dump-screen')
-      ? { stdout: '• Working (2m 25s • esc to interrupt)\n› Ask Codex to do anything', stderr: '' }
-      : { stdout: '', stderr: '' }
+    exec: async (file, args) => {
+      if (args.includes('paste')) { screen = `• Working (2m 25s • esc to interrupt)\n› ${args.at(-1)}\nGPT low · /tmp · ? for shortcuts`; return { stdout: '', stderr: '' }; }
+      if (args.includes('dump-screen')) return { stdout: screen, stderr: '' };
+      return { stdout: '', stderr: '' };
+    }
   });
   try {
     const sent = await controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'guide the current work');
@@ -1010,6 +1103,7 @@ test('zellij: a replaced pane stops model navigation before Enter', async () => 
 test('zellij: per-agent send lock recovers after concurrent success and failure', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-lock-test-'));
   let pasteCount = 0;
+  let screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
   let active = 0;
   let maximum = 0;
   const controller = createZellijController({
@@ -1017,7 +1111,7 @@ test('zellij: per-agent send lock recovers after concurrent success and failure'
     tempRoot,
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"codex"'),
     exec: async (file, args) => {
-      if (args.includes('dump-screen')) return { stdout: '› Ask Codex to do anything', stderr: '' };
+      if (args.includes('dump-screen')) return { stdout: screen, stderr: '' };
       if (args.includes('paste')) {
         pasteCount += 1;
         active += 1;
@@ -1025,7 +1119,9 @@ test('zellij: per-agent send lock recovers after concurrent success and failure'
         await new Promise(resolve => setTimeout(resolve, 10));
         active -= 1;
         if (pasteCount === 1) throw new Error('simulated paste failure');
+        screen = `› ${args.at(-1)}\nGPT low · /tmp · ? for shortcuts`;
       }
+      if (args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
       return { stdout: '', stderr: '' };
     }
   });
