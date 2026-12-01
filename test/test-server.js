@@ -144,8 +144,8 @@ test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
   assert.match(writes[0], /notifications\/tools\/list_changed/);
 });
 
-test('wire surfaces hide unsupported Git preview and report the capability reason', async () => {
-  const state = { projectRoot: path.resolve(__dirname, '..'), recentProjects: [], readOnly: false, disableShell: true, skipJail: false, disabledTools: [], enabledAgents: [], gitCommitEnabled: true, gitCommitSupported: false, agentTaskReportingEnabled: false, startedAt: Date.now() };
+test('wire surfaces hide unsupported Git preview and report capability reasons', async () => {
+  const state = { projectRoot: path.resolve(__dirname, '..'), recentProjects: [], readOnly: false, disableShell: true, skipJail: false, disabledTools: [], enabledAgents: [], gitCommitEnabled: true, gitCommitSupported: false, agentTaskReportingEnabled: false, nativeGoalController: { capabilities: () => ({ supported: false, operations: [], reason: 'native_goal_interface_unavailable' }) }, startedAt: Date.now() };
   const tools = createTools(state, () => {});
   const listed = await handleRpc({ id: 1, method: 'tools/list', params: {} }, { tools, state, role: 'supervisor' });
   assert.equal(listed.result.tools.some(tool => tool.name === 'git_commit_preview'), false);
@@ -158,6 +158,7 @@ test('wire surfaces hide unsupported Git preview and report the capability reaso
   const gitRow = dashboard.tools.find(tool => tool.name === 'git_commit_preview');
   assert.equal(gitRow.enabled, false);
   assert.equal(gitRow.unavailable_reason, 'git_commit_transaction_unavailable');
+  assert.deepEqual(dashboard.nativeGoalCapabilities, { supported: false, operations: [], reason: 'native_goal_interface_unavailable' });
 });
 
 test('mcp: structured outputs and bounded binary file round trip', async () => {

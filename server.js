@@ -381,6 +381,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ...status, agents: status.agents.map(agent => reconcileNativeObservation(agent, state.nativeTelemetryForAgent(agent.agent_id))) });
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/native-goals/capabilities') {
+      const capabilities = typeof state.nativeGoalController?.capabilities === 'function'
+        ? state.nativeGoalController.capabilities()
+        : { supported: false, operations: [], reason: 'native_goal_interface_unavailable' };
+      return sendJson(res, 200, { protocol_version: 1, ...capabilities, dispatch_policy: capabilities.supported ? 'explicit_capability_only' : 'disabled', terminal_fallback: false });
+    }
+
     if (req.method === 'GET' && url.pathname === '/api/context-recovery') {
       const agentId = url.searchParams.get('agent_id') || null;
       return sendJson(res, 200, await contextRecoverySnapshot(agentId));
