@@ -66,6 +66,9 @@ const { renderDashboardHtml, dashboardData } = require('./lib/dashboard');
 const coordination = require('./lib/agent-coordination');
 const browserFeed = require('./lib/browser-completion-feed');
 const { listTaskStatuses } = require('./lib/agent-tasks');
+const { reconcileNativeObservation } = require('./lib/agent-observation');
+const { NativeTelemetryServer } = require('./lib/native-telemetry');
+const { handleNativeTelemetry } = require('./lib/native-telemetry-http');
 
 let VERSION = '2.3.1';
 try {
@@ -73,6 +76,16 @@ try {
 } catch {}
 
 const ZELLIJ = createZellijController();
+const nativeTelemetry = new NativeTelemetryServer();
+function localSocket(req) {
+  const address = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  return address === '127.0.0.1' || address === '::1';
+}
+const bindingForAgent = agentId => {
+  if (!state.enabledAgents.includes(agentId)) return null;
+  try { return ZELLIJ.authorizationTarget(agentId, state.enabledAgents); } catch { return null; }
+};
+state.nativeTelemetryForAgent = agentId => nativeTelemetry.snapshotForAgent(agentId, bindingForAgent);
 // Prime the display-only inventory before the first dashboard request.  The
 // dashboard path intentionally avoids synchronous refreshes, but an entirely
 // cold cache otherwise renders an empty agent panel and leaves every toggle
@@ -193,6 +206,17 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    const nativeHandled = await handleNativeTelemetry(req, res, {
+      store: nativeTelemetry,
+      projectRoot: state.projectRoot,
+      loopback: isLoopbackHost(req.headers.host, PORT),
+      localTransport: localSocket(req),
+      enabled: state.nativeTelemetryEnabled === true,
+      adminAuthorized: isLocalAdminRequest(req, PORT) && safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET),
+      bindingForAgent
+    });
+    if (nativeHandled) return;
+
     if (url.pathname === '/browser/completions' && req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
       if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 503, { error: 'browser_completion_feed_unavailable' });
@@ -321,7 +345,8 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/api/agent-status') {
       const agentId = url.searchParams.get('agent_id') || null;
-      return sendJson(res, 200, await ZELLIJ.statusSnapshot(state.enabledAgents, agentId));
+      const status = await ZELLIJ.statusSnapshot(state.enabledAgents, agentId);
+      return sendJson(res, 200, { ...status, agents: status.agents.map(agent => reconcileNativeObservation(agent, state.nativeTelemetryForAgent(agent.agent_id))) });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/context-recovery') {

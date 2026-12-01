@@ -11,5 +11,5 @@ process.stdin.on('end', () => {
   if (bytes > MAX_INPUT_BYTES) return;
   let input; try { input = body.trim() ? JSON.parse(body) : {}; } catch { return; }
   let event; try { event = mapCodexHook(input, bytes); } catch { return; }
-  emitTelemetry(event, {}, () => {});
+  emitTelemetry(event, { dataDir: process.env.PLUGIN_DATA }, () => {});
 });

@@ -250,6 +250,9 @@ test('tui: TuiClient integrates with server API', async () => {
       EASY_MCP_ADMIN_SECRET: TEST_ADMIN_SECRET,
       EASY_MCP_PROJECT: path.resolve(__dirname, '..'),
       EASY_MCP_TUNNEL: 'none',
+      ZELLIJ: '',
+      ZELLIJ_SESSION_NAME: '',
+      ZELLIJ_PANE_ID: '',
       HOME: testHome
     },
     stdio: ['ignore', 'pipe', 'pipe']
