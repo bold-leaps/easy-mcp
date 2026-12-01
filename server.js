@@ -69,6 +69,7 @@ const { listTaskStatuses } = require('./lib/agent-tasks');
 const { reconcileNativeObservation } = require('./lib/agent-observation');
 const { NativeTelemetryServer } = require('./lib/native-telemetry');
 const { handleNativeTelemetry } = require('./lib/native-telemetry-http');
+const { createGoalController } = require('./lib/native-goals');
 
 let VERSION = '2.3.1';
 try {
@@ -77,6 +78,7 @@ try {
 
 const ZELLIJ = createZellijController();
 const nativeTelemetry = new NativeTelemetryServer();
+state.nativeGoalController = createGoalController({ enabled: false });
 state.nativeTelemetryWorkspaceGeneration = 1;
 function localSocket(req) {
   const address = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');

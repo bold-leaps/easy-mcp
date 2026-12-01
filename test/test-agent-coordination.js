@@ -109,6 +109,16 @@ test('adapter manifests stay explicitly unverified and provide manual fallback',
   assert.ok(fallback.instructions.some(line => line.includes('does not install') || line.includes('client family')));
 });
 
+test('native goal routes are present only behind the existing native capability gate', () => {
+  const state = { projectRoot: '/tmp/project', enabledAgents: [], disabledTools: [], skipJail: false, readOnly: false, disableShell: true, agentTaskReportingEnabled: false, nativeAgentInterfacesSupported: false, nativeGoalController: { set() {}, status() {}, control() {} } };
+  const tools = createTools(state, () => {}, null);
+  const supervisor = toolList(tools, false, state, 'supervisor').map(tool => tool.name);
+  assert.equal(supervisor.includes('agent_goal_set'), false);
+  assert.equal(supervisor.includes('agent_goal_status'), false);
+  assert.equal(supervisor.includes('agent_goal_control'), false);
+  assert.equal(tools.some(tool => tool.name === 'agent_goal_set'), true);
+});
+
 test('task terminal reporting is unavailable until lifecycle authority is enabled', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-gate-'));
   const state = { projectRoot: project, enabledAgents: ['tab:1/pane:1'], disabledTools: [], skipJail: false, readOnly: false, disableShell: true, agentTaskReportingEnabled: false, nativeAgentInterfacesSupported: true };
