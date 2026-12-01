@@ -29,7 +29,7 @@ function makeSnapshot() {
 }
 function loadPage(file, ids, initial, options = {}) {
   const document = new Document(ids); const calls = []; let snapshot = initial; const active = { id: 7 }; const messages = options.messages || {};
-  const api = { tabs: { async query() { return [active]; } }, runtime: { async sendMessage(message) { calls.push(message); if (message.type === 'popup_snapshot') return { ok: true, result: { tabId: active.id, conversationKey: 'normal:https://chatgpt.com:conversation:abc', supported: true, snapshot } }; if (message.type === 'control_snapshot') return { ok: true, result: snapshot }; const response = messages[message.type]; if (typeof response === 'function') return response(message); return response || { ok: true, result: {} }; } } };
+  const api = { tabs: { async query() { if (options.tabsError) throw options.tabsError; return [active]; } }, runtime: { async sendMessage(message) { calls.push(message); if (options.runtimeError) throw options.runtimeError; if (message.type === 'popup_snapshot') return { ok: true, result: { tabId: active.id, conversationKey: 'normal:https://chatgpt.com:conversation:abc', supported: true, snapshot } }; if (message.type === 'control_snapshot') return { ok: true, result: snapshot }; const response = messages[message.type]; if (typeof response === 'function') return response(message); return response || { ok: true, result: {} }; } } };
   const context = { browser: api, chrome: undefined, document, navigator: options.navigator || {}, console, Promise, setTimeout, clearTimeout, URL, FormData: class {}, window: { prompt() { return null; }, alert() {} } }; context.globalThis = context; vm.createContext(context); vm.runInContext(fs.readFileSync(path.join(__dirname, '../integrations/browser/src', file), 'utf8'), context); return { document, calls, active, setSnapshot(value) { snapshot = value; } };
 }
 function buttons(row) { return row.children.filter(child => child.tagName === 'button'); }
@@ -42,6 +42,11 @@ test('popup DOM actions use each item binding revision and recover refresh error
 
 test('popup reports a failed mutation without claiming refresh success', async () => {
   const state = loadPage('popup.js', ['scope', 'queue', 'control'], makeSnapshot(), { messages: { queue_state: { ok: false, error: 'stale revision' } } }); await new Promise(resolve => setImmediate(resolve)); const row = state.document.querySelector('#queue').children.find(child => child.tagName === 'article'); await buttons(row)[2].onclick(); assert.match(row.children[0].textContent, /Action failed|stale revision/);
+});
+
+test('popup distinguishes a disconnected background service from an unsupported conversation', async () => {
+  const disconnected = loadPage('popup.js', ['scope', 'queue', 'control'], makeSnapshot(), { runtimeError: new Error('Could not establish connection') }); await new Promise(resolve => setImmediate(resolve)); assert.match(disconnected.document.querySelector('#scope').textContent, /background service is unavailable|extension manager/);
+  const noTab = loadPage('popup.js', ['scope', 'queue', 'control'], makeSnapshot(), { tabsError: new Error('Tabs permission denied') }); await new Promise(resolve => setImmediate(resolve)); assert.match(noTab.document.querySelector('#scope').textContent, /active tab|Tabs permission/);
 });
 
 test('popup copy never lies without clipboard and blocks stale active navigation', async () => {

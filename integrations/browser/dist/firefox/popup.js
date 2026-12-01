@@ -5,7 +5,8 @@ function actionButton(label, callback, disabled = false) { const button = docume
 function rowButtons(row) { return Array.from(row.children).filter(child => child.tagName === 'BUTTON' || child.tagName === 'button'); }
 function render(data) {
   const scope = document.querySelector('#scope'); const queue = document.querySelector('#queue'); queue.innerHTML = '';
-  if (!data?.supported) { scope.textContent = 'Current conversation unavailable. Open a supported ChatGPT conversation and reopen this popup.'; return; }
+  if (!data?.supported) { scope.textContent = data?.error || 'Current conversation unavailable. Open chatgpt.com/c/<conversation-id> or chatgpt.com/g/<project-slug>/c/<conversation-id>, then reopen this popup.'; return; }
+  scope.dataset = scope.dataset || {}; scope.dataset.conversationKey = data.conversationKey;
   const bindingsById = new Map((data.snapshot.bindings || []).map(binding => [binding.binding_id, binding])); const scopedHealth = (data.snapshot.bindings || []).map(binding => `${binding.binding_id}: ${data.snapshot.healthByBinding?.[binding.binding_id]?.state || 'not polled'}`); const hasGap = (data.snapshot.bindings || []).some(binding => data.snapshot.gapByBinding?.[binding.binding_id]?.active);
   scope.textContent = `Current conversation: ${data.conversationKey} · ${scopedHealth.join(', ') || 'Health: not polled'}${hasGap ? ' · replay gap needs review' : ''}`;
   if (hasGap) { const warning = document.createElement('p'); warning.textContent = 'The server reported a replay gap. Use Control Center to acknowledge it after reviewing the queue.'; queue.append(warning); }
@@ -35,5 +36,11 @@ function render(data) {
   }
   if (!data.snapshot.queue?.length) { const empty = document.createElement('p'); empty.textContent = 'No queued completions for this conversation.'; queue.append(empty); }
 }
-api.tabs.query({ active: true, currentWindow: true }).then(tabs => api.runtime.sendMessage({ type: 'popup_snapshot', tabId: tabs[0]?.id })).then(unwrap).then(render).catch(() => render({ supported: false }));
-document.querySelector('#control').onclick = () => api.runtime.sendMessage({ type: 'open_control_center' }).then(unwrap).catch(() => {});
+function connectionError(error) {
+  const message = error?.message || String(error || 'Unknown extension error');
+  if (/supported ChatGPT conversation|No supported ChatGPT conversation/.test(message)) return message;
+  if (/Could not open Easy MCP Control Center/.test(message)) return `${message} Open chrome://extensions (or about:debugging in Firefox), select Easy MCP, inspect Errors/service worker, and reload the correct browser package.`;
+  return `Easy MCP background service is unavailable: ${message}. Open the extension manager, inspect Errors/service worker, and reload the correct browser package (Chrome uses integrations/browser/dist/chrome; Firefox uses integrations/browser/dist/firefox).`;
+}
+api.tabs.query({ active: true, currentWindow: true }).then(tabs => { if (!tabs?.[0]?.id) throw new Error('Cannot inspect the active tab. Check the extension Tabs permission.'); return api.runtime.sendMessage({ type: 'popup_snapshot', tabId: tabs[0].id }); }).then(unwrap).then(render).catch(error => render({ supported: false, error: connectionError(error) }));
+document.querySelector('#control').onclick = () => { const scope = document.querySelector('#scope'); return api.tabs.query({ active: true, currentWindow: true }).then(tabs => api.runtime.sendMessage({ type: 'open_control_center', tabId: tabs?.[0]?.id, conversationKey: scope.dataset?.conversationKey })).then(unwrap).catch(error => { scope.textContent = connectionError(error); }); };

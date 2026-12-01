@@ -14,6 +14,12 @@ The server-side legacy feed may evolve independently, but it must preserve these
 
 From the repository root run `node integrations/browser/build.js`.
 
+The generated directories are browser-specific packages; do not load the
+Firefox directory in Chrome or the Chrome directory in Firefox. Chrome's
+package is MV3 and uses `background.service_worker`; Firefox's package is a
+WebExtension MV3 package and uses `background.scripts` for its compatibility
+loader.
+
 Chrome: open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select `integrations/browser/dist/chrome`.
 
 Firefox: open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `integrations/browser/dist/firefox/manifest.json`.

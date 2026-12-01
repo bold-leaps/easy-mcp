@@ -30,7 +30,13 @@ function render(data) {
     row.append(button('Save', () => runMutation({ ...common, type: 'queue_edit', text: text.value }, label, row)), button(item.paused ? 'Resume' : 'Pause', () => runMutation({ ...common, type: 'queue_state', action: item.paused ? 'resume' : 'pause' }, label, row)), button('Cancel', () => runMutation({ ...common, type: 'queue_state', action: 'cancel' }, label, row)), button('Mark handled', () => runMutation({ ...common, type: 'queue_handled' }, label, row)), button('Archive', () => runMutation({ ...common, type: 'queue_archive' }, label, row)), button('Move up', () => runMutation({ ...common, type: 'queue_reorder', direction: 'up' }, label, row)), button('Move down', () => runMutation({ ...common, type: 'queue_reorder', direction: 'down' }, label, row))); queue.append(row);
   }
 }
+function prefillVerifiedConversation() {
+  if (typeof location === 'undefined' || typeof URLSearchParams === 'undefined') return;
+  const params = new URLSearchParams(location.search); const fields = { chat_origin: params.get('chat_origin'), conversation_id: params.get('conversation_id'), profile: params.get('profile') };
+  for (const [name, value] of Object.entries(fields)) { const field = document.querySelector(`[name="${name}"]`); if (field && value) field.value = value; }
+}
 refresh().catch(error => { document.querySelector('#queue').textContent = error.message; });
+prefillVerifiedConversation();
 document.querySelector('#destination').onchange = event => { selectedBindingId = event.target.value; };
 document.querySelector('#manual').onclick = () => { const text = window.prompt('Manual message text'); const binding = current?.bindings?.find(item => item.binding_id === selectedBindingId); if (binding && text) api.runtime.sendMessage({ type: 'queue_manual', surface: 'control', bindingId: selectedBindingId, bindingRevision: binding.revision, text }).then(unwrap).then(refresh); };
 document.querySelector('#batch').onclick = () => { const binding = current?.bindings?.find(item => item.binding_id === selectedBindingId); if (binding) api.runtime.sendMessage({ type: 'queue_batch', surface: 'control', bindingId: binding.binding_id, bindingRevision: binding.revision, conversationKey: binding.conversation_key }).then(unwrap).then(batch => window.alert(batch.text || 'No eligible queued items')); };

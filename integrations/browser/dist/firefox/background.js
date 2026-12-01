@@ -17,10 +17,11 @@ const credentialStore = {
   async remove(bindingId) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readwrite'); tx.objectStore('credentials').delete(bindingId); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); }
 };
 
-function conversationFromUrl(url) {
-  try { const parsed = new URL(url); if (!['https://chatgpt.com', 'https://chat.openai.com'].includes(parsed.origin)) return null; const match = parsed.pathname.match(/^\/c\/([A-Za-z0-9_-]+)$/); return match ? core.conversationKey({ origin: parsed.origin, id: match[1] }) : null; } catch { return null; }
-}
 function profileForTab(tab) { return tab?.incognito ? 'incognito' : 'normal'; }
+function conversationForTab(tab) {
+  const parsed = core.parseChatConversationUrl(tab?.url || '');
+  return parsed ? { ...parsed, conversationKey: core.conversationKey({ profile: profileForTab(tab), origin: parsed.origin, id: parsed.conversationId }) } : null;
+}
 function senderPage(sender) {
   if (!sender || sender.id !== browserApi.runtime.id || typeof sender.url !== 'string') return null;
   const popup = browserApi.runtime.getURL('popup.html'); const control = browserApi.runtime.getURL('control-center.html');
@@ -29,24 +30,33 @@ function senderPage(sender) {
 async function activeTab(tabId) {
   const tab = await browserApi.tabs.get(tabId); const active = await browserApi.tabs.query({ active: true, windowId: tab.windowId });
   if (!tab || !tab.active || !active[0] || active[0].id !== tabId) throw new Error('Popup target is no longer the active tab');
-  const key = conversationFromUrl(tab.url || ''); if (!key) throw new Error('Active tab is not a supported ChatGPT conversation');
-  const expected = core.conversationKey({ profile: profileForTab(tab), origin: new URL(tab.url).origin, id: new URL(tab.url).pathname.split('/')[2] });
-  return { tab, conversationKey: expected };
+  const parsed = conversationForTab(tab); if (!parsed) throw new Error('No supported ChatGPT conversation found. Open chatgpt.com/c/<conversation-id> or chatgpt.com/g/<project-slug>/c/<conversation-id>.');
+  return { tab, ...parsed };
 }
 async function validatePopupContext(message) {
   if (!Number.isInteger(message?.tabId) || typeof message.conversationKey !== 'string') throw new Error('Explicit popup target is required');
   const target = await activeTab(message.tabId); if (target.conversationKey !== message.conversationKey) throw new Error('Popup conversation target changed'); return target;
 }
 async function currentSnapshot(tabId) {
-  const tab = await browserApi.tabs.get(tabId); const active = await browserApi.tabs.query({ active: true, windowId: tab.windowId }); if (!tab.active || !active[0] || active[0].id !== tabId) return { tabId, conversationKey: null, supported: false, snapshot: { bindings: [], queue: [], events: {} } }; const base = conversationFromUrl(tab.url || ''); const key = base ? core.conversationKey({ profile: profileForTab(tab), origin: new URL(tab.url).origin, id: new URL(tab.url).pathname.split('/')[2] }) : null;
-  return { tabId, conversationKey: key, supported: Boolean(key), snapshot: key ? await coordinator.snapshot(key) : { bindings: [], queue: [], events: {} } };
+  const tab = await browserApi.tabs.get(tabId); const active = await browserApi.tabs.query({ active: true, windowId: tab.windowId }); if (!tab.active || !active[0] || active[0].id !== tabId) return { tabId, conversationKey: null, supported: false, reason: 'inactive_tab', snapshot: { bindings: [], queue: [], events: {} } }; const parsed = conversationForTab(tab); const key = parsed?.conversationKey || null;
+  return { tabId, conversationKey: key, supported: Boolean(key), reason: key ? null : 'unsupported_url', route: parsed?.projectSlug ? 'project' : key ? 'conversation' : null, snapshot: key ? await coordinator.snapshot(key) : { bindings: [], queue: [], events: {} } };
 }
-async function openControlCenter() {
+async function openControlCenter(message = {}) {
   const url = browserApi.runtime.getURL('control-center.html');
-  const tabs = await browserApi.tabs.query({ url: `${url}*` });
-  if (tabs[0]) { await browserApi.tabs.update(tabs[0].id, { active: true }); return tabs[0].id; }
-  if (browserApi.windows?.create) { const window = await browserApi.windows.create({ url, type: 'popup', width: 900, height: 760 }); return window.id; }
-  const created = await browserApi.tabs.create({ url }); return created.id;
+  let targetUrl = url;
+  const sourceTabId = message.tabId; const sourceConversationKey = message.conversationKey;
+  if (Number.isInteger(sourceTabId) && typeof sourceConversationKey === 'string') {
+    try { const source = await activeTab(sourceTabId); if (source.conversationKey === sourceConversationKey) targetUrl += `?chat_origin=${encodeURIComponent(source.origin)}&conversation_id=${encodeURIComponent(source.conversationId)}&profile=${encodeURIComponent(profileForTab(source.tab))}`; } catch { /* Opening remains available without unsafe prefill. */ }
+  }
+  let tabs = [];
+  try { tabs = await browserApi.tabs.query({}); } catch (error) { tabs = []; }
+  const existing = tabs.filter(tab => typeof tab.url === 'string' && (tab.url === url || tab.url.startsWith(`${url}?`)));
+  if (existing[0]) { if (browserApi.windows?.update && existing[0].windowId !== undefined) await browserApi.windows.update(existing[0].windowId, { focused: true }); await browserApi.tabs.update(existing[0].id, { active: true }); return existing[0].id; }
+  const failures = [];
+  if (browserApi.windows?.create) { try { const window = await browserApi.windows.create({ url: targetUrl, type: 'popup', width: 900, height: 760 }); return window.id; } catch (error) { failures.push(`window: ${error.message}`); } }
+  if (browserApi.tabs?.create) { try { const created = await browserApi.tabs.create({ url: targetUrl }); return created.id; } catch (error) { failures.push(`tab: ${error.message}`); } }
+  if (browserApi.runtime?.openOptionsPage) { try { await browserApi.runtime.openOptionsPage(); return true; } catch (error) { failures.push(`options: ${error.message}`); } }
+  throw new Error(`Could not open Easy MCP Control Center. Check the extension service worker and Errors page. ${failures.join('; ')}`);
 }
 async function requireBindingRevision(message, popup = message.surface === 'popup') {
   const target = popup ? await validatePopupContext(message) : null; const snapshot = await coordinator.snapshot(); const item = snapshot.queue.find(entry => entry.queue_id === message.queueId);
@@ -60,7 +70,7 @@ async function handleMessage(message, sender) {
   const page = senderPage(sender); if (!message || typeof message.type !== 'string' || !page) throw new Error('Invalid extension message sender');
   if (message.surface && message.surface !== page) throw new Error('Caller scope assertion does not match sender page');
   if (message.type === 'popup_snapshot') { if (page !== 'popup' || !Number.isInteger(message.tabId)) throw new Error('Popup tab is required'); return currentSnapshot(message.tabId); }
-  if (message.type === 'open_control_center') { if (page !== 'popup' && page !== 'control') throw new Error('Control center request must originate in an extension page'); return openControlCenter(); }
+  if (message.type === 'open_control_center') { if (page !== 'popup' && page !== 'control') throw new Error('Control center request must originate in an extension page'); return openControlCenter(message); }
   if (message.type === 'control_snapshot') { if (page !== 'control') throw new Error('Global snapshot is control-center only'); return coordinator.snapshot(); }
   const popupScope = page === 'popup';
   if (message.type === 'queue_edit') { const binding = await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision, binding.binding_id, binding.revision); }

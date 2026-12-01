@@ -24,12 +24,25 @@ function safeUuid(value) { return typeof value === 'string' && /^[0-9a-f]{8}-[0-
 function safeCursor(value) { return Number.isSafeInteger(value) && value >= 0 ? value : null; }
 function safeAgentId(value) { return typeof value === 'string' && /^tab:\d+\/pane:\d+$/.test(value) ? value : null; }
 function safeConversationId(value) { return typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(value) ? value : null; }
+function safeProjectSlug(value) { return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,200}$/.test(value) ? value : null; }
 function safeOrigin(value) {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) && !u.username && !u.password ? u.origin : null; } catch { return null; }
 }
 function conversationKey({ profile = 'normal', origin, id }) {
   const o = safeOrigin(origin); const c = safeConversationId(id);
   return o && c ? `${profile}:${o}:conversation:${c}` : null;
+}
+function parseChatConversationUrl(value) {
+  try {
+    const url = new URL(value);
+    if (!['https://chatgpt.com', 'https://chat.openai.com'].includes(url.origin) || url.username || url.password || url.search || url.hash) return null;
+    const parts = url.pathname.split('/');
+    let conversationId = null; let projectSlug = null;
+    if (parts.length === 3 && parts[1] === 'c') conversationId = safeConversationId(parts[2]);
+    else if (parts.length === 5 && parts[1] === 'g' && parts[3] === 'c') { projectSlug = safeProjectSlug(parts[2]); conversationId = safeConversationId(parts[4]); }
+    if (!conversationId || (parts.length === 5 && !projectSlug)) return null;
+    return { origin: url.origin, conversationId, projectSlug };
+  } catch { return null; }
 }
 function serverKey({ serverId, origin }) {
   const id = safeId(serverId); const o = safeOrigin(origin);
@@ -287,6 +300,6 @@ function normalizeState(value) {
     queue: Array.isArray(state.queue) ? state.queue : [], bindings: Array.isArray(state.bindings) ? state.bindings : [] };
 }
 
-const api = { CONTRACT_VERSION, MAX_QUEUE_ITEMS, MAX_MESSAGE_BYTES, MAX_BATCH_ITEMS, MAX_BATCH_BYTES, MemoryStore, CompletionCoordinator, validateEvent, validateFeed, conversationKey, serverKey, allowedObserverOrigin, fetchCompletionPage, fixedNotification, boundedText, normalizeState };
+const api = { CONTRACT_VERSION, MAX_QUEUE_ITEMS, MAX_MESSAGE_BYTES, MAX_BATCH_ITEMS, MAX_BATCH_BYTES, MemoryStore, CompletionCoordinator, validateEvent, validateFeed, conversationKey, parseChatConversationUrl, serverKey, allowedObserverOrigin, fetchCompletionPage, fixedNotification, boundedText, normalizeState };
 if (typeof module !== 'undefined') module.exports = api;
 if (typeof globalThis !== 'undefined') globalThis.EasyMcpBrowserCore = api;
