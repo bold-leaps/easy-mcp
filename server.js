@@ -117,6 +117,7 @@ function activateProject(project) {
   state.enabledAgents = state.enablementRestore.enabledAgents;
 }
 const initialWorkspace = currentWorkspace();
+const currentBrowserWorkerWorkspace = () => browserFeed.workspaceId(state.projectRoot);
 const initialRecord = workspaceRecord(initialWorkspace);
 if (state.rememberEnabledAgents) {
   state.rememberedAgents = initialRecord.grants;
@@ -169,7 +170,7 @@ const server = http.createServer(async (req, res) => {
   let browserAuthStoreError = false;
   if (browserToken) {
     try { browserPrincipal = browserFeed.authenticate(browserToken, state); } catch { browserAuthStoreError = true; }
-    try { browserWorkerPrincipal = browserWorker.authenticate(browserToken, state, { projectRoot: state.projectRoot, workspaceId: currentWorkspace() }); } catch { browserAuthStoreError = true; }
+    try { browserWorkerPrincipal = browserWorker.authenticate(browserToken, state, { projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace() }); } catch { browserAuthStoreError = true; }
   }
   if (browserPrincipal && !browserRoute) return sendJson(res, 403, { error: 'browser_observer_endpoint_only' });
   if (browserWorkerPrincipal && !browserWorkerRoute) return sendJson(res, 403, { error: 'browser_worker_endpoint_only' });
@@ -231,19 +232,26 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/api/browser-worker/revoke' && req.method === 'POST') {
       if (state.browserWorkerBridgeEnabled !== true || !isLocalAdminRequest(req, PORT) || !safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET)) return sendJson(res, 503, { error: 'browser_worker_bridge_unavailable' });
-      try { const body = JSON.parse(await readBody(req) || '{}'); return sendJson(res, 200, { success: true, ...browserWorker.revoke({ state, projectRoot: state.projectRoot, workspaceId: currentWorkspace(), workerId: body.worker_id }) }); } catch (error) { return sendJson(res, 400, { error: error.message }); }
+      try { const body = JSON.parse(await readBody(req) || '{}'); return sendJson(res, 200, { success: true, ...browserWorker.revoke({ state, projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace(), workerId: body.worker_id }) }); } catch (error) { return sendJson(res, 400, { error: error.message }); }
+    }
+    if (url.pathname === '/api/browser-worker/review' && req.method === 'POST') {
+      if (state.browserWorkerBridgeEnabled !== true || !isLocalAdminRequest(req, PORT) || !safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET)) return sendJson(res, 503, { error: 'browser_worker_bridge_unavailable' });
+      try { const body = JSON.parse(await readBody(req) || '{}'); return sendJson(res, 200, { success: true, ...browserWorker.review({ state, projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace(), assignmentId: body.assignment_id, attemptId: body.attempt_id, target: body.target, outcome: body.outcome, evidence: body.evidence }) }); } catch (error) { return sendJson(res, 400, { error: error.message }); }
     }
     if (url.pathname === '/api/browser-worker/provision' || url.pathname === '/api/browser-worker/assign' || url.pathname === '/api/browser-worker/continue') {
       if (state.browserWorkerBridgeEnabled !== true || !isLocalAdminRequest(req, PORT) || !safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET)) return sendJson(res, 503, { error: 'browser_worker_bridge_unavailable' });
       try {
         const body = JSON.parse(await readBody(req) || '{}');
-        if (url.pathname.endsWith('/provision')) return sendJson(res, 200, { success: true, ...browserWorker.provision({ state, projectRoot: state.projectRoot, workspaceId: currentWorkspace(), workerId: body.worker_id }) });
-        return sendJson(res, 200, { success: true, ...browserWorker.publish({ state, projectRoot: state.projectRoot, workspaceId: currentWorkspace(), workerId: body.worker_id, assignmentId: body.assignment_id, taskId: body.task_id, attemptId: body.attempt_id, target: body.target, payload: body.payload }) });
+        if (url.pathname.endsWith('/provision')) return sendJson(res, 200, { success: true, ...browserWorker.provision({ state, projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace(), workerId: body.worker_id }) });
+        const value = url.pathname.endsWith('/continue')
+          ? browserWorker.continueAssignment({ state, projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace(), parentAssignmentId: body.parent_assignment_id, parentAttemptId: body.parent_attempt_id, parentTarget: body.parent_target, workerId: body.worker_id, assignmentId: body.assignment_id, taskId: body.task_id, attemptId: body.attempt_id, target: body.target, payload: body.payload })
+          : browserWorker.publish({ state, projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace(), workerId: body.worker_id, assignmentId: body.assignment_id, taskId: body.task_id, attemptId: body.attempt_id, target: body.target, payload: body.payload });
+        return sendJson(res, 200, { success: true, ...value });
       } catch (error) { return sendJson(res, 400, { error: error.message }); }
     }
     if (url.pathname === '/api/browser-worker/wakeups' && req.method === 'GET') {
       if (state.browserWorkerBridgeEnabled !== true || !isLocalAdminRequest(req, PORT) || !safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET)) return sendJson(res, 503, { error: 'browser_worker_bridge_unavailable' });
-      try { return sendJson(res, 200, browserWorker.wakeups({ state, projectRoot: state.projectRoot, workspaceId: currentWorkspace(), afterCursor: url.searchParams.get('after_cursor') ?? '0', limit: url.searchParams.get('limit') ?? '50' })); } catch (error) { return sendJson(res, 400, { error: error.message }); }
+      try { return sendJson(res, 200, browserWorker.wakeups({ state, projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace(), afterCursor: url.searchParams.get('after_cursor') ?? '0', limit: url.searchParams.get('limit') ?? '50' })); } catch (error) { return sendJson(res, 400, { error: error.message }); }
     }
     if (url.pathname === '/browser/worker/inbox' && req.method === 'GET') {
       if (state.browserWorkerBridgeEnabled !== true || !browserWorkerPrincipal) return sendJson(res, 401, { error: 'browser_worker_unauthorized' });
@@ -253,9 +261,9 @@ const server = http.createServer(async (req, res) => {
       if (state.browserWorkerBridgeEnabled !== true || !browserWorkerPrincipal) return sendJson(res, 401, { error: 'browser_worker_unauthorized' });
       try {
         const body = JSON.parse(await readBody(req) || '{}');
-        const freshPrincipal = browserWorker.authenticate(browserToken, state, { projectRoot: state.projectRoot, workspaceId: currentWorkspace() });
+        const freshPrincipal = browserWorker.authenticate(browserToken, state, { projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace() });
         if (!freshPrincipal) return sendJson(res, 401, { error: 'browser_worker_unauthorized' });
-        const result = browserWorker.update({ principal: freshPrincipal, state, projectRoot: state.projectRoot, workspaceId: currentWorkspace(), token: browserToken, assignmentId: body.assignment_id, revision: body.revision, attemptId: body.attempt_id, target: body.target, kind: url.pathname.endsWith('/ack') ? 'ack' : 'result', outcome: body.outcome, summary: body.summary, result: body.result });
+        const result = browserWorker.update({ principal: freshPrincipal, state, projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace(), token: browserToken, assignmentId: body.assignment_id, revision: body.revision, attemptId: body.attempt_id, target: body.target, kind: url.pathname.endsWith('/ack') ? 'ack' : 'result', outcome: body.outcome, summary: body.summary, result: body.result });
         return sendJson(res, 200, { success: true, ...result });
       } catch (error) { return sendJson(res, 400, { error: error.message }); }
     }

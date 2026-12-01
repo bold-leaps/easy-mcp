@@ -167,8 +167,11 @@ test('browser worker continuation tools are supervisor-only and default-off', as
   const supervisor = await handleRpc({ id: 1, method: 'tools/list', params: {} }, { tools, state, role: 'supervisor' });
   const observer = await handleRpc({ id: 2, method: 'tools/list', params: {} }, { tools, state, role: 'observer' });
   assert.ok(supervisor.result.tools.some(tool => tool.name === 'browser_worker_assign'));
+  assert.ok(supervisor.result.tools.some(tool => tool.name === 'browser_worker_review'));
+  assert.ok(supervisor.result.tools.some(tool => tool.name === 'browser_worker_continue'));
   assert.ok(supervisor.result.tools.some(tool => tool.name === 'browser_worker_wakeups'));
   assert.equal(observer.result.tools.some(tool => tool.name === 'browser_worker_assign'), false);
+  assert.equal(observer.result.tools.some(tool => tool.name === 'browser_worker_review'), false);
   const result = await handleRpc({ id: 3, method: 'tools/call', params: { name: 'browser_worker_wakeups', arguments: {} } }, { tools, state, role: 'supervisor' });
   assert.equal(result.result.isError, true); assert.match(result.result.content[0].text, /browser_worker_bridge_unavailable/);
 });
