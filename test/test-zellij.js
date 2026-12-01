@@ -12,7 +12,7 @@ const TEST_STORAGE = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-stora
 process.env.EASY_MCP_AGENT_STORAGE_DIR = TEST_STORAGE;
 test.after(() => fs.rmSync(TEST_STORAGE, { recursive: true, force: true }));
 
-const { createZellijController, parsePanes, stripAnsi, statusResult } = require('../lib/zellij');
+const { createZellijController, parsePanes, stripAnsi, statusResult, permitsUnknownReadiness } = require('../lib/zellij');
 const { createTools, toolList } = require('../lib/tools');
 const { handleRpc } = require('../lib/mcp');
 const { ROOT: TASK_ROOT, getTask } = require('../lib/agent-tasks');
@@ -591,6 +591,44 @@ test('zellij: safe delivery lifecycle refuses busy panes and detects replacement
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('zellij: historical readiness prose is not active progress evidence', () => {
+  const pane = { command: 'codex', title: 'codex', tabName: 'Hugo', exited: false, held: false };
+  const historical = statusResult(pane, 'working, input_readiness: ready, accepts_input: true, modes auto/steer, with progress/spinner/interruptible signals and no draft', null, 1000);
+  assert.notStrictEqual(historical.status, 'working');
+  assert.ok(!historical.signals.includes('progress_text'));
+  assert.equal(permitsUnknownReadiness({ ...historical, detector: 'codex' }, true, true, { freshCapture: true, targetVerified: true }), true);
+  assert.equal(permitsUnknownReadiness({ ...historical, detector: 'generic' }, true, true, { freshCapture: true, targetVerified: true }), false);
+  assert.equal(permitsUnknownReadiness({ ...historical, signals: ['progress_text'] }, true, true, { freshCapture: true, targetVerified: true }), false);
+  assert.equal(permitsUnknownReadiness({ ...historical, status: 'working' }, true, true, { freshCapture: true, targetVerified: true }), false);
+});
+
+test('zellij: unknown-readiness fallback is explicit, auto-only, known-app, and verified before Enter', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-unknown-readiness-final-'));
+  const panes = JSON.stringify([{ id: 1, tab_id: 1, tab_name: 'Hugo', title: 'codex', pane_command: 'codex', pane_cwd: '/tmp', exited: false, is_suppressed: false, is_selectable: true }]);
+  const calls = [];
+  let screen = 'quiet shell output';
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'unknown-final' }, tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.44.1' : panes,
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('paste')) screen = args.at(-1);
+      return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
+    }
+  });
+  const agentId = 'tab:1/pane:1';
+  await assert.rejects(() => controller.sendMessage(agentId, [agentId], 'policy off', { allow_unknown_readiness: true, unknown_readiness_policy: false }), /human-owned policy/);
+  await assert.rejects(() => controller.sendMessage(agentId, [agentId], 'steer is not allowed', { allow_unknown_readiness: true, unknown_readiness_policy: true, submission_mode: 'steer' }), /only supports submission_mode=auto/);
+  const sent = await controller.sendMessage(agentId, [agentId], 'safe unknown fallback', { allow_unknown_readiness: true, unknown_readiness_policy: true });
+  assert.equal(sent.readiness_override, 'unknown_readiness_human_policy');
+  assert.equal(sent.submission_semantics, 'human_policy_unknown_readiness');
+  assert.ok(calls.some(args => args.includes('paste')));
+  assert.ok(calls.some(args => args.includes('write')));
+  screen = 'Working, input_readiness: ready, accepts_input: true';
+  await new Promise(resolve => setTimeout(resolve, 1050));
+  await assert.rejects(() => controller.sendMessage(agentId, [agentId], 'historical prose only', { allow_unknown_readiness: true, unknown_readiness_policy: true }), /not verified|unsafe/);
 });
 
 test('zellij: delivery status separates temporary pane loss from verified replacement', () => {

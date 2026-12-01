@@ -689,6 +689,17 @@
           </label>
         </div>
 
+        <div class="toggle-item" data-tip="Allows a per-call auto-only fallback when a fresh known Codex/Pi/PiG capture is uncertain but shows no active work, menu, draft, approval, compaction, background work, or identity mismatch. Each call must opt in explicitly.">
+          <div class="toggle-meta">
+            <div class="t-title">Allow Unknown-Readiness Fallback</div>
+            <div class="t-desc">OFF by default. Requires a separate per-call opt-in and fresh safe evidence; never permits an unsafe or unavailable capture.</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="togUnknownReadiness" onchange="saveSetting('allowUnknownReadiness', this.checked)">
+            <span class="slider"></span>
+          </label>
+        </div>
+
         <div class="toggle-item" data-tip="Removes the folder jail: the AI can reach the whole filesystem instead of just the project folder. Only for isolated VMs or a VPS. Dangerous on your main machine.">
           <div class="toggle-meta">
             <div class="t-title" style="color: var(--err);">⚠ Disable Folder Jail</div>
@@ -1078,6 +1089,8 @@ async function tick(){
     document.getElementById('togDisableShell').checked = d.disableShell;
     const gitCommitToggle = document.getElementById('togGitCommit');
     if (gitCommitToggle) gitCommitToggle.checked = d.gitCommitEnabled === true;
+    const unknownReadinessToggle = document.getElementById('togUnknownReadiness');
+    if (unknownReadinessToggle) unknownReadinessToggle.checked = d.allowUnknownReadiness === true;
     document.getElementById('togSkipJail').checked = d.skipJail;
     const rememberAgents = document.getElementById('togRememberAgents');
     if (rememberAgents) rememberAgents.checked = d.rememberEnabledAgents === true;
