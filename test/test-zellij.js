@@ -350,6 +350,11 @@ test('zellij: flattened Codex completion footer recognizes only the exact traili
   assert.strictEqual(ready.draft_present, false);
   assert.deepStrictEqual(ready.submission_modes, ['auto']);
 
+  const liveWhitespace = flattened.replace('... ⚠', '                 ⚠');
+  const liveReady = statusResult(pane, liveWhitespace, null, 1000);
+  assert.strictEqual(liveReady.input_readiness, 'ready');
+  assert.strictEqual(liveReady.accepts_input, true);
+
   const staleHistory = statusResult(pane, `old output\n${flattened}`, null, 1000);
   assert.strictEqual(staleHistory.input_readiness, 'ready');
   const historicalProgress = statusResult(pane, `• Working (23m • esc to interrupt)\n${flattened}`, null, 1000);
