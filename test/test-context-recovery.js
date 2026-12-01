@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const { describe, it } = require('node:test');
 const { detect413Fault, createStore, createFixtureHandover } = require('../lib/context-recovery');
+const { createRecoveryActionController } = require('../lib/context-recovery-actions');
 const { statusResult } = require('../lib/zellij');
 const { createZellijController } = require('../lib/zellij');
 
@@ -128,4 +129,31 @@ describe('context recovery', () => {
     assert.equal(a.sha256, b.sha256);
     assert(a.summary.length <= 4000);
   });
+});
+
+it('recovery actions require consent, persist receipts, and never retry uncertainty', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-recovery-actions-'));
+  let calls = 0;
+  const store = createStore({ dir, clock: () => 1000 });
+  const record = store.begin({ fault: { observation_state: 'detected', adapter: 'pig', diagnosis: 'proxy_or_request_body_limit', confidence: 0.9, evidence: 'fixture' }, idempotencyKey: 'action-1', workspace: '/tmp/project', sessionId: 'session', agentId: 'agent', paneIdentity: 'pane' });
+  const controller = createRecoveryActionController({ store, consent: () => true, adapter: { capabilities: () => ({ compaction: true, new_session: true, bootstrap: true }), compact() { calls += 1; return { state: 'uncertain', evidence: 'response_lost' }; }, newSession() { return { state: 'confirmed', receipt: 'session-2' }; }, bootstrap() { return { state: 'acknowledged', receipt: 'bootstrap-1' }; } } });
+  const handover = controller.prepareHandover(record.recovery_id, { taskId: 'task', sessionId: 'session', summary: 'bounded', nextAction: 'manual review', idempotencyKey: 'h1' });
+  assert.equal(handover.recovery_id, record.recovery_id);
+  const uncertain = controller.requestCompaction(record.recovery_id, { idempotencyKey: 'c1' });
+  assert.equal(uncertain.state, 'uncertain');
+  assert.equal(controller.requestCompaction(record.recovery_id, { idempotencyKey: 'c1' }).state, 'uncertain');
+  assert.equal(calls, 1);
+  const latest = store.get(record.recovery_id);
+  assert.equal(latest.handover.recovery_id, record.recovery_id);
+  assert.ok(latest.action_receipts.length >= 2);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+it('new-session and bootstrap require explicit consent and capability', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-recovery-consent-'));
+  const store = createStore({ dir });
+  const record = store.begin({ fault: { observation_state: 'detected', adapter: 'pig', diagnosis: 'x', confidence: 0.2, evidence: 'fixture' }, idempotencyKey: 'consent-1', workspace: '/tmp/project', sessionId: 'session', agentId: 'agent', paneIdentity: 'pane' });
+  const controller = createRecoveryActionController({ store, adapter: { capabilities: () => ({ new_session: true }), newSession() { return { state: 'confirmed' }; } }, consent: () => false });
+  assert.throws(() => controller.requestNewSession(record.recovery_id), /consent/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
