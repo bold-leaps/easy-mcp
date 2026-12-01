@@ -70,7 +70,7 @@ test('zellij: remembered enablement requires exact session and pane identity', (
   assert.deepStrictEqual(original.restoreRememberedAgents(grants).enabledAgents, ['tab:1/pane:1']);
   assert.deepStrictEqual(make('session-b', identityPanes).restoreRememberedAgents(grants).enabledAgents, []);
   const renamed = identityPanes.replace('"title":"Codex"', '"title":"replacement"');
-  assert.deepStrictEqual(make('session-a', renamed).restoreRememberedAgents(grants).enabledAgents, []);
+  assert.deepStrictEqual(make('session-a', renamed).restoreRememberedAgents(grants).enabledAgents, ['tab:1/pane:1']);
   assert.deepStrictEqual(make('session-a', '[]').restoreRememberedAgents(grants).enabledAgents, []);
   assert.deepStrictEqual(original.rememberedAgentGrants([]), []);
 });
@@ -574,20 +574,20 @@ test('zellij: safe delivery lifecycle refuses busy panes and detects replacement
     const callsBeforeReplay = calls.length;
     const replay = await controller.sendMessage(agentId, [agentId], 'do the task', {
       correlation_key: 'delivery-replay-test',
-      project_root: '/tmp/project'
+      project_root: '/repo'
     });
     assert.strictEqual(replay.delivery_state, 'submitted');
     const callsAfterFirstCorrelatedSend = calls.length;
     const second = await controller.sendMessage(agentId, [agentId], 'do the task', {
       correlation_key: 'delivery-replay-test',
-      project_root: '/tmp/project'
+      project_root: '/repo'
     });
     assert.strictEqual(second.request_id, replay.request_id);
     assert.strictEqual(calls.length, callsAfterFirstCorrelatedSend);
     assert.ok(callsAfterFirstCorrelatedSend > callsBeforeReplay);
     await assert.rejects(() => controller.sendMessage(agentId, [agentId], 'different task', {
       correlation_key: 'delivery-replay-test',
-      project_root: '/tmp/project'
+      project_root: '/repo'
     }), /different payload/);
     panes = paneJson.replace('{"id":1,', '{"id":9,').replace('"title":"Codex"', '"title":"replacement"');
     const replaced = controller.getDeliveryStatus(sent.request_id);
@@ -618,7 +618,7 @@ test('zellij: unknown-readiness fallback is explicit, auto-only, known-app, and 
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.44.1' : panes,
     exec: async (file, args) => {
       calls.push(args);
-      if (args.includes('paste')) screen = args.at(-1);
+      if (args.includes('paste')) screen = `› ${args.at(-1)}\nGPT low · /tmp · ? for shortcuts`;
       return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
     }
   });
@@ -667,6 +667,48 @@ test('zellij: delivery status separates temporary pane loss from verified replac
   const unavailableStatus = unavailable.getDeliveryStatus(requestId);
   assert.strictEqual(unavailableStatus.delivery_state, 'target_unavailable');
   assert.strictEqual(unavailableStatus.availability.reason, 'zellij_unavailable');
+});
+
+test('zellij: delivery continuity ignores metadata but detects verified process replacement', () => {
+  const requestId = '00000000-0000-4000-8000-000000000078';
+  const original = JSON.parse(paneJson);
+  original[1].pane_pid = 4242;
+  original[1].process_identity = { family: 'codex', pid: 4242, start_time_ticks: 100, source: 'fixture_process' };
+  const renamed = JSON.parse(JSON.stringify(original));
+  renamed[1].title = 'new title'; renamed[1].pane_command = 'bash'; renamed[1].pane_cwd = '/other/workspace';
+  const replaced = JSON.parse(JSON.stringify(renamed));
+  replaced[1].pane_pid = 4243;
+  replaced[1].process_identity = { family: 'codex', pid: 4243, start_time_ticks: 200, source: 'fixture_process' };
+  const make = value => createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'continuity-test' },
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : JSON.stringify(value),
+    exec: async () => ({ stdout: '', stderr: '' })
+  });
+  const source = make(original);
+  const target = source.authorizationTarget('tab:1/pane:1', ['tab:1/pane:1']);
+  deliveryStore.upsert({ request_id: requestId, agent_id: 'tab:1/pane:1', target_signature: 'tab:1/pane:1', target: { ...target, pane_id: 1, tab_id: 1, continuity: target.continuity }, delivery_state: 'submitted', transport_state: 'submitted' });
+  const renamedStatus = make(renamed).getDeliveryStatus(requestId);
+  assert.equal(renamedStatus.availability.state, 'available');
+  const replacedStatus = make(replaced).getDeliveryStatus(requestId);
+  assert.equal(replacedStatus.availability.state, 'target_replaced');
+});
+
+test('zellij: incomplete inventory is uncertainty, not replacement, before paste', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-partial-inventory-'));
+  let captures = 0; const calls = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'partial-test' }, tempRoot,
+    execSync: (file, args) => {
+      if (args[0] === '--version') return 'zellij 0.40';
+      captures += 1;
+      return captures === 1 ? paneJson : '{partial';
+    },
+    exec: async (file, args) => { calls.push(args); return { stdout: args.includes('dump-screen') ? '› Ask Codex to do anything' : '', stderr: '' }; }
+  });
+  try {
+    await assert.rejects(() => controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'do not send'), /continuity unavailable/);
+    assert.equal(calls.some(args => args.includes('paste') || args.includes('write')), false);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
 test('zellij: fresh delivery recapture rejects a flattened footer when work starts', async () => {
