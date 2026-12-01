@@ -6,10 +6,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { assertSafeTree } = require('../scripts/package-browser-manual');
 
 const root = path.resolve(__dirname, '..');
 const packager = path.join(root, 'scripts', 'package-browser-manual.js');
-const sourceSha = '1c95034ff0b746493623c32332011caef22cada6';
+const sourceSha = 'ea6dac84b493d5bce6118afa0edd4a2e6bb8cdbf';
 
 test('packaging rejects altered browser input even with the approved SHA', () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-packaging-negative-'));
@@ -24,4 +25,17 @@ test('packaging rejects altered browser input even with the approved SHA', () =>
     fs.writeFileSync(altered, original);
     fs.rmSync(temporary, { recursive: true, force: true });
   }
+});
+
+test('packaging rejects swapped or mixed Chrome and Firefox manifest identities', () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-packaging-manifest-'));
+  const chrome = path.join(temporary, 'chrome'); const firefox = path.join(temporary, 'firefox');
+  fs.cpSync(path.join(root, 'integrations/browser/dist/chrome'), chrome, { recursive: true }); fs.cpSync(path.join(root, 'integrations/browser/dist/firefox'), firefox, { recursive: true });
+  try {
+    fs.copyFileSync(path.join(firefox, 'manifest.json'), path.join(chrome, 'manifest.json'));
+    assert.throws(() => assertSafeTree(chrome, 'chrome'), /invalid chrome manifest identity/);
+    fs.copyFileSync(path.join(root, 'integrations/browser/dist/chrome/manifest.json'), path.join(chrome, 'manifest.json'));
+    fs.copyFileSync(path.join(root, 'integrations/browser/dist/chrome/manifest.json'), path.join(firefox, 'manifest.json'));
+    assert.throws(() => assertSafeTree(firefox, 'firefox'), /invalid firefox manifest identity/);
+  } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
 });

@@ -1,6 +1,6 @@
 # Easy MCP browser manual prerelease .2
 
-Source SHA: `1c95034ff0b746493623c32332011caef22cada6`
+Source SHA: `ea6dac84b493d5bce6118afa0edd4a2e6bb8cdbf`
 Extension version: `0.1.2`
 
 This is the reviewed exact-task/manual-only prerelease. The feed is disabled by default; browser draft insertion, automatic Send, production origins, and future-agent monitoring remain disabled.

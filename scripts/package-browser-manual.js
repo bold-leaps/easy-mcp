@@ -5,7 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
-const APPROVED_SOURCE_SHA = '1c95034ff0b746493623c32332011caef22cada6';
+const APPROVED_SOURCE_SHA = 'ea6dac84b493d5bce6118afa0edd4a2e6bb8cdbf';
 const BROWSERS = ['chrome', 'firefox'];
 const FILES = ['background.js', 'control-center.html', 'control-center.js', 'core.js', 'icon.png', 'manifest.json', 'popup.html', 'popup.js', 'ui.css'];
 const SECRET_MARKERS = [Buffer.from('BEGIN PRIVATE KEY'), Buffer.from('BEGIN RSA PRIVATE KEY'), Buffer.from('gho_'), Buffer.from('EASY_MCP_TOKEN'), Buffer.from('/root/'), Buffer.from('/home/')];
@@ -62,7 +62,7 @@ function zipStored(entries) {
   return Buffer.concat([...local, centralData, end]);
 }
 
-function assertSafeTree(directory) {
+function assertSafeTree(directory, browser) {
   const names = fs.readdirSync(directory).sort();
   if (names.length !== FILES.length || names.some((name, index) => name !== FILES[index])) throw new Error(`unexpected browser distribution files in ${directory}`);
   for (const name of names) {
@@ -73,9 +73,9 @@ function assertSafeTree(directory) {
     if (SECRET_MARKERS.some(marker => data.includes(marker))) throw new Error(`sensitive marker found in ${file}`);
     if (name === 'manifest.json') {
       const manifest = JSON.parse(data.toString('utf8'));
-      const validBackground = manifest.background?.service_worker === 'background.js'
-        || JSON.stringify(manifest.background?.scripts || []) === JSON.stringify(['core.js', 'background.js']);
-      if (manifest.manifest_version !== 3 || !validBackground) throw new Error(`invalid manifest in ${file}`);
+      const expectedName = browser === 'chrome' ? 'Easy MCP Completion Notifications (Chrome MV3)' : 'Easy MCP Completion Notifications (Firefox)';
+      const expectedBackground = browser === 'chrome' ? { service_worker: 'background.js' } : { scripts: ['core.js', 'background.js'] };
+      if (manifest.manifest_version !== 3 || manifest.version !== '0.1.2' || manifest.name !== expectedName || JSON.stringify(manifest.background) !== JSON.stringify(expectedBackground)) throw new Error(`invalid ${browser} manifest identity or background in ${file}`);
       if (manifest.content_scripts || manifest.web_accessible_resources) throw new Error(`unexpected content injection in ${file}`);
     }
   }
@@ -114,7 +114,7 @@ function main() {
   const archives = [];
   for (const browser of BROWSERS) {
     const directory = path.resolve('integrations/browser/dist', browser);
-    assertSafeTree(directory);
+    assertSafeTree(directory, browser);
     const entries = FILES.map(name => ({ name, data: fs.readFileSync(path.join(directory, name)) }));
     const archive = path.join(output, `easy-mcp-browser-${browser}-manual-v1.2.zip`);
     fs.writeFileSync(archive, zipStored(entries));
@@ -125,4 +125,5 @@ function main() {
   console.log(JSON.stringify({ source_sha: sourceSha, output, archives: archives.map(file => path.basename(file)) }));
 }
 
-main();
+if (require.main === module) main();
+module.exports = { assertSafeTree, zipStored, parseArgs };
