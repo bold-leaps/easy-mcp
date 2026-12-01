@@ -193,3 +193,28 @@ it('recovery reserves actions durably, marks thrown transport uncertain, and bin
   assert.equal(store.get(record.recovery_id).stage, 'recovered');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+it('new-session binding is validated before an acknowledged receipt is persisted', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-recovery-binding-reject-'));
+  try {
+    const store = createStore({ dir });
+    const scope = { workspace: '/tmp/project', sessionId: 'old-session', agentId: 'agent', paneIdentity: 'pane' };
+    const record = store.begin({ fault: { observation_state: 'detected', adapter: 'pig', diagnosis: 'x', confidence: 0.9, evidence: 'fixture' }, idempotencyKey: 'binding-reject', ...scope });
+    let binding = { session_id: 'old-session', agent_id: 'agent', pane_identity: 'pane', workspace: '/tmp/project' };
+    const controller = createRecoveryActionController({ store, consent: () => true, adapter: {
+      capabilities: () => ({ compaction: true, new_session: true, session_binding: binding }),
+      compact: () => ({ state: 'succeeded', receipt: 'compact-1' }),
+      newSession: () => ({ state: 'confirmed', receipt: 'session-1', session_binding: binding })
+    } });
+    store.transition(record.recovery_id, 'diagnosed');
+    controller.requestCompaction(record.recovery_id, { idempotencyKey: 'compact' });
+    controller.prepareHandover(record.recovery_id, { sessionId: 'old-session', summary: 'bounded', nextAction: 'continue' });
+    store.transition(record.recovery_id, 'handover_required');
+    store.transition(record.recovery_id, 'handover_requested');
+    store.transition(record.recovery_id, 'handover_ready');
+    assert.throws(() => controller.requestNewSession(record.recovery_id, { idempotencyKey: 'new-session-invalid' }), /new_session_binding_mismatch/);
+    const action = store.get(record.recovery_id).action_receipts.find(item => item.kind === 'new_session');
+    assert.equal(action.state, 'failed');
+    assert.equal(action.receipt, '');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

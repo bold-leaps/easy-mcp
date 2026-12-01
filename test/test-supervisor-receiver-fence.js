@@ -7,12 +7,13 @@ const os = require('os');
 const path = require('path');
 const { SupervisorReceiverFence } = require('../lib/supervisor-receiver-fence');
 const { SupervisorLedgerStore } = require('../lib/supervisor-ledger-store');
+const { SupervisorPilotTransport } = require('../lib/supervisor-pilot-transport');
 
 const scope = { installation_id: 'install-1', workspace_id: 'workspace-1', supervisor_scope: 'supervisor-1' };
 function fixture(root) {
   const ledger = new SupervisorLedgerStore({ scope, file: path.join(root, 'ledger.json') });
   const receiver = new SupervisorReceiverFence({ scope, file: path.join(root, 'receiver.json') });
-  const base = { scope, work_item_id: 'work-1', attempt_id: 'attempt-1', idempotency_key: 'assign-1', payload: { objective: 'fixture' }, expected_revision: 0 };
+  const base = { scope, work_item_id: 'work-1', attempt_id: 'attempt-1', idempotency_key: 'assign-1', payload: { objective: 'fixture', plan_revision: 0, policy_revision: 0, inventory_generation: 1, input_readiness: 'ready', target_grant: true }, target_binding: { principal_id: 'agent', agent_instance_id: 'instance', session_id: 'session', session_generation: 1 }, expected_revision: 0 };
   ledger.append(base); ledger.transition({ ...base, transport_state: 'prepared', expected_revision: 1 });
   const reserved = ledger.reserve({ ...base, reservation_id: 'reservation-1', owner_id: 'supervisor-1', fence_generation: 1, expected_revision: 2 });
   return { ledger, receiver, intent: reserved.intent };
@@ -32,4 +33,25 @@ test('receiver fence refuses a different reservation for an accepted attempt', (
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-receiver-replay-'));
   try { const f = fixture(root); f.receiver.accept({ intent: f.intent }); assert.throws(() => f.receiver.accept({ intent: { ...f.intent, dispatch_reservation: { ...f.intent.dispatch_reservation, reservation_id: 'reservation-2' } } }), error => error.code === 'RECEIVER_REPLAY'); }
   finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('receiver fence binds the immutable intent to the durable receipt', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-receiver-intent-'));
+  try {
+    const f = fixture(root); f.receiver.accept({ intent: f.intent });
+    const altered = { ...f.intent, payload: { ...f.intent.payload, objective: 'changed' } };
+    assert.throws(() => f.receiver.accept({ intent: altered }), error => error.code === 'RECEIPT_CONFLICT');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('pilot transport does not replay an accepted intent after an ambiguous delivery', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pilot-transport-'));
+  try {
+    const f = fixture(root); let deliveries = 0;
+    const contextProvider = () => ({ scope, plan_revision: 0, policy_revision: 0, inventory_generation: 1, target_binding: f.intent.target_binding, input_readiness: 'ready', target_grant: true });
+    const transport = new SupervisorPilotTransport({ receiverFence: f.receiver, contextProvider, deliver: () => { deliveries += 1; throw new Error('receipt lost'); } });
+    assert.throws(() => transport.send({ intent: f.intent }), /receipt lost/);
+    assert.throws(() => transport.send({ intent: f.intent }), /already_accepted/);
+    assert.equal(deliveries, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

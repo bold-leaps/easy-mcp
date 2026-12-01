@@ -78,7 +78,7 @@ try {
   VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || VERSION;
 } catch {}
 
-const ZELLIJ = createZellijController();
+const ZELLIJ = createZellijController({ workspaceGeneration: () => state.nativeTelemetryWorkspaceGeneration });
 const nativeTelemetry = new NativeTelemetryServer({ file: path.join(storageRoot(), 'native-telemetry', 'registry.json') });
 state.nativeGoalController = createGoalController({ enabled: false });
 state.nativeTelemetryWorkspaceGeneration = 1;

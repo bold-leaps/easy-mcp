@@ -24,6 +24,17 @@ test('service status consumes durable plan and inventory without dispatch by def
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('service blocks a prepared intent when the current projection no longer makes it eligible', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-stale-prepared-')); const store = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') });
+  try {
+    store.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [{ id: 'item-1', objective_id: 'objective-1', text: 'objective', state: 'pending', depends_on: [], acceptance_scope: 'acceptance', criteria_revision: 1, priority: 1 }] });
+    const driver = { status: () => ({ unresolved: [] }), cycle: () => { throw new Error('must not dispatch'); }, ledger: { unresolved: () => [{ transport_state: 'prepared', work_item_id: 'item-1' }] } };
+    const service = new SupervisorService({ planStore: store, reconciliationDriver: driver, enabled: true, backlogProjector: input => ({ state: 'actionable', items: input.items.map(item => ({ id: item.id, state: 'blocked' })), eligible: [] }), inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: '/project', items: [{ ...itemFor('item-1'), scope }], attempts: [], policy_revision: 0, scope }) });
+    const result = await service.cycle();
+    assert.equal(result.reconciliation_cycle.reason, 'prepared_intent_no_longer_eligible');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('plan store uses scoped CAS for acceptance records and refuses missing state', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-plan-store-')); const file = path.join(root, 'plan.json');
   try {

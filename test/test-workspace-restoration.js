@@ -25,3 +25,11 @@ test('restoration distinguishes incomplete inventory, replacement, revocation an
   const incomplete = reconcileRememberedAgents({ policy: 'on', workspaceId: 'workspace-a', grants: [base], inventory: Object.assign([{ ...base }], { complete: false, generation: 'generation-a' }) });
   assert.equal(incomplete.results[0].state, 'observation_pending');
 });
+
+test('restoration identity key rejects PID reuse and workspace-generation reuse', () => {
+  const pidReuse = { ...base, process_start_time_ticks: 101 };
+  const generationReuse = { ...base, workspace_generation: 'generation-b' };
+  const inventory = Object.assign([{ ...base }], { complete: true, generation: 'generation-a' });
+  assert.equal(reconcileRememberedAgents({ policy: 'on', workspaceId: 'workspace-a', grants: [pidReuse], inventory }).results[0].state, 'changed_identity');
+  assert.equal(reconcileRememberedAgents({ policy: 'on', workspaceId: 'workspace-a', grants: [generationReuse], inventory }).results[0].state, 'changed_identity');
+});

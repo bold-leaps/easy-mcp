@@ -58,6 +58,7 @@ test('zellij: display snapshot remains immediate during delayed pane capture', a
 test('zellij: remembered enablement requires exact session and pane identity', () => {
   const make = (session, panes) => createZellijController({
     env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: session },
+    workspaceGeneration: () => 'generation-a',
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : panes,
     exec: async () => ({ stdout: '', stderr: '' })
   });
@@ -72,6 +73,8 @@ test('zellij: remembered enablement requires exact session and pane identity', (
   assert.deepStrictEqual(make('session-b', identityPanes).restoreRememberedAgents(grants).enabledAgents, []);
   const renamed = identityPanes.replace('"title":"Codex"', '"title":"replacement"');
   assert.deepStrictEqual(make('session-a', renamed).restoreRememberedAgents(grants).enabledAgents, ['tab:1/pane:1']);
+  const pidReuse = identityPanes.replace('"start_time_ticks":100', '"start_time_ticks":101');
+  assert.deepStrictEqual(make('session-a', pidReuse).restoreRememberedAgents(grants).enabledAgents, []);
   assert.deepStrictEqual(make('session-a', '[]').restoreRememberedAgents(grants).enabledAgents, []);
   assert.deepStrictEqual(original.rememberedAgentGrants([]), []);
 });
@@ -688,6 +691,7 @@ test('zellij: delivery continuity ignores metadata but detects verified process 
   replaced[1].process_identity = { family: 'codex', pid: 4243, start_time_ticks: 200, source: 'fixture_process' };
   const make = value => createZellijController({
     env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'continuity-test' },
+    workspaceGeneration: () => 'generation-a',
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : JSON.stringify(value),
     exec: async () => ({ stdout: '', stderr: '' })
   });
