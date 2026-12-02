@@ -46,3 +46,22 @@ real multi-agent reconnect and visual terminal acceptance remain live-only.
 Plans 02, 06, 11 and 12 remain Ken-owned coordination/Git/supervisor work.
 This checkpoint does not modify their authority, credentials, permissions,
 live configuration, or release state.
+
+## Follow-up evidence — supervisor routing and exact-byte reconciliation
+
+The production browser-worker lifecycle fixture now routes assignment, wakeup
+polling, independent review, and continuation through the real supervisor MCP
+tools (`browser_worker_assign`, `browser_worker_wakeups`,
+`browser_worker_review`, and `browser_worker_continue`). Provisioning and
+revocation remain explicit administrative setup/teardown operations. This
+proves the model-facing supervisor route rather than only testing the
+administrative HTTP handlers; it remains disposable evidence and does not
+authorize live browser activation.
+
+Git operation reconciliation now performs a bounded repeated observation of
+the branch ref, ordinary index, and durable prepared-index artifact. If those
+surfaces do not remain stable across the observation window, reconciliation
+stays `unknown` with `reconciliation_observation_unstable`; it never upgrades
+separately timed reads into an atomic-observation claim. Approved worktree
+verification remains required for a `not_applied` result. This narrows the
+Plan 06 ambiguity but does not close its full crash/external-writer acceptance.
