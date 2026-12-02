@@ -129,3 +129,22 @@ test('inventory excludes agents occupied by unresolved prepared attempts from ne
     assert.equal(second.target_binding.agent_id, agents[1]);
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
+
+test('inventory refuses a ledger receipt whose task registry provenance is missing', async () => {
+  const f = fixture();
+  const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent];
+  const zellij = {
+    available: true,
+    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' }] }),
+    authorizationTarget() { return { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
+    const ledger = new SupervisorLedgerStore({ scope, file: path.join(storageFor(scope), 'ledger.json') });
+    const base = { scope, work_item_id: 'item-1', attempt_id: 'attempt-1', idempotency_key: 'assignment-1', payload: { objective: 'one', acceptance_scope: 'a', criteria_revision: 1 }, target_binding: { principal_id: `terminal:${agent}`, agent_instance_id: 'c2c7d6a8f3d9d3e2e3b2a1c0d4e5f60718273645', session_id: 'session', session_generation: 1, agent_id: agent }, expected_revision: 0 };
+    ledger.append(base); ledger.transition({ ...base, transport_state: 'prepared', expected_revision: 1 }); ledger.transition({ ...base, transport_state: 'submitted', receipt: { receipt_id: 'receipt-1', task_id: 'missing-task' }, expected_revision: 2 });
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    assert.equal(result.state, 'observe'); assert.equal(result.reason, 'incomplete_or_malformed_inventory');
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
