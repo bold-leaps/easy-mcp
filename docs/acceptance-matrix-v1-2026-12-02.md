@@ -1,0 +1,74 @@
+# Acceptance matrix v1 — 2026-12-02
+
+This is an evidence ledger, not an acceptance claim. Source review and
+disposable fixtures do not authorize live activation. The matrix was updated
+from `main` after commits `95928da` and `516ebde`; unrelated untracked
+checkpoint files were not included.
+
+## Commands and result set
+
+| Evidence | Command | Result |
+|---|---|---|
+| Browser worker production wire | `node --test test/test-browser-worker-production.js` | 1/1 passed; disposable server, authenticated worker MCP tools, extension client visibility, review, continuation, restart and revocation. |
+| Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 10/10 passed; occupancy, missing receipt provenance, prior-binding conflict and receipt target mismatch included. |
+| Integrated suite | `node --test` | 336/336 passed on `516ebde`. |
+| Package wrapper | `npm test` | Not runnable here: `npm` is unavailable; equivalent Node test command was used. |
+
+## Requirement-by-requirement evidence
+
+Status meanings: **partial** means implementation and bounded evidence exist,
+but the full design acceptance or live proof is not complete; **blocked** means
+Plan 10 still requires a correction or authorized live evidence.
+
+| ID | Status | Integrated evidence | Residual blocker |
+|---|---|---|---|
+| p01-detect | partial | Context-recovery fixtures and bounded journal tests in prior main history; reviewed in the Plan 10 audit. | No authorized installed-client/live provider evidence. |
+| p01-recover | partial | Recovery reservations, consent and identity tests (`de4fce9`, `e23b4a1`). | Live native recovery remains gated and unaccepted. |
+| p02-onboard | partial | Scoped pairing, role filtering and revocation tests in main history. | Full Plan 10 re-review and authorized client proof remain. |
+| p02-terminal | partial | Durable task registry and terminal-authority tests; supervisor receipt reconciliation in `95928da`. | Existing Plan 10 concerns about lifecycle authority require final review. |
+| p03-goals | partial | Capability-gated native goals and identity tests (`e23b4a1`, `50ec2e3`). | No verified installed native client activation. |
+| p04-capability | partial | Codex/Pi/PiG/Antigravity adapter fixtures and explicit unsupported gates. | Installed-client evidence is unavailable; terminal fallback remains required. |
+| p04-durable | partial | Native telemetry durable HTTP, expiry, replay and restart fixtures. | No live credential/permission change or activation allowed. |
+| p04-terminal | partial | Deterministic readiness, menu, draft and background-ambiguity fixtures. | No live installation acceptance. |
+| p04-attribution | partial | Scoped observation and lifecycle attribution tests. | Native/terminal production attribution remains unaccepted. |
+| p05-feed | partial | Scoped observer feed, cursor, gap and revocation tests. | Live browser account/tunnel acceptance is not authorized. |
+| p05-queue | partial | Durable multi-conversation queue and lease/revision tests. | No real browser submission or live account test. |
+| p05-manual | partial | Manual/mock composer tests and browser build coverage. | Automatic real-browser submission remains intentionally unsupported. |
+| p06-preview | partial | Exact-path Git preview and jail tests. | Plan 10 still flags literal path, hook/config and nested-repository review. |
+| p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
+| p07-restore | partial | Workspace grant identity, revocation, A-B-A and stale inventory tests. | Disposable restart evidence exists; live restoration is not activated. |
+| p07-ui | partial | TUI restoration and enablement panel tests. | Final integrated UI review and live policy acceptance remain. |
+| p08-preview | partial | Browser/control-center preview and scope tests in main history. | No live browser account or tunnel acceptance. |
+| p09-refresh | partial | Headless TUI refresh, stale snapshot, polling and mutation race tests. | No live activation; client-specific visual proof remains fixture-based. |
+| p10-review | partial | This matrix, direct source review, exact commit references and residual classification. | Release remains blocked until all high-risk Plan 10 findings are closed. |
+| p11-identity | partial | Scoped identity, target continuity and role-bound task tests. | Multi-supervisor live fencing is not activated. |
+| p11-journal | partial | Durable event/outbox/replay and bounded evidence tests. | Independent acceptance of all cross-client lifecycle paths remains. |
+| p11-fence | partial | Ledger CAS, reservation, receipt and supervisor occupancy tests; `516ebde` adds external task occupancy. | No live multi-supervisor deployment. |
+| p12-backlog | partial | Versioned backlog schema, DAG validation and deterministic projection tests. | Manifest is objectives only, not completion authority. |
+| p12-cycle | partial | Default-off supervisor cycle and allocation tests; `516ebde` prevents prior binding occupancy bypass. | Dispatch remains gated and no live cycle is authorized. |
+| p12-resume | partial | Durable uncertain/review/continuation paths and receipt provenance checks. | Restart/live supervisor replacement acceptance remains. |
+| p13-envelope | partial | Browser worker scoped envelopes and immutable assignment fields; `da2fc51`. | No arbitrary browser text injection; manual composer boundary remains. |
+| p13-lifecycle | partial | Worker-role MCP `fetch`, `ack`, `result`, fresh auth and role-filtered catalog; `da2fc51`, `95928da`. | No live browser worker activation. |
+| p13-wakeup | partial | Durable wakeups, high-water/replay-gap handling, independent review and continuation; production wire fixture. | Live tunnel/account and external supervisor acceptance remain. |
+| p-release-evidence | blocked | Focused evidence above and final integrated suite: 336/336 passed on `516ebde`. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
+
+## Selective Ken integration review
+
+Reviewed isolated candidate `837583f` (task `501597b9-e862-49f9-b5c3-4dbb6f72c10d`).
+Integrated only the safe behavioral corrections in `516ebde`:
+
+- nonterminal tasks from another authorized path occupy their enabled agent;
+- a prior binding cannot bypass an unresolved competing owner;
+- a ledger receipt must match task project, correlation, agent, session and
+  process identity.
+
+The candidate's replacement of semantic generation with a plan-only digest and
+its unrelated adapter/test rewrites were not imported. Main retains the
+attempt- and observation-sensitive generation and existing API shape.
+
+## Explicit live blockers
+
+No live browser submission, tunnel/account test, native extension installation,
+credential or permission change, server restart, push or release was performed.
+Those are residual acceptance gates, not evidence that the bounded fixtures
+are production-approved.
