@@ -73,6 +73,38 @@ test('allocation claims available targets in priority order while preserving pla
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
 
+test('inventory generation ignores observation order and unrelated execution status', async () => {
+  const f = fixture(); const agents = ['tab:1/pane:1', 'tab:1/pane:2']; f.state.enabledAgents = agents; let poll = 0;
+  const zellij = {
+    available: true,
+    statusSnapshot: async () => {
+      poll += 1;
+      const rows = agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' }));
+      if (poll > 1) { rows[1].status = 'working'; rows[1].execution_state = 'working'; return { available: true, agents: rows.reverse() }; }
+      return { available: true, agents: rows };
+    },
+    authorizationTarget(agentId) { return { agent_id: agentId, session_id: 'session', continuity: { process_lifetime: { pid: agents.indexOf(agentId) + 10, start_time_ticks: 100 } } }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
+    const adapter = createSupervisorServerAdapter({ state: f.state, zellij });
+    const first = await adapter.status(); const second = await adapter.status();
+    assert.equal(first.inventory_generation, second.inventory_generation);
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
+test('active or background workers are not dispatch candidates despite prompt readiness', async () => {
+  const f = fixture(); const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent];
+  const zellij = { available: true, statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'working', execution_state: 'working', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: true }] }), authorizationTarget() { return { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } }; } };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    assert.equal(result.snapshot.items[0].target_binding, null); assert.equal(result.snapshot.items[0].target_grant, false);
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
 test('unavailable or incomplete observation fails closed instead of claiming complete inventory', async () => {
   const f = fixture();
   f.state.enabledAgents = ['tab:1/pane:1'];

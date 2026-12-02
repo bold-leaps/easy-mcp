@@ -15,9 +15,9 @@ checkpoint files were not included.
 | Native telemetry and supported lifecycle boundary | `node --test test/test-native-production-dispatch.js test/test-native-goals.js test/test-native-telemetry.js test/test-native-telemetry-http.js test/test-native-telemetry-durable-http.js` | 24/24 passed; native goal capability gating/direct transport fixtures, pairing, A-B-A workspace generation, live binding replacement, replay, expiry, revocation and restart re-pairing. |
 | Recovery and restoration controls | `node --test test/test-context-recovery.js test/test-context-recovery-actions.js test/test-workspace-restoration.js test/test-migration-recovery.js` | 22/22 passed; consent-gated compaction/handover/new-session/bootstrap, uncertain receipts, restart observation, exact identity restoration and revocation. |
 | PiG native outbox | `python3 -m unittest discover -s integrations/pig-native-telemetry -p 'test_*.py'` | 17/17 passed; process-safe sequencing, bounded persistence, registration recovery and explicit uncertain delivery. |
-| Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 13/13 passed in the current working tree; priority allocation, stable append/prepare generation and one actual disposable dispatch are included. |
-| Supervisor service/registry focused suite | `node --test test/test-supervisor-service.js test/test-supervisor-task-registry.js` | 14/14 passed in the current working tree; provenance-before-projection and target-binding rejection are included. |
-| Integrated suite | `node --test` | 341/341 passed in the current working tree; one expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. |
+| Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 15/15 passed in the current working tree; canonical generation, active-worker exclusion, priority allocation, stable append/prepare generation and one actual disposable dispatch are included. |
+| Supervisor service/registry focused suite | `node --test test/test-supervisor-service.js test/test-supervisor-task-registry.js` | 15/15 passed in the current working tree; provenance-before-projection, mutation-time provenance revalidation and target-binding rejection are included. |
+| Integrated suite | `node --test` | 344/344 passed in the current working tree; one expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. |
 | Package wrapper | `npm test` | Not runnable here: `npm` is unavailable; equivalent Node test command was used. |
 
 ## Requirement-by-requirement evidence
@@ -51,7 +51,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p11-journal | partial | Durable event/outbox/replay and bounded evidence tests. | Independent acceptance of all cross-client lifecycle paths remains. |
 | p11-fence | partial | Ledger CAS, reservation, receipt and supervisor occupancy tests; `516ebde` adds external task occupancy. | No live multi-supervisor deployment. |
 | p12-backlog | partial | Versioned backlog schema, DAG validation and deterministic projection tests. | Manifest is objectives only, not completion authority. |
-| p12-cycle | partial | Default-off supervisor cycle, priority allocation, stable reservation and disposable actual dispatch tests; `516ebde` prevents prior binding occupancy bypass. | Dispatch remains gated and no live cycle is authorized. |
+| p12-cycle | partial | Default-off supervisor cycle, canonical generation, active-worker exclusion, priority allocation, stable reservation and disposable actual dispatch tests; `516ebde` prevents prior binding occupancy bypass. | Dispatch remains gated and no live cycle is authorized. |
 | p12-resume | partial | Durable uncertain/review/continuation paths and receipt provenance checks. | Restart/live supervisor replacement acceptance remains. |
 | p13-envelope | partial | Browser worker scoped envelopes and immutable assignment fields; `da2fc51`. | No arbitrary browser text injection; manual composer boundary remains. |
 | p13-lifecycle | partial | Worker-role MCP `fetch`, `ack`, `result`, fresh auth and role-filtered catalog; disposable production/server lifecycle suite 37/37. | No live browser worker activation. |

@@ -96,6 +96,18 @@ test('cycle validates inventory provenance before projecting task evidence', asy
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('evidence projection refuses a receipt that changes between validation and mutation', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-evidence-provenance-race-')); const plan = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') }); const ledger = new SupervisorLedgerStore({ scope, file: path.join(root, 'ledger.json') });
+  try {
+    plan.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [] });
+    const binding = { principal_id: 'agent', agent_instance_id: 'instance-race-2', session_id: 'session', session_generation: 1 }; const base = { scope, work_item_id: 'item-current', attempt_id: 'attempt-current', idempotency_key: 'assignment-current', payload: { objective: 'objective', criteria_revision: 1, acceptance_scope: 'a' }, target_binding: binding, expected_revision: 0 };
+    ledger.append(base); ledger.transition({ ...base, transport_state: 'prepared', expected_revision: 1 }); ledger.transition({ ...base, transport_state: 'submitted', receipt: { receipt_id: 'receipt-current', task_id: 'task-current' }, expected_revision: 2 });
+    let reads = 0; const service = new SupervisorService({ planStore: plan, assignmentLedger: ledger, taskRegistryAdapter: { read() { reads += 1; return { result: { task_id: 'task-current', attempt_id: 'attempt-current', state: 'completed', digest: reads === 1 ? 'a' : 'b' } }; } }, inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: '/project', items: [], attempts: [], policy_revision: 0, scope }), backlogProjector: input => ({ state: 'actionable', items: input.items, eligible: [] }) });
+    await assert.rejects(() => service.projectTaskEvidence(), error => error.code === 'TASK_PROVENANCE_CHANGED_DURING_EVIDENCE');
+    assert.equal(ledger.all()[0].result, null);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('evidence projection ignores foreign-scope submitted intents', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-scope-isolation-')); const otherScope = { ...scope, workspace_id: '/other-project' }; const plan = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') }); const ledger = new SupervisorLedgerStore({ scope, file: path.join(root, 'ledger.json') });
   try {
@@ -105,7 +117,7 @@ test('evidence projection ignores foreign-scope submitted intents', async () => 
     const foreign = { ...ledger.all()[0], scope: otherScope, work_item_id: 'item-foreign', receipt: { receipt_id: 'receipt-foreign', task_id: 'task-foreign' }, result: null, review: null };
     const facade = { all: () => [...ledger.all(), foreign], read: () => ledger.read(), result: input => ledger.result(input), review: input => ledger.review(input) };
     const seen = []; const service = new SupervisorService({ planStore: plan, assignmentLedger: facade, taskRegistryAdapter: { read(taskId) { seen.push(taskId); return { result: { state: 'completed', summary: 'done' } }; } }, inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: '/project', items: [], attempts: [], policy_revision: 0, scope }), backlogProjector: input => ({ state: 'actionable', items: input.items, eligible: [] }) });
-    const projected = await service.projectTaskEvidence(); assert.deepEqual(seen, ['task-current']); assert.deepEqual(projected.map(item => item.state), ['result_recorded']); assert.equal(ledger.all()[0].result.state, 'completed');
+    const projected = await service.projectTaskEvidence(); assert.deepEqual(seen, ['task-current', 'task-current']); assert.deepEqual(projected.map(item => item.state), ['result_recorded']); assert.equal(ledger.all()[0].result.state, 'completed');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 
 const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-supervisor-pilot-storage-'));
 process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
@@ -16,8 +17,8 @@ test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
 
 test('composed pilot dispatches asynchronously and resumes the next assignment after restart', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-supervisor-pilot-project-')); const durable = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-supervisor-pilot-durable-'));
-  const scope = { installation_id: 'install-1', workspace_id: root, supervisor_scope: 'supervisor-1' }; const agentId = 'tab:1/pane:1'; const binding = { principal_id: 'agent-principal', agent_instance_id: 'instance-1', session_id: 'session-1', session_generation: 1, agent_id: agentId }; let phase = 0; const created = [];
-  const zellij = { listPanes: () => [{ agentId, tabId: 1, id: 1 }], sendMessage: async () => ({ request_id: `request-${created.length + 1}`, target_signature: agentId, delivery_state: 'submitted', transport_state: 'submitted' }) };
+  const scope = { installation_id: 'install-1', workspace_id: root, supervisor_scope: 'supervisor-1' }; const agentId = 'tab:1/pane:1'; const processLifetime = { pid: 123, start_time_ticks: 456 }; const agentInstanceId = crypto.createHash('sha256').update(`${processLifetime.pid}\0${processLifetime.start_time_ticks}`).digest('hex').slice(0, 40); const binding = { principal_id: 'agent-principal', agent_instance_id: agentInstanceId, session_id: 'session-1', session_generation: 1, agent_id: agentId }; let phase = 0; const created = [];
+  const zellij = { listPanes: () => [{ agentId, tabId: 1, id: 1 }], sendMessage: async () => ({ request_id: `request-${created.length + 1}`, target_signature: agentId, target: { session_id: 'session-1', continuity: { process_lifetime: processLifetime } }, delivery_state: 'submitted', transport_state: 'submitted' }) };
   const items = [{ id: 'item-1', objective: 'first objective', acceptance_scope: 'first-v1', criteria_revision: 1, priority: 2, depends_on: [], target_binding: binding, input_readiness: 'ready', target_grant: true }, { id: 'item-2', objective: 'second objective', acceptance_scope: 'second-v1', criteria_revision: 1, priority: 1, depends_on: [], target_binding: { ...binding, agent_instance_id: 'instance-2', session_id: 'session-2' }, input_readiness: 'ready', target_grant: true }];
   const projector = input => ({ state: 'actionable', items: input.items, eligible: [input.items[phase]] });
   const inventoryAdapter = async () => ({ complete: true, generation: phase + 1, project_root: root, items, attempts: [], policy_revision: 0, scope });
