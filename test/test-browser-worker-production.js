@@ -17,6 +17,10 @@ async function start(env) {
 }
 async function stop(child) { if (!child || child.exitCode != null) return; child.kill('SIGTERM'); await new Promise(resolve => { const timer = setTimeout(resolve, 3000); child.once('exit', () => { clearTimeout(timer); resolve(); }); }); }
 async function json(url, options = {}) { const response = await fetch(url, { ...options, headers: { 'content-type': 'application/json', ...(options.headers || {}) } }); return { status: response.status, value: await response.json() }; }
+async function mcp(origin, token, message) {
+  const response = await fetch(`${origin}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(message) });
+  return { status: response.status, value: await response.json() };
+}
 
 test('production server and extension complete scoped worker review and continuation lifecycle', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-worker-production-project-'));
@@ -36,9 +40,17 @@ test('production server and extension complete scoped worker review and continua
     const worker = { origin, token: workerProvision.value.worker_token, serverId: SERVER_ID, workspaceId: observerWorkspaceId, workerId: 'worker-production' };
     const target = { binding_id: 'binding-production', conversation_key: 'normal:https://chatgpt.com:conversation:production' };
     const assigned = await json(`${origin}/api/browser-worker/assign`, { method: 'POST', headers: admin, body: JSON.stringify({ worker_id: worker.workerId, task_id: 'task-production', attempt_id: 'attempt-production-1', assignment_id: 'assignment-production-1', target, payload: { instruction_ref: 'task-production' } }) }); assert.equal(assigned.status, 200);
+    const listed = await mcp(origin, worker.token, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }); assert.equal(listed.status, 200);
+    assert.deepEqual(listed.value.result.tools.map(tool => tool.name), ['browser_worker_fetch', 'browser_worker_ack', 'browser_worker_result']);
+    assert.match(listed.value.result.tools[0].description, /credential.*never be requested as an argument/i);
+    const fetched = await mcp(origin, worker.token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'browser_worker_fetch', arguments: {} } });
+    assert.equal(fetched.value.result.isError, false); const assignment = JSON.parse(fetched.value.result.content[0].text).assignments[0];
+    assert.equal(assignment.assignment_id, 'assignment-production-1'); assert.equal(fetched.value.result.structuredContent.assignments[0].target.conversation_key, target.conversation_key);
+    const ack = await mcp(origin, worker.token, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'browser_worker_ack', arguments: { assignment_id: assignment.assignment_id, revision: assignment.revision, attempt_id: assignment.attempt_id, target: assignment.target } } });
+    assert.equal(ack.value.result.isError, false); const ackBody = JSON.parse(ack.value.result.content[0].text); assert.equal(ackBody.state, 'acknowledged');
+    const result = await mcp(origin, worker.token, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'browser_worker_result', arguments: { assignment_id: assignment.assignment_id, revision: ackBody.revision, attempt_id: assignment.attempt_id, target: assignment.target, outcome: 'completed', summary: 'done', result: { checkpoint: 'production-fixture' } } } });
+    assert.equal(result.value.result.isError, false); assert.equal(JSON.parse(result.value.result.content[0].text).state, 'completed');
     assert.equal((await core.fetchWorkerInbox(worker))[0].assignment_id, 'assignment-production-1');
-    const ack = await core.updateWorkerAssignment({ ...worker, assignmentId: 'assignment-production-1', attemptId: 'attempt-production-1', target, revision: 1, kind: 'ack' });
-    await core.updateWorkerAssignment({ ...worker, assignmentId: 'assignment-production-1', attemptId: 'attempt-production-1', target, revision: ack.revision, kind: 'result', outcome: 'completed', summary: 'done', result: { checkpoint: 'production-fixture' } });
     const reviewed = await json(`${origin}/api/browser-worker/review`, { method: 'POST', headers: admin, body: JSON.stringify({ assignment_id: 'assignment-production-1', attempt_id: 'attempt-production-1', target, outcome: 'verified', evidence: 'Independent fixture review matched the exact task, attempt, scope, and destination.' }) }); assert.equal(reviewed.status, 200); assert.equal(reviewed.value.review.outcome, 'verified');
     const continuation = await json(`${origin}/api/browser-worker/continue`, { method: 'POST', headers: admin, body: JSON.stringify({ parent_assignment_id: 'assignment-production-1', parent_attempt_id: 'attempt-production-1', parent_target: target, task_id: 'task-production-continuation', attempt_id: 'attempt-production-2', assignment_id: 'assignment-production-2', payload: { instruction_ref: 'continuation' } }) }); assert.equal(continuation.status, 200);
     assert.equal((await core.fetchWorkerInbox(worker)).length, 2);

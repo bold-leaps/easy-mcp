@@ -170,10 +170,21 @@ const server = http.createServer(async (req, res) => {
   let browserAuthStoreError = false;
   if (browserToken) {
     try { browserPrincipal = browserFeed.authenticate(browserToken, state); } catch { browserAuthStoreError = true; }
-    try { browserWorkerPrincipal = browserWorker.authenticate(browserToken, state, { projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace() }); } catch { browserAuthStoreError = true; }
+    try {
+      const authenticatedWorker = browserWorker.authenticate(browserToken, state, { projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace() });
+      if (authenticatedWorker) {
+        browserWorkerPrincipal = { ...authenticatedWorker, role: 'browser_worker' };
+        // Keep the raw credential request-local and non-enumerable. Tool
+        // outputs, logs and structured MCP results must not expose it.
+        Object.defineProperty(browserWorkerPrincipal, 'token', { value: browserToken, enumerable: false, configurable: false, writable: false });
+      }
+    } catch { browserAuthStoreError = true; }
   }
   if (browserPrincipal && !browserRoute) return sendJson(res, 403, { error: 'browser_observer_endpoint_only' });
-  if (browserWorkerPrincipal && !browserWorkerRoute) return sendJson(res, 403, { error: 'browser_worker_endpoint_only' });
+  // A provisioned browser worker may use either the extension HTTP bridge or
+  // the worker-role MCP facade. The bearer token is the credential for both
+  // paths; it is never accepted as a tool argument or returned in MCP data.
+  if (browserWorkerPrincipal && !browserWorkerRoute && url.pathname !== '/mcp') return sendJson(res, 403, { error: 'browser_worker_endpoint_only' });
   let principal = browserPrincipal || browserWorkerPrincipal || coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
   if (principal && ['agent', 'observer'].includes(principal.role) && state.nativeAgentInterfacesSupported !== true) principal = null;
   if (principal?.role === 'agent' && principal.target) {
