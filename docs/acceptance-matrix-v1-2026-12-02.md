@@ -38,7 +38,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
 | p07-restore | partial | Workspace grant identity, revocation, A-B-A and stale inventory tests. | Disposable restart evidence exists; live restoration is not activated. |
 | p07-ui | partial | TUI restoration and enablement panel tests. | Final integrated UI review and live policy acceptance remain. |
-| p08-preview | partial | Browser/control-center preview and scope tests in main history. | No live browser account or tunnel acceptance. |
+| p08-preview | partial | TUI Recent Activity argument-preview renderer and formatter in `lib/tui.js`/`lib/argument-preview.js`; width, grapheme, ANSI/control sanitization and secret-redaction tests in `test/test-tui.js`. | No live browser claim applies; remaining work is final integrated review and any future dashboard reuse. |
 | p09-refresh | partial | Headless TUI refresh, stale snapshot, polling and mutation race tests. | No live activation; client-specific visual proof remains fixture-based. |
 | p10-review | partial | This matrix, direct source review, exact commit references and residual classification. | Release remains blocked until all high-risk Plan 10 findings are closed. |
 | p11-identity | partial | Scoped identity, target continuity and role-bound task tests. | Multi-supervisor live fencing is not activated. |

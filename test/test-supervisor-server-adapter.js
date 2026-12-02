@@ -190,3 +190,48 @@ test('receipt target identity mismatch makes inventory incomplete', async () => 
     assert.equal(result.state, 'observe'); assert.equal(result.reason, 'incomplete_or_malformed_inventory');
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
+
+test('valid linked receipt with exact target provenance remains usable', async () => {
+  const f = fixture(); const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent];
+  const target = { session_id: 'session', pane_identity: 'pane-1', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } };
+  const identity = '3d2e08179e121f79f397eaca24530095a063bfb3';
+  const zellij = {
+    available: true,
+    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' }] }),
+    authorizationTarget() { return { agent_id: agent, ...target }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
+    fs.mkdirSync(taskRoot, { recursive: true });
+    const taskId = '22222222-2222-4222-8222-222222222222';
+    fs.writeFileSync(path.join(taskRoot, 'registry.json'), JSON.stringify([{ task_id: taskId, request_id: 'request-valid', agent_id: agent, correlation_key: 'attempt-valid', project_root: f.projectRoot, target, result_path: path.join(taskRoot, `${taskId}.json`), created_ms: Date.now(), state: 'submitted', accepted: null, snapshots: [], verification: null }]));
+    const ledger = new SupervisorLedgerStore({ scope, file: path.join(storageFor(scope), 'ledger.json') });
+    const binding = { principal_id: `terminal:${agent}`, agent_instance_id: identity, session_id: target.session_id, session_generation: 1, agent_id: agent };
+    const base = { scope, work_item_id: 'item-1', attempt_id: 'attempt-valid', idempotency_key: 'assignment-valid', payload: { objective: 'one', acceptance_scope: 'a', criteria_revision: 1 }, target_binding: binding, expected_revision: 0 };
+    ledger.append(base); ledger.transition({ ...base, transport_state: 'prepared', expected_revision: 1 }); ledger.transition({ ...base, transport_state: 'submitted', receipt: { receipt_id: 'receipt-valid', task_id: taskId }, expected_revision: 2 });
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    assert.notEqual(result.reason, 'incomplete_or_malformed_inventory'); assert.equal(result.state, 'blocked');
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
+test('inventory generation stays stable while reservation generation tracks the selected intent', async () => {
+  const f = fixture(); const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent];
+  const zellij = {
+    available: true,
+    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', target_identity: 'process-1' }] }),
+    authorizationTarget() { return { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
+    const adapter = createSupervisorServerAdapter({ state: f.state, zellij });
+    const before = await adapter.status(); const beforeItem = before.snapshot.items[0];
+    const ledger = new SupervisorLedgerStore({ scope, file: path.join(storageFor(scope), 'ledger.json') });
+    const base = { scope, work_item_id: 'item-1', attempt_id: 'attempt-stable', idempotency_key: 'assignment-stable', payload: { objective: 'one', acceptance_scope: 'a', criteria_revision: 1 }, target_binding: beforeItem.target_binding, expected_revision: 0 };
+    ledger.append(base);
+    const after = await adapter.status(); const afterItem = after.snapshot.items[0];
+    assert.equal(after.inventory_generation, before.inventory_generation);
+    assert.notEqual(afterItem.reservation_generation, beforeItem.reservation_generation);
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});

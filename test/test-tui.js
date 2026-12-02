@@ -198,6 +198,11 @@ test('tui: argument previews are allowlisted, bounded, inert, and exact-width', 
   assert.ok(huge.preview.length < 100);
   const agent = buildToolArgumentPreview('send_agent_message', { agent_id: 'not-an-agent', submission_mode: 'danger', text: 'hidden' });
   assert.strictEqual(agent.preview, 'text=[6 bytes]');
+  const worker = buildToolArgumentPreview('browser_worker_result', { assignment_id: 'assignment-1', result: { token: 'do-not-leak', prompt: 'private' }, authorization: 'secret' });
+  assert.ok(!worker.preview.includes('do-not-leak') && !worker.preview.includes('private') && !worker.preview.includes('secret'));
+  const unicodeRow = stripAnsi(renderActivityRow({ ts: '2026-11-30T20:00:00.000Z', tool: 'read_file', ok: true, ms: 1, preview: 'path=文書/👩‍💻/e\u0301' }, 70));
+  assert.equal(stringWidth(unicodeRow), 70);
+  assert.ok(!unicodeRow.includes('…') && !unicodeRow.includes('\n'));
 });
 
 test('tui: recent-call previews are optional bounded in-memory fields', () => {
