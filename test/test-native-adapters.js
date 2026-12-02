@@ -9,6 +9,19 @@ const http = require('http');
 const { spawn, execFileSync } = require('child_process');
 const { targetFromEnv } = require('../integrations/codex-native-telemetry/outbox');
 const { mapCodexHook } = require('../integrations/codex-native-telemetry/mapper');
+const { nativeCapabilityManifests, nativeCapabilityManifest } = require('../lib/native-adapters');
+
+test('native adapter manifests expose verified fields and explicit unsupported command surfaces', () => {
+  const manifests = nativeCapabilityManifests();
+  assert.deepEqual(manifests.map(item => item.family), ['codex', 'pig']);
+  assert.equal(manifests.find(item => item.family === 'codex').telemetry.readiness, false);
+  assert.equal(manifests.find(item => item.family === 'pig').telemetry.readiness, true);
+  assert.equal(manifests.every(item => item.activation === 'manual_opt_in'), true);
+  assert.equal(nativeCapabilityManifest('codex', '0.0.0').supported, false);
+  const selected = nativeCapabilityManifest('pig', manifests.find(item => item.family === 'pig').version);
+  selected.telemetry.execution = false;
+  assert.equal(nativeCapabilityManifests().find(item => item.family === 'pig').telemetry.execution, true);
+});
 
 test('Codex package uses documented nested hook groups and hook fixtures', () => {
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../integrations/codex-native-telemetry/hooks/hooks.json')));
