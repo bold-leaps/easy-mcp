@@ -40,7 +40,9 @@ test('production adapter persists poll cursor and reconstructs replacement state
   const f = fixture();
   try {
     const adapter = createSupervisorServerAdapter({ state: f.state, zellij: { available: false } });
-    adapter.initializePlan({ schema_version: 1, criteria_revision: 1, purpose: 'Versioned acceptance objectives only; this manifest is not a grant, completion record or dispatch authorization.', items: [{ id: 'item-1', objective: 'fixture', acceptance_scope: 'fixture-v1', criteria_revision: 1, priority: 1, depends_on: [] }] });
+    const scope = adapter.scope();
+    const pilot = createSupervisorPilot({ scope, files: { root: storageFor(scope) }, inventoryAdapter: async () => ({ complete: true, generation: 1, project_root: f.projectRoot, items: [], attempts: [], policy_revision: 0, scope }), backlogProjector: () => ({ state: 'blocked', items: [], eligible: [] }), deliver: () => ({}) });
+    pilot.planStore.create({ objectives: [{ id: 'objective', text: 'fixture', state: 'in_progress' }], work_items: [] });
     const first = await adapter.poll({ cursor: 'event-1', event: { type: 'agent.changed' } });
     assert.equal(first.state, 'polled'); assert.equal(first.duplicate, false); assert.equal(first.cursor, 'event-1');
     const duplicate = await adapter.poll({ cursor: 'event-1' });
