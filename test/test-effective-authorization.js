@@ -124,3 +124,24 @@ test('remembered authorization fails closed on an incomplete inventory while pre
     fs.rmSync(bin, { recursive: true, force: true });
   }
 });
+
+test('disposable server startup with unavailable Zellij does not retain remembered authorization', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-effective-auth-unavailable-home-'));
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-effective-auth-unavailable-project-'));
+  const workspace = fs.realpathSync(project);
+  const configDir = path.join(home, '.easy-mcp'); fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ rememberedAgentWorkspaces: { [workspace]: { version: 2, policy: 'on', revoked: false, revision: 1, grants: [{ agent_id: 'tab:0/pane:0' }] } }, rememberEnabledAgents: true }));
+  const admin = 'fixture-effective-auth-unavailable-admin';
+  const port = 22300 + Math.floor(Math.random() * 200);
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env: { ...process.env, HOME: home, EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: project, EASY_MCP_TOKEN: 'fixture-token', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage'), ZELLIJ: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await waitForStart(child, port);
+    const settings = await request(port, '/api/settings', 'GET', null, admin);
+    assert.deepEqual(settings.enabledAgents, []);
+    assert.equal(settings.enablementRestore.skipped, 'some_grants_not_restored');
+  } finally {
+    await stop(child);
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});

@@ -185,7 +185,26 @@ function reconcileRememberedWorkspace() {
     state.enablementRestore = restoreWorkspace(record, workspace, false);
     return;
   }
-  if (!ZELLIJ.available) return;
+  if (!ZELLIJ.available) {
+    state.rememberedAuthorizedAgents = [];
+    state.enabledAgents = [...ephemeral].filter(agentId => state.enabledAgents.includes(agentId));
+    state.enablementRestore = {
+      policy: 'on',
+      enabledAgents: [],
+      restored: 0,
+      skipped: 'zellij_unavailable',
+      details: (Array.isArray(record.grants) ? record.grants : []).map(item => ({
+        agent_id: item?.agent_id || null,
+        state: 'observation_pending',
+        reason: 'zellij_unavailable'
+      })),
+      workspace_id: workspace,
+      installation_id: state.installationId,
+      revision: record.revision,
+      observed_at: new Date().toISOString()
+    };
+    return;
+  }
   const report = restoreWorkspace(record, workspace, true);
   state.enablementRestore = report;
   // An incomplete inventory is observation uncertainty, not evidence that an

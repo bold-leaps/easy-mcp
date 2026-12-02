@@ -2,7 +2,7 @@
 
 This is an evidence ledger, not an acceptance claim. Source review and
 disposable fixtures do not authorize live activation. The matrix was refreshed
-from `main` at `53fc8f8` after the reviewed Antigravity and paste-delivery
+from `main` at `b77fa47` after the reviewed Antigravity and paste-delivery
 hardening;
 unrelated untracked checkpoint files were not included.
 
@@ -16,7 +16,7 @@ unrelated untracked checkpoint files were not included.
 | Native telemetry and supported lifecycle boundary | `node --test test/test-native-production-dispatch.js test/test-native-goals.js test/test-native-telemetry.js test/test-native-telemetry-http.js test/test-native-telemetry-durable-http.js` | 24/24 passed; native goal capability gating/direct transport fixtures, pairing, A-B-A workspace generation, live binding replacement, replay, expiry, revocation and restart re-pairing. |
 | Native adapter capability matrix | `node --test --test-concurrency=1 test/test-native-adapters.js test/test-server.js test/test-zellij.js` | 56/56 passed; versioned Codex/PiG manifests, explicit readiness/command limitations, MCP catalog/schema revision, native telemetry fixtures and terminal delivery regressions. |
 | Recovery and restoration controls | `node --test test/test-context-recovery.js test/test-context-recovery-actions.js test/test-workspace-restoration.js test/test-migration-recovery.js` | 22/22 passed; consent-gated compaction/handover/new-session/bootstrap, uncertain receipts, restart observation, exact identity restoration and revocation. |
-| Effective authorization regression | `node --test --test-concurrency=1 test/test-effective-authorization.js test/test-restoration-lifecycle.js` | 3/3 passed; disposable startup, settings mutation, real reconciliation timer, memory-only preservation, external non-opt-in, revocation dominance, incomplete inventory and A-B-A workspace lifecycle. |
+| Effective authorization regression | `NODE_PATH=/root/repos/ai/review-liv-delivery-inventory/node_modules node --test --test-concurrency=1 test/test-effective-authorization.js test/test-restoration-lifecycle.js` | 4/4 passed; disposable startup, settings mutation, real reconciliation timer, memory-only preservation, external non-opt-in, revocation dominance, unavailable Zellij, incomplete inventory and A-B-A workspace lifecycle. |
 | PiG native outbox | `python3 -m unittest discover -s integrations/pig-native-telemetry -p 'test_*.py'` | 17/17 passed; process-safe sequencing, bounded persistence, registration recovery and explicit uncertain delivery. |
 | Antigravity observation and delivery | `node --test test/test-agent-observation.js test/test-zellij.js` | 52/52 passed; hint-free draft footer, current-composer matching, mixed permission-banner negatives and mock paste-to-Enter footer transition. |
 | Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 15/15 passed in the current working tree; canonical generation, active-worker exclusion, priority allocation, stable append/prepare generation and one actual disposable dispatch are included. |
@@ -37,19 +37,19 @@ Plan 10 still requires a correction or authorized live evidence.
 | p02-onboard | partial | Scoped pairing, role filtering and revocation tests in main history. | Full Plan 10 re-review and authorized client proof remain. |
 | p02-terminal | partial | Durable task registry and terminal-authority tests; supervisor receipt reconciliation in `95928da`. | Existing Plan 10 concerns about lifecycle authority require final review. |
 | p03-goals | partial | Capability-gated native goals, direct verified transport fixture, replacement identity and revision tests; included in native targeted suite 24/24. | No verified installed native client activation. |
-| p04-capability | partial | Versioned read-only Codex/PiG capability manifests now expose verified telemetry fields and explicit unsupported readiness/command surfaces; Codex/PiG/Antigravity adapter fixtures remain covered. | Installed-client activation is unavailable; terminal fallback remains required and native interfaces stay disabled by default. |
-| p04-durable | partial | Native telemetry durable HTTP, expiry, replay, A-B-A generation, live-binding replacement and restart re-pairing; targeted suite 24/24 plus PiG outbox 17/17. | No live credential/permission change or activation allowed. |
-| p04-terminal | partial | Deterministic readiness, menu, draft and background-ambiguity fixtures. | No live installation acceptance. |
-| p04-attribution | partial | Scoped observation and lifecycle attribution tests. | Native/terminal production attribution remains unaccepted. |
-| p05-feed | partial | Scoped observer feed, cursor, gap and revocation tests. | Live browser account/tunnel acceptance is not authorized. |
-| p05-queue | partial | Durable multi-conversation queue and lease/revision tests. | No real browser submission or live account test. |
-| p05-manual | partial | Manual/mock composer tests and browser build coverage. | Automatic real-browser submission remains intentionally unsupported. |
+| p04-capability | engineering complete | Versioned read-only Codex/PiG capability manifests expose verified telemetry fields and explicit unsupported readiness/command surfaces; adapter fixtures and Plan 04 evidence checkpoint cover field-level fallback. | Installed-client activation is unsupported here; terminal fallback remains required and native interfaces stay disabled by default. |
+| p04-durable | engineering complete | Native telemetry durable HTTP, expiry, replay, A-B-A generation, live-binding replacement, attribution, revocation and restart re-pairing; PiG outbox persistence/recovery suite. | No live credential/permission change or activation allowed. |
+| p04-terminal | engineering complete | Deterministic readiness, menu, draft, background-ambiguity and historical-text negatives in agent observation/Zellij suites. | Live installation acceptance remains a gate. |
+| p04-attribution | engineering complete | Scoped installation/workspace/session/epoch binding, field freshness, replacement and revoked-binding fixtures; exact commands in `docs/plans/05-13-04-08-09-engineering-evidence-2026-12-02.md`. | Native/terminal production attribution is not live-accepted. |
+| p05-feed | engineering complete | Disposable server observer feed, cursor, retention gap, restart, correction and revocation tests. | Live browser account/tunnel acceptance is not authorized. |
+| p05-queue | engineering complete | Actual popup/Control Center source fixtures cover durable multi-conversation queues, edit/reorder/pause/cancel/batch, revision conflicts and reload. | No real browser submission or live account test. |
+| p05-manual | engineering complete | Actual content adapter fixture verifies visible composer insertion, draft/busy/modal/target safety and input events; Chrome/Firefox builds pass allowlist checks. | Automatic real-browser submission remains intentionally unsupported. |
 | p06-preview | partial | Exact-path Git preview and jail tests. | Plan 10 still flags literal path, hook/config and nested-repository review. |
 | p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
 | p07-restore | partial | Workspace grant identity, revocation, PID/session/workspace-generation reuse rejection, stale/incomplete inventory, disposable timer/startup/mutation coverage and memory-only authorization separation; targeted recovery/restoration suite 22/22 plus effective-authorization suite 3/3. | Disposable evidence is complete for the reviewed policy boundary; live restoration is not activated. |
 | p07-ui | partial | TUI restoration and enablement panel tests. | Final integrated UI review and live policy acceptance remain. |
-| p08-preview | partial | TUI Recent Activity argument-preview renderer and formatter in `lib/tui.js`/`lib/argument-preview.js`; width, grapheme, ANSI/control sanitization and secret-redaction tests in `test/test-tui.js`. | No live browser claim applies; remaining work is final integrated review and any future dashboard reuse. |
-| p09-refresh | partial | Headless TUI refresh, stale snapshot, polling and mutation race tests. | No live activation; client-specific visual proof remains fixture-based. |
+| p08-preview | engineering complete | TUI Recent Activity argument-preview renderer and formatter; width, grapheme, ANSI/control sanitization, secret-redaction and headless rendering tests. | No live browser claim applies; dashboard reuse is out of scope. |
+| p09-refresh | engineering complete | Headless TUI refresh, stale snapshot, polling/mutation races, backpressure, shutdown and stable-identity tests. | Real multi-agent reconnect and visual terminal proof remain live-only. |
 | p10-review | partial | This matrix, direct source review, exact commit references and residual classification. | Release remains blocked until all high-risk Plan 10 findings are closed. |
 | p11-identity | partial | Scoped identity, target continuity and role-bound task tests. | Multi-supervisor live fencing is not activated. |
 | p11-journal | partial | Durable event/outbox/replay and bounded evidence tests. | Independent acceptance of all cross-client lifecycle paths remains. |
@@ -57,9 +57,9 @@ Plan 10 still requires a correction or authorized live evidence.
 | p12-backlog | partial | Versioned backlog schema, DAG validation and deterministic projection tests. | Manifest is objectives only, not completion authority. |
 | p12-cycle | partial | Default-off supervisor cycle, canonical generation, active-worker exclusion, priority allocation, stable reservation and disposable actual dispatch tests; `516ebde` prevents prior binding occupancy bypass. | Dispatch remains gated and no live cycle is authorized. |
 | p12-resume | partial | Durable uncertain/review/continuation paths and receipt provenance checks. | Restart/live supervisor replacement acceptance remains. |
-| p13-envelope | partial | Browser worker scoped envelopes and immutable assignment fields; `da2fc51`. | No arbitrary browser text injection; manual composer boundary remains. |
-| p13-lifecycle | partial | Worker-role MCP `fetch`, `ack`, `result`, fresh auth and role-filtered catalog; disposable production/server lifecycle suite 37/37. | No live browser worker activation. |
-| p13-wakeup | partial | Durable wakeups, high-water/replay-gap handling, uncertain delivery, restart/reload, independent review and continuation; disposable suite 37/37. | Live tunnel/account and external supervisor acceptance remain. |
+| p13-envelope | engineering complete | Browser worker scoped envelopes and immutable assignment fields; actual source/UI and disposable server harness in the Plan 05/13 evidence checkpoint. | No arbitrary browser text injection; manual composer boundary remains. |
+| p13-lifecycle | engineering complete | Worker-role MCP `fetch`, `ack`, `result`, fresh auth, role-filtered catalog, restart/reload and revocation; disposable production/server lifecycle evidence. | No live browser worker activation. |
+| p13-wakeup | engineering complete | Durable wakeups, high-water/replay-gap handling, uncertain delivery, restart/reload, independent review and supervisor continuation; disposable HTTP/production fixtures. | Live tunnel/account and external supervisor acceptance remain. |
 | p-release-evidence | blocked | Focused evidence above and final sequential integrated suite: 355/355 passed on current main. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
 
 ## Selective Ken integration review
