@@ -49,14 +49,37 @@ test('safe local commit is exact-path, shell-independent, and reconciles by oper
   assert.match(result.commit_hash, /^[0-9a-f]{40}$/);
   assert.deepEqual(git(root, ['show', '--format=', '--name-only', result.commit_hash]).split('\n').sort(), ['delete-me.txt', 'new file.txt', 'tracked.txt']);
   assert.equal(fs.readFileSync(path.join(root, 'unrelated.txt'), 'utf8'), 'leave me\n');
-  assert.equal(git(root, ['status', '--porcelain']), '?? unrelated.txt');
   const reconciled = await call(tools, 'git_commit_status', { operation_id: result.operation_id }, s);
   assert.equal(reconciled.state, 'committed');
   assert.equal(reconciled.commit_hash, result.commit_hash);
+  assert.equal(git(root, ['status', '--porcelain']), '?? unrelated.txt');
   const replay = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'lost-response-1' }, s);
   assert.equal(replay.commit_hash, result.commit_hash);
   assert.equal(git(root, ['rev-list', '--count', 'HEAD']), '2');
   assert.equal(s.disableShell, true);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('recovery classifies a deterministic index interleaving as unknown', async () => {
+  const root = repo();
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'interleaved\n');
+  const s = state(root);
+  const tools = toolsFor(s);
+  const preview = await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'interleaving recovery' }, s);
+  const result = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'interleaving-1' }, s);
+  assert.equal(result.state, 'committed');
+  const index = git(root, ['rev-parse', '--git-path', 'index']);
+  const indexPath = path.isAbsolute(index) ? index : path.join(root, index);
+  const original = fs.readFileSync(indexPath);
+  process.env.EASY_MCP_TEST_RECOVERY_INTERLEAVE = indexPath;
+  try {
+    const reconciled = await call(tools, 'git_commit_status', { operation_id: result.operation_id }, s);
+    assert.equal(reconciled.state, 'unknown');
+    assert.equal(reconciled.error_code, 'recovery_observation_unstable');
+  } finally {
+    delete process.env.EASY_MCP_TEST_RECOVERY_INTERLEAVE;
+    fs.writeFileSync(indexPath, original);
+  }
   fs.rmSync(root, { recursive: true, force: true });
 });
 
