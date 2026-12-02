@@ -69,7 +69,7 @@ test('worker wakeup high water is durable per scope across interleaving, empty r
     assert.equal(h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }).latest_cursor, 3);
     assert.equal(h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-b', afterCursor: 0 }).latest_cursor, 2);
     const file = path.join(h.inbox.ROOT, 'inbox.json'); const stored = JSON.parse(fs.readFileSync(file, 'utf8')); stored.wakeups = []; fs.writeFileSync(file, JSON.stringify(stored));
-    const empty = h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }); assert.equal(empty.events.length, 0); assert.equal(empty.latest_cursor, 3); assert.equal(empty.next_cursor, 3); assert.equal(empty.replay_gap, false);
+    const empty = h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }); assert.equal(empty.events.length, 0); assert.equal(empty.latest_cursor, 3); assert.equal(empty.next_cursor, 3); assert.equal(empty.replay_gap, true);
     const ahead = h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 99 }); assert.equal(ahead.cursor_ahead, true); assert.equal(ahead.next_cursor, 3);
     delete require.cache[require.resolve('../lib/persistent-store')]; delete require.cache[require.resolve('../lib/browser-worker-inbox')]; const restarted = require('../lib/browser-worker-inbox');
     const afterRestart = restarted.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }); assert.equal(afterRestart.latest_cursor, 3); assert.equal(afterRestart.next_cursor, 3);
@@ -85,6 +85,25 @@ test('legacy empty wakeup retention refuses ambiguous migration instead of reset
     const file = path.join(h.inbox.ROOT, 'inbox.json'); const stored = JSON.parse(fs.readFileSync(file, 'utf8')); delete stored.wakeup_high_water; stored.wakeups = []; fs.writeFileSync(file, JSON.stringify(stored));
     const feed = h.inbox.wakeups({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', afterCursor: 0 }); assert.equal(feed.migration_required, true); assert.equal(feed.replay_gap, true);
     assert.throws(() => h.inbox.update({ principal: h.inbox.authenticate(connection.worker_token, state, { projectRoot: '/tmp/project', workspaceId: 'workspace-a' }), state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', token: connection.worker_token, assignmentId: assignment.assignment_id, revision: 1, kind: 'ack', attemptId: assignment.attempt_id, target }), /migration_required/);
+  } finally { h.cleanup(); }
+});
+
+test('revoked legacy scopes and malformed or exhausted counters fail closed', () => {
+  const h = load();
+  try {
+    const connection = h.inbox.provision({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a' });
+    h.inbox.revoke({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a' });
+    const file = path.join(h.inbox.ROOT, 'inbox.json'); const stored = JSON.parse(fs.readFileSync(file, 'utf8')); delete stored.wakeup_high_water; stored.wakeups = []; fs.writeFileSync(file, JSON.stringify(stored));
+    assert.equal(h.inbox.wakeups({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', afterCursor: 0 }).migration_required, true);
+    const fresh = h.inbox.provision({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-b', workerId: 'worker-b' });
+    const storedMalformed = JSON.parse(fs.readFileSync(file, 'utf8')); const key = Object.keys(storedMalformed.wakeup_high_water)[0]; storedMalformed.wakeup_high_water[key] = -1; fs.writeFileSync(file, JSON.stringify(storedMalformed));
+    assert.equal(h.inbox.wakeups({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-b', afterCursor: 0 }).counter_invalid, true);
+    const storedFull = JSON.parse(fs.readFileSync(file, 'utf8')); storedFull.wakeup_high_water[key] = Number.MAX_SAFE_INTEGER; fs.writeFileSync(file, JSON.stringify(storedFull));
+    const principal = h.inbox.authenticate(fresh.worker_token, state, { projectRoot: '/tmp/project', workspaceId: 'workspace-b' }); const target = { binding_id: 'overflow', conversation_key: 'normal:https://chatgpt.com:conversation:overflow' }; const assignment = h.inbox.publish({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-b', workerId: 'worker-b', taskId: 'overflow-task', attemptId: 'overflow-attempt', assignmentId: 'overflow-assignment', target, payload: { instruction_ref: 'overflow' } });
+    const ack = h.inbox.update({ principal, state, projectRoot: '/tmp/project', workspaceId: 'workspace-b', token: fresh.worker_token, assignmentId: assignment.assignment_id, revision: 1, kind: 'ack', attemptId: assignment.attempt_id, target });
+    assert.throws(() => h.inbox.update({ principal, state, projectRoot: '/tmp/project', workspaceId: 'workspace-b', token: fresh.worker_token, assignmentId: assignment.assignment_id, revision: ack.revision, kind: 'result', outcome: 'completed', attemptId: assignment.attempt_id, target }), /counter_invalid|cursor_exhausted/);
+    const capped = JSON.parse(fs.readFileSync(file, 'utf8')); capped.wakeup_high_water = Object.fromEntries(Array.from({ length: 256 }, (_, index) => [`scope-${index}`, 0])); fs.writeFileSync(file, JSON.stringify(capped));
+    assert.throws(() => h.inbox.provision({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-c', workerId: 'worker-c' }), /scope_capacity/);
   } finally { h.cleanup(); }
 });
 
