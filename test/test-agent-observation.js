@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { statusResult } = require('../lib/agent-observation');
+const { statusResult, composerMatchesInstruction } = require('../lib/agent-observation');
 
 const pane = (command, title = command, tabName = command) => ({ id: 0, tabId: 0, command, title, tabName, exited: false, held: false });
 const semantic = result => {
@@ -127,6 +127,53 @@ test('Antigravity empty composer, draft, work, and permission menu remain distin
   assert.equal(menu.interactive_menu_state, 'permission');
   assert.equal(menu.input_readiness, 'interactive_prompt');
   assert.equal(menu.accepts_input, false);
+});
+
+// Captured current Antigravity interface: the bare ">" is the prompt,
+// not a user draft. Historic text above the editor is not composer content.
+test('Antigravity bare prompt is ready without a permission banner', () => {
+  const capture = ['> previous instruction', 'Completed prior work.', '─'.repeat(220), '>', '─'.repeat(220), '? for shortcuts    accept-edits · Gemini 4 Hydrogen · low'].join('\n');
+  const result = statusResult(pane('bash', 'root@bos-devel: ~/repos/ai/bos', 'Agy'), capture, null, 1000);
+  assert.equal(result.detector, 'antigravity');
+  assert.equal(result.composer_state, 'empty');
+  assert.equal(result.draft_present, false);
+  assert.equal(result.input_readiness, 'ready');
+  assert.equal(result.input_safety, 'safe_to_prompt');
+  assert.deepEqual(result.submission_modes, ['auto']);
+  assert.equal(composerMatchesInstruction(capture, 'previous instruction', 'antigravity'), false);
+});
+
+test('Antigravity verifies only its own current prompt text, including wrapped instructions', () => {
+  const editor = rows => ['Old matching instruction', '─'.repeat(80), ...rows, '─'.repeat(80), '? for shortcuts    accept-edits · Gemini 4 Hydrogen · low'].join('\n');
+  for (const rows of [['> inspect source'], ['> inspect', 'source'], ['>', 'inspect source']]) {
+    const capture = editor(rows);
+    const result = statusResult(pane('agy'), capture, null, 1000);
+    assert.equal(result.draft_present, true);
+    assert.equal(result.accepts_input, false);
+    assert.deepEqual(result.submission_modes, []);
+    assert.equal(composerMatchesInstruction(capture, 'inspect source', 'antigravity'), true);
+    assert.equal(composerMatchesInstruction(capture, 'inspect', 'antigravity'), false);
+  }
+  assert.equal(composerMatchesInstruction(editor(['> > inspect source']), 'inspect source', 'antigravity'), false);
+  assert.equal(composerMatchesInstruction(editor(['> > inspect source']), '> inspect source', 'antigravity'), true);
+  assert.equal(composerMatchesInstruction(editor(['> inspect source', '>']), 'inspect source', 'antigravity'), false);
+  assert.equal(composerMatchesInstruction(editor(['inspect source']), 'inspect source', 'antigravity'), false);
+});
+
+test('Antigravity missing prompt, duplicate markers, and permission menu fail closed', () => {
+  const capture = rows => ['─'.repeat(80), ...rows, '─'.repeat(80), '? for shortcuts    accept-edits · Gemini 4 Hydrogen · low'].join('\n');
+  const missing = statusResult(pane('agy'), capture([]), null, 1000);
+  assert.equal(missing.input_readiness, 'unknown');
+  assert.deepEqual(missing.submission_modes, []);
+  const duplicate = statusResult(pane('agy'), capture(['>', '>']), null, 1000);
+  assert.equal(duplicate.draft_present, true);
+  assert.deepEqual(duplicate.submission_modes, []);
+  const permission = capture(['>', 'Allow once   Always allow   Reject']);
+  assert.equal(statusResult(pane('agy'), permission, null, 1000).input_readiness, 'interactive_prompt');
+  assert.equal(composerMatchesInstruction(permission, 'Allow once Always allow Reject', 'antigravity'), false);
+  const similarBanner = capture(['> Accept-edits mode: investigate this problem']);
+  assert.equal(statusResult(pane('agy'), similarBanner, null, 1000).draft_present, true);
+  assert.equal(composerMatchesInstruction(similarBanner, 'Accept-edits mode: investigate this problem', 'antigravity'), true);
 });
 
 test('missing current anchors remain explicit uncertainty', () => {
