@@ -99,9 +99,15 @@ if (ZELLIJ.available) ZELLIJ.listPanes(true);
 const currentWorkspace = () => workspaceId(state.projectRoot);
 function workspaceRecord(workspace = currentWorkspace()) {
   const record = state.rememberedAgentWorkspaces[workspace];
-  if (Array.isArray(record)) return { version: 1, policy: 'on', grants: record, revoked: false };
-  if (!record || typeof record !== 'object') return { version: 1, policy: 'off', grants: [], revoked: false };
-  return { version: 1, policy: record.policy === 'on' ? 'on' : 'off', grants: Array.isArray(record.grants) ? record.grants : [], revoked: record.revoked === true };
+  if (Array.isArray(record)) return { version: 1, policy: 'on', grants: record, revoked: false, revision: 0 };
+  if (!record || typeof record !== 'object') return { version: 2, policy: 'off', grants: [], revoked: false, revision: 0 };
+  return { version: Number.isSafeInteger(record.version) ? record.version : 1, policy: record.policy === 'on' ? 'on' : 'off', grants: Array.isArray(record.grants) ? record.grants : [], revoked: record.revoked === true, revision: Number.isSafeInteger(record.revision) && record.revision >= 0 ? record.revision : 0 };
+}
+function restoreWorkspace(record, workspace) {
+  const result = state.rememberEnabledAgents
+    ? ZELLIJ.restoreRememberedAgents(record.grants, workspace)
+    : { restored: 0, skipped: 'remembered_enablement_disabled', details: record.grants.map(item => ({ agent_id: item.agent_id, state: 'policy_off' })) };
+  return { ...result, workspace_id: workspace, installation_id: state.installationId, revision: record.revision, observed_at: new Date().toISOString() };
 }
 function activateProject(project) {
   for (const agentId of state.enabledAgents) coordination.revoke({ agentId });
@@ -111,9 +117,7 @@ function activateProject(project) {
   const record = workspaceRecord();
   state.rememberedAgents = record.grants;
   state.rememberEnabledAgents = record.policy === 'on' && record.revoked !== true;
-  state.enablementRestore = state.rememberEnabledAgents
-    ? ZELLIJ.restoreRememberedAgents(record.grants, currentWorkspace())
-    : { restored: 0, skipped: 'remembered_enablement_disabled', details: record.grants.map(item => ({ agent_id: item.agent_id, state: 'policy_off' })) };
+  state.enablementRestore = restoreWorkspace(record, currentWorkspace());
   state.enabledAgents = state.enablementRestore.enabledAgents;
 }
 const initialWorkspace = currentWorkspace();
@@ -121,10 +125,10 @@ const currentBrowserWorkerWorkspace = () => browserFeed.workspaceId(state.projec
 const initialRecord = workspaceRecord(initialWorkspace);
 if (state.rememberEnabledAgents) {
   state.rememberedAgents = initialRecord.grants;
-  state.enablementRestore = ZELLIJ.restoreRememberedAgents(initialRecord.grants, initialWorkspace);
+  state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace);
   state.enabledAgents = state.enablementRestore.enabledAgents;
 } else {
-  state.enablementRestore = { restored: 0, skipped: 'remembered_enablement_disabled', details: [] };
+  state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace);
 }
 const TOOLS = createTools(state, activateProject, ZELLIJ);
 let contextRecoveryCache = null;
@@ -373,7 +377,9 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/api/browser-observer/options') {
       const verifiedOrigin = browserFeed.verifiedTunnelOrigin(state);
-      if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 200, { enabled: false, configured: state.browserCompletionFeedEnabled === true, server_id: state.browserServerId || null, workspace_id: browserFeed.workspaceId(state.projectRoot), project_root: state.projectRoot, verified_origin: verifiedOrigin, origin_requires_confirmation: !verifiedOrigin, enabled_agents: [], tasks: [], subscriptions: [] });
+      const browserWorkspaceId = browserFeed.workspaceId(state.projectRoot);
+      const scopedSubscriptions = browserFeed.listSubscriptions({ state, projectRoot: state.projectRoot });
+      if (state.browserCompletionFeedEnabled !== true || !state.browserServerId) return sendJson(res, 200, { enabled: false, configured: state.browserCompletionFeedEnabled === true, server_id: state.browserServerId || null, workspace_id: browserWorkspaceId, project_root: state.projectRoot, verified_origin: verifiedOrigin, origin_requires_confirmation: !verifiedOrigin, enabled_agents: [], tasks: [], subscriptions: scopedSubscriptions });
       let tasks = [];
       try {
         tasks = listTaskStatuses(state.projectRoot).map(item => ({ task_id: item.task_id, agent_id: typeof item.agent_id === 'string' ? item.agent_id.slice(0, 120) : '', state: typeof item.state === 'string' ? item.state.slice(0, 40) : 'unknown', target: item.target && item.target.session_id && item.target.pane_identity ? { session_id: item.target.session_id, pane_identity: item.target.pane_identity } : null }));
@@ -382,14 +388,15 @@ const server = http.createServer(async (req, res) => {
         enabled: state.browserCompletionFeedEnabled === true && Boolean(state.browserServerId),
         configured: state.browserCompletionFeedEnabled === true,
         server_id: state.browserServerId || null,
-        workspace_id: browserFeed.workspaceId(state.projectRoot),
+        workspace_id: browserWorkspaceId,
         project_root: state.projectRoot,
         verified_origin: verifiedOrigin,
         origin_requires_confirmation: !verifiedOrigin,
         enabled_agents: [],
         future_agent_monitoring: 'disabled_until_process_continuity_is_proven',
         tasks,
-        subscriptions: browserFeed.listSubscriptions()
+        subscriptions: scopedSubscriptions,
+        restoration: { state: 'scoped_durable_subscriptions', server_id: state.browserServerId, workspace_id: browserWorkspaceId }
       });
     }
 
@@ -531,6 +538,8 @@ const server = http.createServer(async (req, res) => {
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
+        installationId: state.installationId,
+        workspaceId: currentWorkspace(),
         codexModelPromptPolicy: state.codexModelPromptPolicy,
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),
@@ -639,7 +648,7 @@ const server = http.createServer(async (req, res) => {
       if (forgetRequested) nextGrants = [];
       const persistenceAction = selectionChanged || rememberChanged || forgetRequested;
       if (persistenceAction) {
-        const nextRecord = { version: 1, policy: nextPolicy ? 'on' : 'off', grants: nextPolicy ? nextGrants : [], revoked: rememberChanged && body.rememberEnabledAgents === false };
+        const nextRecord = { version: 2, policy: nextPolicy ? 'on' : 'off', grants: nextPolicy ? nextGrants : [], revoked: rememberChanged && body.rememberEnabledAgents === false, revision: record.revision + 1 };
         const nextRecords = { ...state.rememberedAgentWorkspaces, [workspace]: nextRecord };
         if (!saveConfig({ rememberEnabledAgents: nextPolicy, rememberedAgents: nextRecord.grants, rememberedAgentWorkspaces: nextRecords })) {
           return sendJson(res, 500, { success: false, error: 'remembered_agent_persistence_failed' });
@@ -647,9 +656,7 @@ const server = http.createServer(async (req, res) => {
         state.rememberedAgentWorkspaces = nextRecords;
         state.rememberedAgents = nextRecord.grants;
         state.rememberEnabledAgents = nextPolicy;
-        state.enablementRestore = nextPolicy
-          ? ZELLIJ.restoreRememberedAgents(nextRecord.grants, workspace)
-          : { restored: 0, skipped: 'remembered_enablement_disabled', details: nextRecord.grants.map(item => ({ agent_id: item.agent_id, state: 'policy_off' })) };
+        state.enablementRestore = restoreWorkspace(nextRecord, workspace);
       }
       state.enabledAgents = nextEnabled;
       if (selectionChanged) for (const agentId of previousEnabled) if (!nextEnabled.includes(agentId)) { coordination.revoke({ agentId }); nativeTelemetry.invalidateAgent(agentId); }
@@ -667,6 +674,8 @@ const server = http.createServer(async (req, res) => {
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
+        installationId: state.installationId,
+        workspaceId: currentWorkspace(),
         codexModelPromptPolicy: state.codexModelPromptPolicy,
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),

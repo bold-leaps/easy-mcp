@@ -63,6 +63,23 @@ test('browser connection origin requires a verified tunnel or explicit safe conf
   assert.throws(() => feed.connectionOrigin({ state: {}, origin: 'https://approved.example/mcp?token=secret', originConfirmed: true }), /invalid_origin/);
 });
 
+test('browser monitoring subscriptions restore only inside their pinned server/workspace scope', () => {
+  const projectA = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-scope-a-'));
+  const projectB = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-scope-b-'));
+  const stateA = { browserCompletionFeedEnabled: true, browserServerId: 'scope-server-a' };
+  const stateB = { browserCompletionFeedEnabled: true, browserServerId: 'scope-server-b' };
+  const records = [];
+  for (const [index, project, state] of [[0, projectA, stateA], [1, projectB, stateB]]) {
+    const root = fs.realpathSync(project);
+    records.push({ subscription_id: `subscription-${String(index + 1).padStart(24, '0')}`, token_hash: `not-used-${index}`, scope: { server_id: state.browserServerId, workspace_id: feed.workspaceId(project), project_root: root, task_ids: ['66666666-6666-4666-8666-666666666666'] }, created_at: new Date().toISOString(), revoked_at: null });
+  }
+  fs.mkdirSync(path.dirname(feed.CREDENTIALS_FILE), { recursive: true }); fs.writeFileSync(feed.CREDENTIALS_FILE, JSON.stringify(records));
+  assert.equal(feed.listSubscriptions({ state: stateA, projectRoot: projectA }).length, 1);
+  assert.equal(feed.listSubscriptions({ state: stateA, projectRoot: projectB }).length, 0);
+  assert.equal(feed.listSubscriptions({ state: stateB, projectRoot: projectB }).length, 1);
+  fs.rmSync(projectA, { recursive: true, force: true }); fs.rmSync(projectB, { recursive: true, force: true });
+});
+
 function request(port, route, { method = 'GET', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ hostname: '127.0.0.1', port, path: route, method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers } }, res => {
