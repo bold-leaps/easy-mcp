@@ -2,7 +2,7 @@
 
 This is an evidence ledger, not an acceptance claim. Source review and
 disposable fixtures do not authorize live activation. The matrix was refreshed
-from `main` at `8e9281e` after the reviewed Antigravity and paste-delivery
+from `main` at `53fc8f8` after the reviewed Antigravity and paste-delivery
 hardening;
 unrelated untracked checkpoint files were not included.
 
@@ -16,11 +16,12 @@ unrelated untracked checkpoint files were not included.
 | Native telemetry and supported lifecycle boundary | `node --test test/test-native-production-dispatch.js test/test-native-goals.js test/test-native-telemetry.js test/test-native-telemetry-http.js test/test-native-telemetry-durable-http.js` | 24/24 passed; native goal capability gating/direct transport fixtures, pairing, A-B-A workspace generation, live binding replacement, replay, expiry, revocation and restart re-pairing. |
 | Native adapter capability matrix | `node --test --test-concurrency=1 test/test-native-adapters.js test/test-server.js test/test-zellij.js` | 56/56 passed; versioned Codex/PiG manifests, explicit readiness/command limitations, MCP catalog/schema revision, native telemetry fixtures and terminal delivery regressions. |
 | Recovery and restoration controls | `node --test test/test-context-recovery.js test/test-context-recovery-actions.js test/test-workspace-restoration.js test/test-migration-recovery.js` | 22/22 passed; consent-gated compaction/handover/new-session/bootstrap, uncertain receipts, restart observation, exact identity restoration and revocation. |
+| Effective authorization regression | `node --test --test-concurrency=1 test/test-effective-authorization.js test/test-restoration-lifecycle.js` | 3/3 passed; disposable startup, settings mutation, real reconciliation timer, memory-only preservation, external non-opt-in, revocation dominance, incomplete inventory and A-B-A workspace lifecycle. |
 | PiG native outbox | `python3 -m unittest discover -s integrations/pig-native-telemetry -p 'test_*.py'` | 17/17 passed; process-safe sequencing, bounded persistence, registration recovery and explicit uncertain delivery. |
 | Antigravity observation and delivery | `node --test test/test-agent-observation.js test/test-zellij.js` | 52/52 passed; hint-free draft footer, current-composer matching, mixed permission-banner negatives and mock paste-to-Enter footer transition. |
 | Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 15/15 passed in the current working tree; canonical generation, active-worker exclusion, priority allocation, stable append/prepare generation and one actual disposable dispatch are included. |
 | Supervisor service/registry focused suite | `node --test test/test-supervisor-service.js test/test-supervisor-task-registry.js` | 15/15 passed in the current working tree; provenance-before-projection, mutation-time provenance revalidation and target-binding rejection are included. |
-| Integrated suite | `node --test --test-concurrency=1` | 355/355 passed on current main; the existing `@xterm/headless` dependency supplied headless TUI coverage without installation. One expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. Sequential execution is required because process-global TUI fixtures can interfere under parallel test workers. |
+| Integrated suite | `node --test --test-concurrency=1` | 366/366 passed on the review branch after installing the declared `@xterm/headless` dev dependency with pnpm; one expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. Sequential execution is required because process-global TUI fixtures can interfere under parallel test workers. |
 | Package wrapper | `npm test` | Not runnable here: `npm` is unavailable; equivalent Node test command was used. |
 
 ## Requirement-by-requirement evidence
@@ -45,7 +46,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p05-manual | partial | Manual/mock composer tests and browser build coverage. | Automatic real-browser submission remains intentionally unsupported. |
 | p06-preview | partial | Exact-path Git preview and jail tests. | Plan 10 still flags literal path, hook/config and nested-repository review. |
 | p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
-| p07-restore | partial | Workspace grant identity, revocation, PID/session/workspace-generation reuse rejection and stale inventory tests; targeted recovery/restoration suite 22/22. | Disposable restart evidence exists; live restoration is not activated. |
+| p07-restore | partial | Workspace grant identity, revocation, PID/session/workspace-generation reuse rejection, stale/incomplete inventory, disposable timer/startup/mutation coverage and memory-only authorization separation; targeted recovery/restoration suite 22/22 plus effective-authorization suite 3/3. | Disposable evidence is complete for the reviewed policy boundary; live restoration is not activated. |
 | p07-ui | partial | TUI restoration and enablement panel tests. | Final integrated UI review and live policy acceptance remain. |
 | p08-preview | partial | TUI Recent Activity argument-preview renderer and formatter in `lib/tui.js`/`lib/argument-preview.js`; width, grapheme, ANSI/control sanitization and secret-redaction tests in `test/test-tui.js`. | No live browser claim applies; remaining work is final integrated review and any future dashboard reuse. |
 | p09-refresh | partial | Headless TUI refresh, stale snapshot, polling and mutation race tests. | No live activation; client-specific visual proof remains fixture-based. |
