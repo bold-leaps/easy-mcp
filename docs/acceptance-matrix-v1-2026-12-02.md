@@ -2,8 +2,8 @@
 
 This is an evidence ledger, not an acceptance claim. Source review and
 disposable fixtures do not authorize live activation. The matrix was refreshed
-from `main` at `b77fa47` after the reviewed Antigravity and paste-delivery
-hardening;
+from `main` at `a25eb4b` after the reviewed Antigravity, paste-delivery,
+supervisor-recovery, and typed browser-wakeup hardening;
 unrelated untracked checkpoint files were not included.
 
 ## Commands and result set
@@ -45,7 +45,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p05-queue | engineering complete | Actual popup/Control Center source fixtures cover durable multi-conversation queues, edit/reorder/pause/cancel/batch, revision conflicts and reload. | No real browser submission or live account test. |
 | p05-manual | engineering complete | Actual content adapter fixture verifies visible composer insertion, draft/busy/modal/target safety and input events; Chrome/Firefox builds pass allowlist checks. | Automatic real-browser submission remains intentionally unsupported. |
 | p06-preview | partial | Exact-path Git preview and jail tests. | Plan 10 still flags literal path, hook/config and nested-repository review. |
-| p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
+| p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths and bounded stable ref/index/artifact reconciliation. External changes during separate observations remain `unknown`; approved worktree verification is retained. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
 | p07-restore | partial | Workspace grant identity, revocation, PID/session/workspace-generation reuse rejection, stale/incomplete inventory, disposable timer/startup/mutation coverage, unavailable-Zellij fail-closed behavior and memory-only authorization separation; targeted recovery/restoration suite plus effective-authorization suite 4/4. | Disposable evidence is complete for the reviewed policy boundary; live restoration is not activated. |
 | p07-ui | partial | TUI restoration and enablement panel tests. | Final integrated UI review and live policy acceptance remain. |
 | p08-preview | engineering complete | TUI Recent Activity argument-preview renderer and formatter; width, grapheme, ANSI/control sanitization, secret-redaction and headless rendering tests. | No live browser claim applies; dashboard reuse is out of scope. |
@@ -58,7 +58,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p12-cycle | partial | Default-off supervisor cycle, canonical generation, active-worker exclusion, priority allocation, stable reservation and disposable actual dispatch tests; `516ebde` prevents prior binding occupancy bypass. | Dispatch remains gated and no live cycle is authorized. |
 | p12-resume | partial | Durable uncertain/review/continuation paths and receipt provenance checks. | Restart/live supervisor replacement acceptance remains. |
 | p13-envelope | engineering complete | Browser worker scoped envelopes and immutable assignment fields; actual source/UI and disposable server harness in the Plan 05/13 evidence checkpoint. | No arbitrary browser text injection; manual composer boundary remains. |
-| p13-lifecycle | engineering complete | Worker-role MCP `fetch`, `ack`, `result`, fresh auth, role-filtered catalog, actual background-service-worker VM harness with fake IndexedDB persistence, restart/reload and revocation; disposable production/server lifecycle evidence. | No live browser worker activation. |
+| p13-lifecycle | engineering complete | Worker-role MCP `fetch`, `ack`, `result`, fresh auth, role-filtered catalog, actual background-service-worker VM harness with fake IndexedDB persistence, restart/reload and revocation; disposable production/server lifecycle evidence. Supervisor assignment, wakeup, review, and continuation are exercised through the real MCP tools in the production fixture. | No live browser worker activation. |
 | p13-wakeup | engineering complete | Durable wakeups, high-water/replay-gap handling, typed result references, cross-conversation denial, uncertain delivery, restart/reload, independent review and supervisor continuation; actual background-service-worker and disposable HTTP/production fixtures. | Live tunnel/account, real progress attribution and external supervisor acceptance remain. |
 | p-release-evidence | blocked | Focused evidence above and final sequential integrated suite: 372/372 passed on the isolated review worktree. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
 
@@ -90,3 +90,14 @@ No live browser submission, tunnel/account test, native extension installation,
 credential or permission change, server restart, push or release was performed.
 Those are residual acceptance gates, not evidence that the bounded fixtures
 are production-approved.
+
+## Exact-byte candidate review
+
+Ken candidate `72f956728338f411915df4dbf9e4718979787dde` was reviewed in
+`review/codex-exact-bytes-continuation`. Its digest/size/format correction was
+useful, but the candidate reads ref, index, and artifact surfaces at separate
+instants and removes the approved-worktree verification needed for a safe
+`not_applied` conclusion. It was therefore not integrated wholesale. The
+current mainline follow-up retains approved-worktree verification and adds a
+bounded stable-observation requirement; this is evidence toward Plan 06, not
+full acceptance.

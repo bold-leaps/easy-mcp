@@ -53,6 +53,8 @@ test('safe local commit is exact-path, shell-independent, and reconciles by oper
   const reconciled = await call(tools, 'git_commit_status', { operation_id: result.operation_id }, s);
   assert.equal(reconciled.state, 'committed');
   assert.equal(reconciled.commit_hash, result.commit_hash);
+  assert.equal(reconciled.reconciliation.observation_stable, true);
+  assert.ok(reconciled.reconciliation.observation_attempts >= 1);
   const replay = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'lost-response-1' }, s);
   assert.equal(replay.commit_hash, result.commit_hash);
   assert.equal(git(root, ['rev-list', '--count', 'HEAD']), '2');
