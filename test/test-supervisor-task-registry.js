@@ -26,5 +26,6 @@ test('task registry adapter projects only provenance-bound terminal result and i
     assert.equal(observed.result.state, 'completed'); assert.equal(observed.result.task_id, task.task_id); assert.equal(observed.result.attempt_id, task.correlation_key); assert.match(observed.result.digest, /^[0-9a-f]{64}$/); assert.equal(observed.review.outcome, 'accepted'); assert.equal(observed.review.result_digest, observed.result.digest); assert.equal(observed.review.scope.installation_id, scope.installation_id);
     assert.equal(adapter.read(task.task_id, { scope, work_item_id: 'work-1', attempt_id: 'wrong-attempt', criteria_revision: 1, acceptance_scope: 'acceptance-v1' }).result, null);
     assert.equal(adapter.read(task.task_id, { scope, work_item_id: 'work-1', attempt_id: task.correlation_key, criteria_revision: 1, acceptance_scope: 'wrong-scope' }).review, null);
+    assert.equal(adapter.read(task.task_id, { scope, work_item_id: 'work-1', attempt_id: task.correlation_key, criteria_revision: 1, acceptance_scope: 'acceptance-v1', target_binding: { agent_id: 'tab:9/pane:9', session_id: 'session', agent_instance_id: 'wrong-instance' } }).result, null);
   } finally { fs.rmSync(project, { recursive: true, force: true }); }
 });

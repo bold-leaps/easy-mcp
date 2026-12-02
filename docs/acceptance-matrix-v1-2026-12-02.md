@@ -2,7 +2,7 @@
 
 This is an evidence ledger, not an acceptance claim. Source review and
 disposable fixtures do not authorize live activation. The matrix was updated
-from `main` after commits `95928da`, `516ebde` and `ec8dfe7`; unrelated untracked
+from `main` after commits `95928da`, `516ebde`, `ec8dfe7` and `6527108`; unrelated untracked
 checkpoint files were not included.
 
 ## Commands and result set
@@ -10,8 +10,9 @@ checkpoint files were not included.
 | Evidence | Command | Result |
 |---|---|---|
 | Browser worker production wire | `node --test test/test-browser-worker-production.js` | 1/1 passed; disposable server, authenticated worker MCP tools, extension client visibility, review, continuation, restart and revocation. |
-| Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 10/10 passed; occupancy, missing receipt provenance, prior-binding conflict and receipt target mismatch included. |
-| Integrated suite | `node --test` | 338/338 passed on `ec8dfe7`. |
+| Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 13/13 passed in the current working tree; priority allocation, stable append/prepare generation and one actual disposable dispatch are included. |
+| Supervisor service/registry focused suite | `node --test test/test-supervisor-service.js test/test-supervisor-task-registry.js` | 14/14 passed in the current working tree; provenance-before-projection and target-binding rejection are included. |
+| Integrated suite | `node --test` | 341/341 passed in the current working tree; one expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. |
 | Package wrapper | `npm test` | Not runnable here: `npm` is unavailable; equivalent Node test command was used. |
 
 ## Requirement-by-requirement evidence
@@ -45,18 +46,19 @@ Plan 10 still requires a correction or authorized live evidence.
 | p11-journal | partial | Durable event/outbox/replay and bounded evidence tests. | Independent acceptance of all cross-client lifecycle paths remains. |
 | p11-fence | partial | Ledger CAS, reservation, receipt and supervisor occupancy tests; `516ebde` adds external task occupancy. | No live multi-supervisor deployment. |
 | p12-backlog | partial | Versioned backlog schema, DAG validation and deterministic projection tests. | Manifest is objectives only, not completion authority. |
-| p12-cycle | partial | Default-off supervisor cycle and allocation tests; `516ebde` prevents prior binding occupancy bypass. | Dispatch remains gated and no live cycle is authorized. |
+| p12-cycle | partial | Default-off supervisor cycle, priority allocation, stable reservation and disposable actual dispatch tests; `516ebde` prevents prior binding occupancy bypass. | Dispatch remains gated and no live cycle is authorized. |
 | p12-resume | partial | Durable uncertain/review/continuation paths and receipt provenance checks. | Restart/live supervisor replacement acceptance remains. |
 | p13-envelope | partial | Browser worker scoped envelopes and immutable assignment fields; `da2fc51`. | No arbitrary browser text injection; manual composer boundary remains. |
 | p13-lifecycle | partial | Worker-role MCP `fetch`, `ack`, `result`, fresh auth and role-filtered catalog; `da2fc51`, `95928da`. | No live browser worker activation. |
 | p13-wakeup | partial | Durable wakeups, high-water/replay-gap handling, independent review and continuation; production wire fixture. | Live tunnel/account and external supervisor acceptance remain. |
-| p-release-evidence | blocked | Focused evidence above and final integrated suite: 338/338 passed on `ec8dfe7`. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
+| p-release-evidence | blocked | Focused evidence above and final integrated suite: 341/341 passed in the current working tree. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
 
 ## Selective Ken integration review
 
-Reviewed isolated candidate `f428425` (task `501597b9-e862-49f9-b5c3-4dbb6f72c10d`),
-including its predecessor occupancy checkpoint `837583f`. Integrated the
-reviewed behavior across `516ebde` and `ec8dfe7`:
+Reviewed isolated candidate checkpoints `f41dfc1` and `4944b33` on
+`review/ken-supervisor-ledger` (task `501597b9-e862-49f9-b5c3-4dbb6f72c10d`),
+including predecessor occupancy checkpoint `837583f`. Integrated only the
+reviewed behavior across `516ebde`, `ec8dfe7` and the current working tree:
 
 - nonterminal tasks from another authorized path occupy their enabled agent;
 - a prior binding cannot bypass an unresolved competing owner;
@@ -67,9 +69,11 @@ reviewed behavior across `516ebde` and `ec8dfe7`:
   while each selected intent carries a stable reservation generation checked
   again before delivery.
 
-The candidate's replacement of semantic generation with a plan-only digest and
-its unrelated adapter/test rewrites were not imported. Main retains the
-attempt- and observation-sensitive generation and existing API shape.
+The candidate's replacement of semantic generation with a plan-only digest,
+weak target-signature comparison and unrelated adapter/test rewrites were not
+imported. Main retains semantic observation generation and existing API shape;
+reservation generation is now stable for the selected in-flight attempt while
+remaining sensitive to dependencies, competing occupancy and target identity.
 
 ## Explicit live blockers
 

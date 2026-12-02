@@ -56,6 +56,23 @@ test('inventory is complete only with all panes observed and assigns each ready 
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
 
+test('allocation claims available targets in priority order while preserving plan order in output', async () => {
+  const f = fixture(); const agents = ['tab:1/pane:1', 'tab:1/pane:2']; f.state.enabledAgents = agents;
+  const zellij = {
+    available: true,
+    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' })) }),
+    authorizationTarget(agentId) { return { agent_id: agentId, session_id: 'session', continuity: { process_lifetime: { pid: agents.indexOf(agentId) + 10, start_time_ticks: 100 } } }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'low', text: 'low', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }, { id: 'high', text: 'high', acceptance_scope: 'b', criteria_revision: 1, priority: 9 }]);
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    assert.deepEqual(result.snapshot.items.map(item => item.id), ['low', 'high']);
+    assert.equal(result.snapshot.items.find(item => item.id === 'high').target_binding.agent_id, agents[0]);
+    assert.equal(result.snapshot.items.find(item => item.id === 'low').target_binding.agent_id, agents[1]);
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
 test('unavailable or incomplete observation fails closed instead of claiming complete inventory', async () => {
   const f = fixture();
   f.state.enabledAgents = ['tab:1/pane:1'];
@@ -215,7 +232,7 @@ test('valid linked receipt with exact target provenance remains usable', async (
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
 
-test('inventory generation stays stable while reservation generation tracks the selected intent', async () => {
+test('inventory and reservation generations stay stable while the selected attempt is appended', async () => {
   const f = fixture(); const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent];
   const zellij = {
     available: true,
@@ -232,6 +249,28 @@ test('inventory generation stays stable while reservation generation tracks the 
     ledger.append(base);
     const after = await adapter.status(); const afterItem = after.snapshot.items[0];
     assert.equal(after.inventory_generation, before.inventory_generation);
-    assert.notEqual(afterItem.reservation_generation, beforeItem.reservation_generation);
+    assert.equal(afterItem.reservation_generation, beforeItem.reservation_generation);
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
+test('enabled cycle performs one reviewed dispatch using the stable reservation', async () => {
+  const f = fixture(); const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent]; f.state.agentTaskReportingEnabled = true; f.state.supervisorPilotEnabled = true;
+  let sends = 0;
+  const target = { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } };
+  const zellij = {
+    available: true,
+    listPanes: () => [{ agentId: agent, tabId: 1, id: 1 }],
+    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', target_identity: 'process-1' }] }),
+    authorizationTarget() { return target; },
+    sendMessage: async () => { sends += 1; return { request_id: `request-${sends}`, target_signature: agent, target, delivery_state: 'submitted', transport_state: 'submitted' }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
+    const adapter = createSupervisorServerAdapter({ state: f.state, zellij });
+    const result = await adapter.cycle();
+    assert.equal(sends, 1);
+    assert.equal(result.reconciliation_cycle.decisions[0].state, 'submitted');
+    assert.equal(result.reconciliation_cycle.decisions[0].work_item_id, 'item-1');
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });

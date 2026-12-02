@@ -84,6 +84,18 @@ test('evidence projection refuses a concurrent plan change before writing task e
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('cycle validates inventory provenance before projecting task evidence', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-provenance-order-')); const plan = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') });
+  try {
+    plan.create({ objectives: [{ id: 'objective-1', text: 'objective', state: 'in_progress' }], work_items: [] });
+    let registryReads = 0; let projectorCalls = 0;
+    const ledger = { all: () => [{ scope, work_item_id: 'item-1', attempt_id: 'attempt-1', idempotency_key: 'assignment-1', transport_state: 'submitted', receipt: { task_id: 'task-1' }, payload: {} }], result() { projectorCalls += 1; }, review() { projectorCalls += 1; } };
+    const service = new SupervisorService({ planStore: plan, assignmentLedger: ledger, taskRegistryAdapter: { read() { registryReads += 1; return { result: { state: 'completed' } }; } }, enabled: true, backlogProjector: input => ({ state: 'actionable', items: input.items, eligible: [] }), inventoryAdapter: async () => ({ complete: false, generation: 0, project_root: '/project', items: [], attempts: [], policy_revision: 0, scope }) });
+    const result = await service.cycle();
+    assert.equal(result.reason, 'incomplete_or_malformed_inventory'); assert.equal(result.reconciliation_cycle.reason, 'receipt_provenance_unavailable'); assert.equal(registryReads, 0); assert.equal(projectorCalls, 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('evidence projection ignores foreign-scope submitted intents', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-service-scope-isolation-')); const otherScope = { ...scope, workspace_id: '/other-project' }; const plan = new SupervisorPlanStore({ scope, file: path.join(root, 'plan.json') }); const ledger = new SupervisorLedgerStore({ scope, file: path.join(root, 'ledger.json') });
   try {
