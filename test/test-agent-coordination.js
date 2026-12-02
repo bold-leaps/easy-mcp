@@ -114,8 +114,26 @@ test('feature-gated agent task reports reconcile through one durable terminal au
     assert.equal(running.outcome, 'running');
     const completed = recordAgentReport(task.task_id, project, principal, { outcome: 'completed', summary: 'done' });
     assert.equal(completed.outcome, 'completed');
+    assert.equal(JSON.parse(fs.readFileSync(task.result_path, 'utf8')).state, 'completed');
+    assert.equal(getTask(task.task_id, project, [agentId], zellij).state, 'completed');
     assert.equal(recordAgentReport(task.task_id, project, principal, { outcome: 'completed', summary: 'done' }).duplicate, true);
     assert.throws(() => recordAgentReport(task.task_id, project, { ...principal, session_generation: 2 }, { outcome: 'completed', summary: 'done' }), /STALE_BINDING|session|generation/);
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test('result-file terminal evidence reconciles the same durable authority', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-authority-result-file-'));
+  const agentId = 'tab:51/pane:52';
+  const zellij = { listPanes: () => [{ agentId, tabId: 51, id: 52 }], sendMessage: async () => ({ request_id: 'request-result-file-authority', target_signature: agentId, delivery_state: 'submitted', transport_state: 'submitted' }) };
+  try {
+    const task = await createTask({ zellij, agentId, enabledAgents: [agentId], text: 'result authority task', projectRoot: project });
+    const scope = { installation_id: 'install-2', workspace_id: fs.realpathSync(project), supervisor_scope: 'supervisor-2' };
+    const binding = { principal_id: 'principal-2', agent_instance_id: 'instance-2', session_id: 'session-2', session_generation: 1, agent_id: agentId };
+    initializeTaskAuthority(task.task_id, project, scope, binding);
+    fs.writeFileSync(task.result_path, JSON.stringify({ result_contract_version: 2, task_id: task.task_id, state: 'completed', summary: 'file terminal', artifacts: [] }));
+    const status = getTask(task.task_id, project, [agentId], zellij);
+    assert.equal(status.state, 'completed');
+    assert.equal(status.result.summary, 'file terminal');
   } finally { fs.rmSync(project, { recursive: true, force: true }); }
 });
 
