@@ -10,6 +10,11 @@ checkpoint files were not included.
 | Evidence | Command | Result |
 |---|---|---|
 | Browser worker production wire | `node --test test/test-browser-worker-production.js` | 1/1 passed; disposable server, authenticated worker MCP tools, extension client visibility, review, continuation, restart and revocation. |
+| Browser worker scoped lifecycle | `node --test test/test-browser-worker-production.js test/test-browser-worker-http-integration.js test/test-browser-worker-inbox.js test/test-browser-worker-client.js test/test-browser-extension.js` | 37/37 passed; model-facing fetch/ack/result, typed durable assignments, restart/reload, wakeup high-water/replay gaps, uncertain delivery, revocation, role isolation and extension lifecycle. |
+| Browser packages | `node integrations/browser/build.js` | Chrome and Firefox packages built successfully from the allowlisted source. |
+| Native telemetry and supported lifecycle boundary | `node --test test/test-native-production-dispatch.js test/test-native-goals.js test/test-native-telemetry.js test/test-native-telemetry-http.js test/test-native-telemetry-durable-http.js` | 24/24 passed; native goal capability gating/direct transport fixtures, pairing, A-B-A workspace generation, live binding replacement, replay, expiry, revocation and restart re-pairing. |
+| Recovery and restoration controls | `node --test test/test-context-recovery.js test/test-context-recovery-actions.js test/test-workspace-restoration.js test/test-migration-recovery.js` | 22/22 passed; consent-gated compaction/handover/new-session/bootstrap, uncertain receipts, restart observation, exact identity restoration and revocation. |
+| PiG native outbox | `python3 -m unittest discover -s integrations/pig-native-telemetry -p 'test_*.py'` | 17/17 passed; process-safe sequencing, bounded persistence, registration recovery and explicit uncertain delivery. |
 | Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 13/13 passed in the current working tree; priority allocation, stable append/prepare generation and one actual disposable dispatch are included. |
 | Supervisor service/registry focused suite | `node --test test/test-supervisor-service.js test/test-supervisor-task-registry.js` | 14/14 passed in the current working tree; provenance-before-projection and target-binding rejection are included. |
 | Integrated suite | `node --test` | 341/341 passed in the current working tree; one expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. |
@@ -24,12 +29,12 @@ Plan 10 still requires a correction or authorized live evidence.
 | ID | Status | Integrated evidence | Residual blocker |
 |---|---|---|---|
 | p01-detect | partial | Context-recovery fixtures and bounded journal tests in prior main history; reviewed in the Plan 10 audit. | No authorized installed-client/live provider evidence. |
-| p01-recover | partial | Recovery reservations, consent and identity tests (`de4fce9`, `e23b4a1`). | Live native recovery remains gated and unaccepted. |
+| p01-recover | partial | Recovery reservations, consent, uncertain transport, restart observation and identity tests; targeted recovery suite 22/22. | Live native recovery remains gated and unaccepted. |
 | p02-onboard | partial | Scoped pairing, role filtering and revocation tests in main history. | Full Plan 10 re-review and authorized client proof remain. |
 | p02-terminal | partial | Durable task registry and terminal-authority tests; supervisor receipt reconciliation in `95928da`. | Existing Plan 10 concerns about lifecycle authority require final review. |
-| p03-goals | partial | Capability-gated native goals and identity tests (`e23b4a1`, `50ec2e3`). | No verified installed native client activation. |
+| p03-goals | partial | Capability-gated native goals, direct verified transport fixture, replacement identity and revision tests; included in native targeted suite 24/24. | No verified installed native client activation. |
 | p04-capability | partial | Codex/Pi/PiG/Antigravity adapter fixtures and explicit unsupported gates. | Installed-client evidence is unavailable; terminal fallback remains required. |
-| p04-durable | partial | Native telemetry durable HTTP, expiry, replay and restart fixtures. | No live credential/permission change or activation allowed. |
+| p04-durable | partial | Native telemetry durable HTTP, expiry, replay, A-B-A generation, live-binding replacement and restart re-pairing; targeted suite 24/24 plus PiG outbox 17/17. | No live credential/permission change or activation allowed. |
 | p04-terminal | partial | Deterministic readiness, menu, draft and background-ambiguity fixtures. | No live installation acceptance. |
 | p04-attribution | partial | Scoped observation and lifecycle attribution tests. | Native/terminal production attribution remains unaccepted. |
 | p05-feed | partial | Scoped observer feed, cursor, gap and revocation tests. | Live browser account/tunnel acceptance is not authorized. |
@@ -37,7 +42,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p05-manual | partial | Manual/mock composer tests and browser build coverage. | Automatic real-browser submission remains intentionally unsupported. |
 | p06-preview | partial | Exact-path Git preview and jail tests. | Plan 10 still flags literal path, hook/config and nested-repository review. |
 | p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
-| p07-restore | partial | Workspace grant identity, revocation, A-B-A and stale inventory tests. | Disposable restart evidence exists; live restoration is not activated. |
+| p07-restore | partial | Workspace grant identity, revocation, PID/session/workspace-generation reuse rejection and stale inventory tests; targeted recovery/restoration suite 22/22. | Disposable restart evidence exists; live restoration is not activated. |
 | p07-ui | partial | TUI restoration and enablement panel tests. | Final integrated UI review and live policy acceptance remain. |
 | p08-preview | partial | TUI Recent Activity argument-preview renderer and formatter in `lib/tui.js`/`lib/argument-preview.js`; width, grapheme, ANSI/control sanitization and secret-redaction tests in `test/test-tui.js`. | No live browser claim applies; remaining work is final integrated review and any future dashboard reuse. |
 | p09-refresh | partial | Headless TUI refresh, stale snapshot, polling and mutation race tests. | No live activation; client-specific visual proof remains fixture-based. |
@@ -49,8 +54,8 @@ Plan 10 still requires a correction or authorized live evidence.
 | p12-cycle | partial | Default-off supervisor cycle, priority allocation, stable reservation and disposable actual dispatch tests; `516ebde` prevents prior binding occupancy bypass. | Dispatch remains gated and no live cycle is authorized. |
 | p12-resume | partial | Durable uncertain/review/continuation paths and receipt provenance checks. | Restart/live supervisor replacement acceptance remains. |
 | p13-envelope | partial | Browser worker scoped envelopes and immutable assignment fields; `da2fc51`. | No arbitrary browser text injection; manual composer boundary remains. |
-| p13-lifecycle | partial | Worker-role MCP `fetch`, `ack`, `result`, fresh auth and role-filtered catalog; `da2fc51`, `95928da`. | No live browser worker activation. |
-| p13-wakeup | partial | Durable wakeups, high-water/replay-gap handling, independent review and continuation; production wire fixture. | Live tunnel/account and external supervisor acceptance remain. |
+| p13-lifecycle | partial | Worker-role MCP `fetch`, `ack`, `result`, fresh auth and role-filtered catalog; disposable production/server lifecycle suite 37/37. | No live browser worker activation. |
+| p13-wakeup | partial | Durable wakeups, high-water/replay-gap handling, uncertain delivery, restart/reload, independent review and continuation; disposable suite 37/37. | Live tunnel/account and external supervisor acceptance remain. |
 | p-release-evidence | blocked | Focused evidence above and final integrated suite: 341/341 passed in the current working tree. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
 
 ## Selective Ken integration review
