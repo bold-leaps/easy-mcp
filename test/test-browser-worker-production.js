@@ -43,9 +43,13 @@ test('production server and extension complete scoped worker review and continua
     const listed = await mcp(origin, worker.token, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }); assert.equal(listed.status, 200);
     assert.deepEqual(listed.value.result.tools.map(tool => tool.name), ['browser_worker_fetch', 'browser_worker_ack', 'browser_worker_result']);
     assert.match(listed.value.result.tools[0].description, /credential.*never be requested as an argument/i);
+    const forbidden = await mcp(origin, worker.token, { jsonrpc: '2.0', id: 1.5, method: 'tools/call', params: { name: 'browser_worker_assign', arguments: {} } });
+    assert.equal(forbidden.value.result.isError, true); assert.match(forbidden.value.result.content[0].text, /not available to role: browser_worker/);
     const fetched = await mcp(origin, worker.token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'browser_worker_fetch', arguments: {} } });
     assert.equal(fetched.value.result.isError, false); const assignment = JSON.parse(fetched.value.result.content[0].text).assignments[0];
     assert.equal(assignment.assignment_id, 'assignment-production-1'); assert.equal(fetched.value.result.structuredContent.assignments[0].target.conversation_key, target.conversation_key);
+    const mismatchedAck = await mcp(origin, worker.token, { jsonrpc: '2.0', id: 2.5, method: 'tools/call', params: { name: 'browser_worker_ack', arguments: { assignment_id: assignment.assignment_id, revision: assignment.revision, attempt_id: assignment.attempt_id, target: { ...assignment.target, conversation_key: 'normal:https://chatgpt.com:conversation:other' } } } });
+    assert.equal(mismatchedAck.value.result.isError, true); assert.match(mismatchedAck.value.result.content[0].text, /binding_conflict/);
     const ack = await mcp(origin, worker.token, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'browser_worker_ack', arguments: { assignment_id: assignment.assignment_id, revision: assignment.revision, attempt_id: assignment.attempt_id, target: assignment.target } } });
     assert.equal(ack.value.result.isError, false); const ackBody = JSON.parse(ack.value.result.content[0].text); assert.equal(ackBody.state, 'acknowledged');
     const result = await mcp(origin, worker.token, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'browser_worker_result', arguments: { assignment_id: assignment.assignment_id, revision: ackBody.revision, attempt_id: assignment.attempt_id, target: assignment.target, outcome: 'completed', summary: 'done', result: { checkpoint: 'production-fixture' } } } });

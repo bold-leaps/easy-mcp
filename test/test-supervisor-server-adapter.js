@@ -11,6 +11,7 @@ process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
 const { createSupervisorServerAdapter, storageFor } = require('../lib/supervisor-server-adapter');
 const { createSupervisorPilot } = require('../lib/supervisor-pilot');
 const { SupervisorLedgerStore } = require('../lib/supervisor-ledger-store');
+const { ROOT: taskRoot } = require('../lib/agent-tasks');
 
 test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
 
@@ -144,6 +145,47 @@ test('inventory refuses a ledger receipt whose task registry provenance is missi
     const ledger = new SupervisorLedgerStore({ scope, file: path.join(storageFor(scope), 'ledger.json') });
     const base = { scope, work_item_id: 'item-1', attempt_id: 'attempt-1', idempotency_key: 'assignment-1', payload: { objective: 'one', acceptance_scope: 'a', criteria_revision: 1 }, target_binding: { principal_id: `terminal:${agent}`, agent_instance_id: 'c2c7d6a8f3d9d3e2e3b2a1c0d4e5f60718273645', session_id: 'session', session_generation: 1, agent_id: agent }, expected_revision: 0 };
     ledger.append(base); ledger.transition({ ...base, transport_state: 'prepared', expected_revision: 1 }); ledger.transition({ ...base, transport_state: 'submitted', receipt: { receipt_id: 'receipt-1', task_id: 'missing-task' }, expected_revision: 2 });
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    assert.equal(result.state, 'observe'); assert.equal(result.reason, 'incomplete_or_malformed_inventory');
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
+test('prior binding cannot bypass another unresolved owner on the same agent', async () => {
+  const f = fixture(); const agents = ['tab:1/pane:1', 'tab:1/pane:2']; f.state.enabledAgents = agents;
+  const zellij = {
+    available: true,
+    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' })) }),
+    authorizationTarget(agentId) { return { agent_id: agentId, session_id: 'session', continuity: { process_lifetime: { pid: agents.indexOf(agentId) + 10, start_time_ticks: 100 } } }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 2 }, { id: 'item-2', text: 'two', acceptance_scope: 'b', criteria_revision: 1, priority: 1 }]);
+    const ledger = new SupervisorLedgerStore({ scope, file: path.join(storageFor(scope), 'ledger.json') });
+    const binding = { principal_id: `terminal:${agents[0]}`, agent_instance_id: 'c2c7d6a8f3d9d3e2e3b2a1c0d4e5f60718273645', session_id: 'session', session_generation: 1, agent_id: agents[0] };
+    const first = { scope, work_item_id: 'item-1', attempt_id: 'attempt-1', idempotency_key: 'assignment-1', payload: { objective: 'one', acceptance_scope: 'a', criteria_revision: 1 }, target_binding: binding, expected_revision: 0 };
+    const second = { scope, work_item_id: 'item-2', attempt_id: 'attempt-2', idempotency_key: 'assignment-2', payload: { objective: 'two', acceptance_scope: 'b', criteria_revision: 1 }, target_binding: binding, expected_revision: 0 };
+    ledger.append(first); ledger.transition({ ...first, transport_state: 'prepared', expected_revision: 1 }); ledger.append({ ...second, expected_revision: 2 });
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
+    assert.equal(result.snapshot.items.find(item => item.id === 'item-2').target_binding, null);
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
+test('receipt target identity mismatch makes inventory incomplete', async () => {
+  const f = fixture(); const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent];
+  const zellij = {
+    available: true,
+    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' }] }),
+    authorizationTarget() { return { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
+    fs.mkdirSync(taskRoot, { recursive: true });
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    fs.writeFileSync(path.join(taskRoot, 'registry.json'), JSON.stringify([{ task_id: taskId, request_id: 'request-1', agent_id: agent, correlation_key: 'attempt-1', project_root: f.projectRoot, target: { session_id: 'different-session', continuity: { process_lifetime: { pid: 99, start_time_ticks: 999 } } }, result_path: path.join(taskRoot, `${taskId}.json`), created_ms: Date.now(), state: 'submitted', accepted: null, snapshots: [], verification: null }]));
+    const ledger = new SupervisorLedgerStore({ scope, file: path.join(storageFor(scope), 'ledger.json') });
+    const base = { scope, work_item_id: 'item-1', attempt_id: 'attempt-1', idempotency_key: 'assignment-1', payload: { objective: 'one', acceptance_scope: 'a', criteria_revision: 1 }, target_binding: { principal_id: `terminal:${agent}`, agent_instance_id: 'c2c7d6a8f3d9d3e2e3b2a1c0d4e5f60718273645', session_id: 'session', session_generation: 1, agent_id: agent }, expected_revision: 0 };
+    ledger.append(base); ledger.transition({ ...base, transport_state: 'prepared', expected_revision: 1 }); ledger.transition({ ...base, transport_state: 'submitted', receipt: { receipt_id: 'receipt-1', task_id: taskId }, expected_revision: 2 });
     const result = await createSupervisorServerAdapter({ state: f.state, zellij }).status();
     assert.equal(result.state, 'observe'); assert.equal(result.reason, 'incomplete_or_malformed_inventory');
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
