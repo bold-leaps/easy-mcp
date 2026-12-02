@@ -2,7 +2,8 @@
 
 This is an evidence ledger, not an acceptance claim. Source review and
 disposable fixtures do not authorize live activation. The matrix was refreshed
-from `main` at `b6e505c` after the reviewed Antigravity delivery hardening;
+from `main` at `8e9281e` after the reviewed Antigravity and paste-delivery
+hardening;
 unrelated untracked checkpoint files were not included.
 
 ## Commands and result set
@@ -13,12 +14,13 @@ unrelated untracked checkpoint files were not included.
 | Browser worker scoped lifecycle | `node --test test/test-browser-worker-production.js test/test-browser-worker-http-integration.js test/test-browser-worker-inbox.js test/test-browser-worker-client.js test/test-browser-extension.js` | 37/37 passed; model-facing fetch/ack/result, typed durable assignments, restart/reload, wakeup high-water/replay gaps, uncertain delivery, revocation, role isolation and extension lifecycle. |
 | Browser packages | `node integrations/browser/build.js` | Chrome and Firefox packages built successfully from the allowlisted source. |
 | Native telemetry and supported lifecycle boundary | `node --test test/test-native-production-dispatch.js test/test-native-goals.js test/test-native-telemetry.js test/test-native-telemetry-http.js test/test-native-telemetry-durable-http.js` | 24/24 passed; native goal capability gating/direct transport fixtures, pairing, A-B-A workspace generation, live binding replacement, replay, expiry, revocation and restart re-pairing. |
+| Native adapter capability matrix | `node --test --test-concurrency=1 test/test-native-adapters.js test/test-server.js test/test-zellij.js` | 56/56 passed; versioned Codex/PiG manifests, explicit readiness/command limitations, MCP catalog/schema revision, native telemetry fixtures and terminal delivery regressions. |
 | Recovery and restoration controls | `node --test test/test-context-recovery.js test/test-context-recovery-actions.js test/test-workspace-restoration.js test/test-migration-recovery.js` | 22/22 passed; consent-gated compaction/handover/new-session/bootstrap, uncertain receipts, restart observation, exact identity restoration and revocation. |
 | PiG native outbox | `python3 -m unittest discover -s integrations/pig-native-telemetry -p 'test_*.py'` | 17/17 passed; process-safe sequencing, bounded persistence, registration recovery and explicit uncertain delivery. |
 | Antigravity observation and delivery | `node --test test/test-agent-observation.js test/test-zellij.js` | 52/52 passed; hint-free draft footer, current-composer matching, mixed permission-banner negatives and mock paste-to-Enter footer transition. |
 | Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 15/15 passed in the current working tree; canonical generation, active-worker exclusion, priority allocation, stable append/prepare generation and one actual disposable dispatch are included. |
 | Supervisor service/registry focused suite | `node --test test/test-supervisor-service.js test/test-supervisor-task-registry.js` | 15/15 passed in the current working tree; provenance-before-projection, mutation-time provenance revalidation and target-binding rejection are included. |
-| Integrated suite | `node --test --test-concurrency=1` | 350/350 passed in the current working tree; one expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. Sequential execution is required because process-global TUI fixtures can interfere under parallel test workers. |
+| Integrated suite | `NODE_PATH=/root/repos/ai/easy-mcp/node_modules node --test --test-concurrency=1` | 354/354 passed in the isolated worktree; the existing main-worktree `@xterm/headless` installation supplied the headless TUI dependency without installing or changing dependencies. One expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. Sequential execution is required because process-global TUI fixtures can interfere under parallel test workers. |
 | Package wrapper | `npm test` | Not runnable here: `npm` is unavailable; equivalent Node test command was used. |
 
 ## Requirement-by-requirement evidence
@@ -34,7 +36,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p02-onboard | partial | Scoped pairing, role filtering and revocation tests in main history. | Full Plan 10 re-review and authorized client proof remain. |
 | p02-terminal | partial | Durable task registry and terminal-authority tests; supervisor receipt reconciliation in `95928da`. | Existing Plan 10 concerns about lifecycle authority require final review. |
 | p03-goals | partial | Capability-gated native goals, direct verified transport fixture, replacement identity and revision tests; included in native targeted suite 24/24. | No verified installed native client activation. |
-| p04-capability | partial | Codex/Pi/PiG/Antigravity adapter fixtures and explicit unsupported gates. | Installed-client evidence is unavailable; terminal fallback remains required. |
+| p04-capability | partial | Versioned read-only Codex/PiG capability manifests now expose verified telemetry fields and explicit unsupported readiness/command surfaces; Codex/PiG/Antigravity adapter fixtures remain covered. | Installed-client activation is unavailable; terminal fallback remains required and native interfaces stay disabled by default. |
 | p04-durable | partial | Native telemetry durable HTTP, expiry, replay, A-B-A generation, live-binding replacement and restart re-pairing; targeted suite 24/24 plus PiG outbox 17/17. | No live credential/permission change or activation allowed. |
 | p04-terminal | partial | Deterministic readiness, menu, draft and background-ambiguity fixtures. | No live installation acceptance. |
 | p04-attribution | partial | Scoped observation and lifecycle attribution tests. | Native/terminal production attribution remains unaccepted. |
@@ -57,7 +59,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p13-envelope | partial | Browser worker scoped envelopes and immutable assignment fields; `da2fc51`. | No arbitrary browser text injection; manual composer boundary remains. |
 | p13-lifecycle | partial | Worker-role MCP `fetch`, `ack`, `result`, fresh auth and role-filtered catalog; disposable production/server lifecycle suite 37/37. | No live browser worker activation. |
 | p13-wakeup | partial | Durable wakeups, high-water/replay-gap handling, uncertain delivery, restart/reload, independent review and continuation; disposable suite 37/37. | Live tunnel/account and external supervisor acceptance remain. |
-| p-release-evidence | blocked | Focused evidence above and final sequential integrated suite: 350/350 passed in the current working tree. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
+| p-release-evidence | blocked | Focused evidence above and final sequential integrated suite: 354/354 passed in the isolated worktree. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
 
 ## Selective Ken integration review
 
