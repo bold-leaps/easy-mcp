@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const { PORT, TOKEN, ADMIN_SECRET, state, setProject, saveConfig, saveCodexModelPromptPolicy, workspaceId } = require('./lib/config');
+const { PORT, TOKEN, ADMIN_SECRET, state, setProject, saveConfig, saveWorkspaceRecord, saveCodexModelPromptPolicy, workspaceId, stableWorkspaceGeneration } = require('./lib/config');
 const {
   safeEqual,
   isPublicPath,
@@ -81,7 +81,7 @@ try {
 const ZELLIJ = createZellijController({ workspaceGeneration: () => state.nativeTelemetryWorkspaceGeneration });
 const nativeTelemetry = new NativeTelemetryServer({ file: path.join(storageRoot(), 'native-telemetry', 'registry.json') });
 state.nativeGoalController = createGoalController({ enabled: false });
-state.nativeTelemetryWorkspaceGeneration = 1;
+state.nativeTelemetryWorkspaceGeneration = null;
 function localSocket(req) {
   const address = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
   return address === '127.0.0.1' || address === '::1';
@@ -104,17 +104,19 @@ function workspaceRecord(workspace = currentWorkspace()) {
   return { version: Number.isSafeInteger(record.version) ? record.version : 1, policy: record.policy === 'on' ? 'on' : 'off', grants: Array.isArray(record.grants) ? record.grants : [], revoked: record.revoked === true, revision: Number.isSafeInteger(record.revision) && record.revision >= 0 ? record.revision : 0 };
 }
 function restoreWorkspace(record, workspace) {
-  const result = state.rememberEnabledAgents
+  const eligible = state.rememberEnabledAgents === true && record?.policy === 'on' && record.revoked !== true;
+  const result = eligible
     ? ZELLIJ.restoreRememberedAgents(record.grants, workspace)
-    : { restored: 0, skipped: 'remembered_enablement_disabled', details: record.grants.map(item => ({ agent_id: item.agent_id, state: 'policy_off' })) };
-  return { ...result, workspace_id: workspace, installation_id: state.installationId, revision: record.revision, observed_at: new Date().toISOString() };
+    : { enabledAgents: [], restored: 0, skipped: record?.revoked === true ? 'remembered_enablement_revoked' : record?.policy !== 'on' ? 'workspace_policy_disabled' : 'remembered_enablement_disabled', details: Array.isArray(record?.grants) ? record.grants.map(item => ({ agent_id: item?.agent_id || null, state: record?.revoked === true ? 'revoked' : 'policy_disabled' })) : [] };
+  return { ...result, enabledAgents: Array.isArray(result.enabledAgents) ? result.enabledAgents : [], workspace_id: workspace, installation_id: state.installationId, revision: record.revision, observed_at: new Date().toISOString() };
 }
 function activateProject(project) {
   for (const agentId of state.enabledAgents) coordination.revoke({ agentId });
   const previousProject = state.projectRoot;
   setProject(project);
-  if (previousProject !== state.projectRoot) { state.nativeTelemetryWorkspaceGeneration += 1; nativeTelemetry.invalidateProject(previousProject); }
   const record = workspaceRecord();
+  state.nativeTelemetryWorkspaceGeneration = record.grants.find(item => item && item.workspace_generation != null)?.workspace_generation || stableWorkspaceGeneration(currentWorkspace());
+  if (previousProject !== state.projectRoot) nativeTelemetry.invalidateProject(previousProject);
   state.rememberedAgents = record.grants;
   state.rememberEnabledAgents = record.policy === 'on' && record.revoked !== true;
   state.enablementRestore = restoreWorkspace(record, currentWorkspace());
@@ -123,6 +125,7 @@ function activateProject(project) {
 const initialWorkspace = currentWorkspace();
 const currentBrowserWorkerWorkspace = () => browserFeed.workspaceId(state.projectRoot);
 const initialRecord = workspaceRecord(initialWorkspace);
+state.nativeTelemetryWorkspaceGeneration = initialRecord.grants.find(item => item && item.workspace_generation != null)?.workspace_generation || stableWorkspaceGeneration(initialWorkspace);
 if (state.rememberEnabledAgents) {
   state.rememberedAgents = initialRecord.grants;
   state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace);
@@ -131,6 +134,21 @@ if (state.rememberEnabledAgents) {
   state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace);
 }
 const TOOLS = createTools(state, activateProject, ZELLIJ);
+function reconcileRememberedWorkspace() {
+  if (state.rememberEnabledAgents !== true || !ZELLIJ.available) return;
+  const workspace = currentWorkspace();
+  const record = workspaceRecord(workspace);
+  const report = restoreWorkspace(record, workspace);
+  state.enablementRestore = report;
+  // An incomplete inventory is observation uncertainty, not evidence that an
+  // already-authorized agent disappeared. Preserve the current set until a
+  // complete bounded observation arrives. Complete observations may remove
+  // missing, revoked, or replaced agents but can never add an ungranted one.
+  const pending = Array.isArray(report.details) && report.details.some(item => item.state === 'observation_pending');
+  if (!pending) state.enabledAgents = report.enabledAgents;
+}
+const rememberedReconciliationTimer = setInterval(reconcileRememberedWorkspace, 5000);
+rememberedReconciliationTimer.unref?.();
 let contextRecoveryCache = null;
 let contextRecoveryInFlight = null;
 const CONTEXT_RECOVERY_CACHE_MS = 1500;
@@ -649,11 +667,9 @@ const server = http.createServer(async (req, res) => {
       const persistenceAction = selectionChanged || rememberChanged || forgetRequested;
       if (persistenceAction) {
         const nextRecord = { version: 2, policy: nextPolicy ? 'on' : 'off', grants: nextPolicy ? nextGrants : [], revoked: rememberChanged && body.rememberEnabledAgents === false, revision: record.revision + 1 };
-        const nextRecords = { ...state.rememberedAgentWorkspaces, [workspace]: nextRecord };
-        if (!saveConfig({ rememberEnabledAgents: nextPolicy, rememberedAgents: nextRecord.grants, rememberedAgentWorkspaces: nextRecords })) {
-          return sendJson(res, 500, { success: false, error: 'remembered_agent_persistence_failed' });
-        }
-        state.rememberedAgentWorkspaces = nextRecords;
+        const persisted = saveWorkspaceRecord(workspace, record.revision, nextRecord);
+        if (!persisted.ok) return sendJson(res, persisted.error === 'REMEMBERED_AGENT_REVISION_CONFLICT' ? 409 : 500, { success: false, error: persisted.error, revision: persisted.revision });
+        state.rememberedAgentWorkspaces = persisted.config.rememberedAgentWorkspaces;
         state.rememberedAgents = nextRecord.grants;
         state.rememberEnabledAgents = nextPolicy;
         state.enablementRestore = restoreWorkspace(nextRecord, workspace);
