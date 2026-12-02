@@ -58,7 +58,7 @@ function loadBackground({ storage, indexedDB }) {
 }
 
 function port() { return new Promise((resolve, reject) => { const server = net.createServer(); server.listen(0, '127.0.0.1', () => { const value = server.address().port; server.close(error => error ? reject(error) : resolve(value)); }); }); }
-function request(portNumber, route, method, body, admin) { return fetch(`http://127.0.0.1:${portNumber}${route}`, { method, headers: { 'content-type': 'application/json', 'X-Easy-Mcp-Admin': admin }, body: JSON.stringify(body) }).then(async response => ({ status: response.status, value: await response.json() })); }
+function request(portNumber, route, method, body, admin) { return fetch(`http://127.0.0.1:${portNumber}${route}`, { method, headers: { 'content-type': 'application/json', 'X-Easy-Mcp-Admin': admin }, ...(body == null ? {} : { body: JSON.stringify(body) }) }).then(async response => ({ status: response.status, value: await response.json() })); }
 async function start(env) { const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env, stdio: ['ignore', 'pipe', 'pipe'] }); await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('server start timeout')), 5000); child.stdout.on('data', data => { if (String(data).includes(`Easy MCP server on http://127.0.0.1:${env.EASY_MCP_PORT}`)) { clearTimeout(timer); resolve(); } }); child.once('error', reject); }); return child; }
 async function stop(child) { if (!child || child.exitCode != null) return; child.kill('SIGTERM'); await new Promise(resolve => { const timer = setTimeout(resolve, 3000); child.once('exit', () => { clearTimeout(timer); resolve(); }); }); }
 
@@ -80,10 +80,22 @@ test('actual extension background persists worker credentials and assignments ac
     let snapshot = await harness.invoke({ type: 'worker_snapshot', surface: 'control' });
     assert.equal(snapshot.result.assignments[0].assignment_id, 'assignment-background-1');
     if (!snapshot.result.assignments[0].attempt_id) throw new Error(`assignment attempt missing: ${JSON.stringify(snapshot.result.assignments[0])}`);
+    const originalTarget = browserStorage.assignments[0].target;
+    browserStorage.assignments[0].target = { ...originalTarget, conversation_key: 'normal:https://chatgpt.com:conversation:other' };
+    const crossConversation = await harness.invoke({ type: 'worker_ack', surface: 'control', assignment_id: 'assignment-background-1', revision: 1 });
+    assert.equal(crossConversation.ok, false, 'background must not route an assignment to another conversation');
+    browserStorage.assignments[0].target = originalTarget;
     const ack = await harness.invoke({ type: 'worker_ack', surface: 'control', assignment_id: 'assignment-background-1', revision: 1 });
     assert.equal(ack.ok, true, `${ack.error || 'worker ack failed'} assignment=${JSON.stringify(snapshot.result.assignments[0])}`); assert.equal(ack.result.state, 'acknowledged');
     const result = await harness.invoke({ type: 'worker_result', surface: 'control', assignment_id: 'assignment-background-1', revision: ack.result.revision, outcome: 'completed', summary: 'background fixture complete', result: { checkpoint: 'background' } });
     assert.equal(result.ok, true); assert.equal(result.result.state, 'completed');
+    const wakeups = await request(portNumber, '/api/browser-worker/wakeups?after_cursor=0', 'GET', null, admin);
+    assert.equal(wakeups.status, 200); assert.equal(wakeups.value.events.length, 1);
+    assert.equal(wakeups.value.events[0].target.conversation_key, 'normal:https://chatgpt.com:conversation:fixture');
+    assert.equal(wakeups.value.events[0].payload.result_ref.assignment_id, 'assignment-background-1');
+    assert.equal(Object.hasOwn(wakeups.value.events[0].payload, 'result'), false);
+    const noAutomaticSend = await harness.invoke({ type: 'prepare_draft', surface: 'control' });
+    assert.equal(noAutomaticSend.ok, false); assert.match(noAutomaticSend.error, /unavailable|manual/i);
     await stop(server); server = await start(env);
     const reviewed = await request(portNumber, '/api/browser-worker/review', 'POST', { assignment_id: 'assignment-background-1', attempt_id: 'attempt-background-1', target: { binding_id: 'binding-background', conversation_key: 'normal:https://chatgpt.com:conversation:fixture' }, outcome: 'verified', evidence: 'independent background fixture review' }, admin);
     assert.equal(reviewed.status, 200);
