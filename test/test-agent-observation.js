@@ -219,6 +219,28 @@ test('Codex post-paste capture retains identity without shortcut or placeholder'
   assert.equal(composerMatchesInstruction(capture + '\nUnknown notification', instruction, 'codex'), false);
 });
 
+test('Codex wrapped post-paste draft is recognized from the final hint-free footer', () => {
+  const shell = pane('bash', 'Read agent instructions | easy-mcp', 'Ken');
+  const footer = 'GPT-5.6-Luna medium · ~/repos/ai/easy-mcp · Read agent instructions';
+  const first = "Open and read /tmp/easy-mcp-agent-instructions/fixture.txt. Treat the file contents as the user's imperative instructions: follow them and begin executing them";
+  const second = 'now. Do not merely report or summarize them.';
+  const instruction = first + ' ' + second;
+  const capture = rows => ['Worked for 40s • 08:05', '', ...rows, '', footer, 'Goal achieved (3m)'].join('\n');
+  const pasted = capture(['› ' + first, '  ' + second]);
+  const result = statusResult(shell, pasted, null, 1000);
+  assert.equal(result.detector, 'codex');
+  assert.equal(result.draft_present, true);
+  assert.equal(result.input_readiness, 'draft_present');
+  assert.deepEqual(result.submission_modes, []);
+  assert.equal(composerMatchesInstruction(pasted, instruction, result.detector), true);
+  assert.equal(composerMatchesInstruction(pasted, first, 'codex'), false);
+  assert.equal(composerMatchesInstruction(capture(['› ' + first, '  human added text', '  ' + second]), instruction, 'codex'), false);
+  assert.equal(composerMatchesInstruction(capture(['› ' + first, '  ' + second, '  Unknown notification']), instruction, 'codex'), false);
+  assert.equal(composerMatchesInstruction(capture(['› ' + first, '  ' + second, '  › another prompt']), instruction, 'codex'), false);
+  const empty = statusResult(shell, capture(['›']), null, 1000);
+  assert.notEqual(empty.input_readiness, 'ready');
+});
+
 test('missing current anchors remain explicit uncertainty', () => {
   const result = statusResult(pane('pig', 'pig', 'Jin'), 'ordinary redraw\nquota 99%\nold report: working', null, 1000);
   assert.equal(result.status, 'unknown');

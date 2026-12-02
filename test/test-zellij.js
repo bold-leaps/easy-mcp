@@ -163,6 +163,76 @@ test('zellij: Antigravity draft footer change is verified before Enter', async (
   }
 });
 
+test('zellij: wrapped Codex draft after a delayed redraw submits exactly once without process identity', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-wrapped-codex-'));
+  const calls = [];
+  const agentId = 'tab:1/pane:1';
+  const panes = JSON.parse(paneJson);
+  delete panes[1].process_identity;
+  panes[1].title = 'Read agent instructions | easy-mcp';
+  const footer = 'GPT-5.6-Luna medium · ~/repos/ai/easy-mcp · Read agent instructions';
+  const empty = ['› Ask Codex to do anything', footer, '← for agents · ? for shortcuts', 'Goal achieved (3m)'].join('\n');
+  let instruction = null, afterPasteCaptures = 0;
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'wrapped-codex' }, tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : JSON.stringify(panes),
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('paste')) instruction = args.at(-1);
+      if (!args.includes('dump-screen')) return { stdout: '', stderr: '' };
+      if (!instruction || ++afterPasteCaptures === 1) return { stdout: empty, stderr: '' };
+      const split = instruction.lastIndexOf(' now.');
+      const draft = ['Worked for 40s • 08:05', '', '› ' + instruction.slice(0, split), '  ' + instruction.slice(split).trim(), '', footer, 'Goal achieved (3m)'].join('\n');
+      return { stdout: draft, stderr: '' };
+    }
+  });
+  try {
+    const sent = await controller.sendMessage(agentId, [agentId], 'test a delayed wrapped redraw');
+    assert.equal(sent.delivery_state, 'submitted');
+    assert.equal(calls.filter(args => args.includes('paste')).length, 1);
+    assert.equal(calls.filter(args => args[1] === 'write' && args.at(-1) === '13').length, 1);
+    assert.equal(afterPasteCaptures, 2);
+    const status = controller.getDeliveryStatus(sent.request_id);
+    assert.equal(status.enter_attempted, true);
+    assert.ok(status.evidence.some(event => event.state === 'composer_verified'));
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
+test('zellij: post-paste failure exposes phase and preserves unresolved instructions for bounded recovery', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pending-instruction-'));
+  const calls = [];
+  const agentId = 'tab:1/pane:1';
+  const requestId = crypto.randomUUID();
+  let screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'pending-instruction' }, tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson,
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('paste')) screen = '› conflicting human draft\nGPT low · /tmp · ? for shortcuts';
+      return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
+    }
+  });
+  try {
+    await assert.rejects(() => controller.sendMessage(agentId, [agentId], 'preserve pending request', { request_id: requestId }), /could not verify the pasted instruction/);
+    const receipt = controller.getDeliveryStatus(requestId);
+    assert.equal(receipt.failed_phase, 'paste_accepted');
+    assert.equal(receipt.enter_attempted, false);
+    assert.equal(calls.filter(args => args.includes('paste')).length, 1);
+    assert.equal(calls.some(args => args.includes('write')), false);
+    const record = deliveryStore.get(requestId);
+    const file = record.path;
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    fs.utimesSync(file, twoHoursAgo, twoHoursAgo);
+    controller.getDeliveryStatus(requestId);
+    assert.equal(fs.existsSync(file), true);
+    const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    fs.utimesSync(file, twoDaysAgo, twoDaysAgo);
+    controller.getDeliveryStatus(requestId);
+    assert.equal(fs.existsSync(file), false);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
 test('zellij: agent MCP tools are conditional and target enabled agents', async () => {
   const state = { projectRoot: '/tmp', skipJail: false, readOnly: false, disableShell: true, disabledTools: [], enabledAgents: [] };
   const fakeZellij = {
