@@ -139,6 +139,27 @@ test('result-file terminal evidence reconciles the same durable authority', asyn
   } finally { fs.rmSync(project, { recursive: true, force: true }); }
 });
 
+test('gated production assignment binds authenticated terminal completion and survives replay', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-production-authority-'));
+  const agentId = 'tab:71/pane:72';
+  const target = { agent_id: agentId, session_id: 'production-session', continuity: { process_lifetime: { pid: 771, start_time_ticks: 772 } } };
+  const zellij = { listPanes: () => [{ agentId, tabId: 71, id: 72 }], sendMessage: async () => ({ request_id: 'production-request', target, target_signature: 'tab:71/pane:72', delivery_state: 'submitted', transport_state: 'submitted' }) };
+  const scope = { installation_id: 'production-install', workspace_id: fs.realpathSync(project), supervisor_scope: 'production-supervisor' };
+  const binding = { principal_id: 'terminal:tab:71/pane:72', agent_instance_id: 'verified-instance', session_id: 'production-session', session_generation: 1, agent_id: agentId };
+  try {
+    const task = await createTask({ zellij, agentId, enabledAgents: [agentId], text: 'production authority task', projectRoot: project, authorityScope: scope, authorityBinding: binding });
+    const principal = { role: 'agent', terminal_authority: true, principal_id: 'authenticated-token', agent_id: agentId, project_root: fs.realpathSync(project), agent_instance_id: binding.agent_instance_id, session_id: binding.session_id, session_generation: 1 };
+    const tools = createTools({ projectRoot: project, enabledAgents: [agentId], disabledTools: [], skipJail: false, readOnly: false, disableShell: true, agentTaskReportingEnabled: true, nativeAgentInterfacesSupported: true }, () => {}, null);
+    const completion = tools.find(item => item.name === 'agent_report_completion');
+    const first = JSON.parse(await completion.run({ task_id: task.task_id, outcome: 'completed', summary: 'production done', idempotency_key: 'production-completion' }, principal));
+    const duplicate = JSON.parse(await completion.run({ task_id: task.task_id, outcome: 'completed', summary: 'production done', idempotency_key: 'production-completion' }, principal));
+    assert.ok(first.report_id);
+    assert.equal(duplicate.report_id, first.report_id);
+    assert.equal(duplicate.report_duplicate, true);
+    assert.equal(getTask(task.task_id, project, [agentId], zellij).state, 'completed');
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
 test('adapter manifests stay explicitly unverified and provide manual fallback', () => {
   const manifest = adapters.getManifest('codex');
   assert.equal(manifest.verified, false);
