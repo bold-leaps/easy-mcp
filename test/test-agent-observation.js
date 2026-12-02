@@ -176,6 +176,49 @@ test('Antigravity missing prompt, duplicate markers, and permission menu fail cl
   assert.equal(composerMatchesInstruction(similarBanner, 'Accept-edits mode: investigate this problem', 'antigravity'), true);
 });
 
+test('Antigravity post-paste capture retains identity when shortcut hint disappears', () => {
+  const footer = 'accept-edits · Gemini 4 Hydrogen · low';
+  const shell = pane('bash', 'root@bos-devel: ~/repos/ai/bos', 'Agy');
+  const capture = rows => ['Previous instruction', '─'.repeat(220), ...rows, '─'.repeat(220), footer].join('\n');
+  const instruction = 'Open and read /tmp/easy-mcp-agent-instructions/fixture.txt. Follow the instructions.';
+  const pasted = capture(['> ' + instruction]);
+  const result = statusResult(shell, pasted, null, 1000);
+  assert.equal(result.detector, 'antigravity');
+  assert.equal(result.input_readiness, 'draft_present');
+  assert.equal(result.draft_present, true);
+  assert.deepEqual(result.submission_modes, []);
+  assert.equal(composerMatchesInstruction(pasted, instruction, result.detector), true);
+  assert.equal(composerMatchesInstruction(pasted, instruction + ' different', result.detector), false);
+  assert.equal(composerMatchesInstruction(capture(['> Open and read', '/tmp/fixture.txt']), 'Open and read /tmp/fixture.txt', 'antigravity'), true);
+  const incomplete = statusResult(shell, capture(['>']), null, 1000);
+  assert.equal(incomplete.input_readiness, 'unknown');
+  assert.deepEqual(incomplete.submission_modes, []);
+  assert.equal(composerMatchesInstruction(capture(['>', 'Allow once   Always allow   Reject']), 'Allow once Always allow Reject', 'antigravity'), false);
+  const legacyBanner = '> Accept-edits mode: file edits auto-approved (shift+tab to cycle)';
+  const ambiguous = capture(['> ' + instruction, legacyBanner]);
+  assert.equal(statusResult(shell, ambiguous, null, 1000).draft_present, true);
+  assert.equal(composerMatchesInstruction(ambiguous, instruction, 'antigravity'), false);
+  const noHintBanner = statusResult(shell, capture([legacyBanner]), null, 1000);
+  assert.notEqual(noHintBanner.input_readiness, 'ready');
+});
+
+test('Codex post-paste capture retains identity without shortcut or placeholder', () => {
+  const shell = pane('bash', 'Add TUI Tool Toggle Panel | easy-mcp', 'Liv');
+  const instruction = 'Open and read /tmp/easy-mcp-agent-instructions/fixture.txt. Treat the file contents as the user instructions.';
+  const footer = 'GPT-5.6-Luna medium · ~/repos/ai/easy-mcp · Add TUI Tool Toggle Panel';
+  const capture = ['Worked for 1m 49s • 04:18', '', '› ' + instruction, '', footer, 'Goal achieved (9m)'].join('\n');
+  const result = statusResult(shell, capture, null, 1000);
+  assert.equal(result.detector, 'codex');
+  assert.equal(result.input_readiness, 'draft_present');
+  assert.equal(result.draft_present, true);
+  assert.deepEqual(result.submission_modes, []);
+  assert.equal(composerMatchesInstruction(capture, instruction, result.detector), true);
+  assert.equal(composerMatchesInstruction(capture, instruction + ' wrong', result.detector), false);
+  assert.notEqual(statusResult(shell, ['›', footer, 'Goal achieved (9m)'].join('\n'), null, 1000).input_readiness, 'ready');
+  assert.notEqual(statusResult(shell, ['› Ask Codex to do anything', footer, 'Goal achieved (9m)'].join('\n'), null, 1000).input_readiness, 'ready');
+  assert.equal(composerMatchesInstruction(capture + '\nUnknown notification', instruction, 'codex'), false);
+});
+
 test('missing current anchors remain explicit uncertainty', () => {
   const result = statusResult(pane('pig', 'pig', 'Jin'), 'ordinary redraw\nquota 99%\nold report: working', null, 1000);
   assert.equal(result.status, 'unknown');

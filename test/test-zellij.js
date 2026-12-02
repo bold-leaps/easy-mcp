@@ -129,6 +129,40 @@ test('zellij: sends file-backed instructions and reads scrollback', async () => 
   }
 });
 
+test('zellij: Antigravity draft footer change is verified before Enter', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-zellij-agy-test-'));
+  const calls = [];
+  const agentId = 'tab:1/pane:1';
+  const agyPaneJson = JSON.stringify([
+    { id: 1, tab_id: 1, tab_name: 'Agy', title: 'Antigravity', pane_command: 'bash', process_identity: { family: 'antigravity', pid: 4242, start_time_ticks: 100, source: 'fixture_process' }, pane_pid: 4242, pane_cwd: '/repo', is_focused: true, is_plugin: false, exited: false, is_suppressed: false, is_selectable: true }
+  ]);
+  const fullFooter = '? for shortcuts    accept-edits · Gemini 4 Hydrogen · low';
+  const draftFooter = 'accept-edits · Gemini 4 Hydrogen · low';
+  let screen = ['─'.repeat(220), '>', '─'.repeat(220), fullFooter].join('\n');
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'agy-delivery-fixture' },
+    tempRoot,
+    execSync: (file, args) => {
+      calls.push([file, ...args]);
+      return args[0] === '--version' ? 'zellij 0.40' : agyPaneJson;
+    },
+    exec: async (file, args) => {
+      calls.push([file, ...args]);
+      if (args.includes('paste')) screen = ['─'.repeat(220), `> ${args.at(-1)}`, '─'.repeat(220), draftFooter].join('\n');
+      if (args.includes('dump-screen')) return { stdout: screen, stderr: '' };
+      return { stdout: '', stderr: '' };
+    }
+  });
+  try {
+    const sent = await controller.sendMessage(agentId, [agentId], 'inspect the Antigravity footer');
+    assert.equal(sent.delivery_state, 'submitted');
+    assert.equal(calls.filter(args => args.includes('paste')).length, 1);
+    assert.ok(calls.some(args => args.includes('write') && args.at(-1) === '13'));
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('zellij: agent MCP tools are conditional and target enabled agents', async () => {
   const state = { projectRoot: '/tmp', skipJail: false, readOnly: false, disableShell: true, disabledTools: [], enabledAgents: [] };
   const fakeZellij = {
