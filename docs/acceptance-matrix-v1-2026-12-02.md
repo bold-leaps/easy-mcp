@@ -20,7 +20,7 @@ unrelated untracked checkpoint files were not included.
 | Antigravity observation and delivery | `node --test test/test-agent-observation.js test/test-zellij.js` | 52/52 passed; hint-free draft footer, current-composer matching, mixed permission-banner negatives and mock paste-to-Enter footer transition. |
 | Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 15/15 passed in the current working tree; canonical generation, active-worker exclusion, priority allocation, stable append/prepare generation and one actual disposable dispatch are included. |
 | Supervisor service/registry focused suite | `node --test test/test-supervisor-service.js test/test-supervisor-task-registry.js` | 15/15 passed in the current working tree; provenance-before-projection, mutation-time provenance revalidation and target-binding rejection are included. |
-| Integrated suite | `NODE_PATH=/root/repos/ai/easy-mcp/node_modules node --test --test-concurrency=1` | 354/354 passed in the isolated worktree; the existing main-worktree `@xterm/headless` installation supplied the headless TUI dependency without installing or changing dependencies. One expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. Sequential execution is required because process-global TUI fixtures can interfere under parallel test workers. |
+| Integrated suite | `node --test --test-concurrency=1` | 355/355 passed on current main; the existing `@xterm/headless` dependency supplied headless TUI coverage without installation. One expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. Sequential execution is required because process-global TUI fixtures can interfere under parallel test workers. |
 | Package wrapper | `npm test` | Not runnable here: `npm` is unavailable; equivalent Node test command was used. |
 
 ## Requirement-by-requirement evidence
@@ -59,7 +59,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p13-envelope | partial | Browser worker scoped envelopes and immutable assignment fields; `da2fc51`. | No arbitrary browser text injection; manual composer boundary remains. |
 | p13-lifecycle | partial | Worker-role MCP `fetch`, `ack`, `result`, fresh auth and role-filtered catalog; disposable production/server lifecycle suite 37/37. | No live browser worker activation. |
 | p13-wakeup | partial | Durable wakeups, high-water/replay-gap handling, uncertain delivery, restart/reload, independent review and continuation; disposable suite 37/37. | Live tunnel/account and external supervisor acceptance remain. |
-| p-release-evidence | blocked | Focused evidence above and final sequential integrated suite: 354/354 passed in the isolated worktree. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
+| p-release-evidence | blocked | Focused evidence above and final sequential integrated suite: 355/355 passed on current main. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
 
 ## Selective Ken integration review
 
