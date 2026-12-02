@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const { PORT, TOKEN, ADMIN_SECRET, state, setProject, saveConfig, saveWorkspaceRecord, saveCodexModelPromptPolicy, workspaceId, stableWorkspaceGeneration } = require('./lib/config');
+const { PORT, TOKEN, ADMIN_SECRET, state, setProject, loadConfig, saveConfig, saveWorkspaceRecord, saveCodexModelPromptPolicy, workspaceId, stableWorkspaceGeneration } = require('./lib/config');
 const {
   safeEqual,
   isPublicPath,
@@ -78,10 +78,11 @@ try {
   VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || VERSION;
 } catch {}
 
-const ZELLIJ = createZellijController({ workspaceGeneration: () => state.nativeTelemetryWorkspaceGeneration });
+const ZELLIJ = createZellijController({ workspaceGeneration: () => state.workspaceGeneration });
 const nativeTelemetry = new NativeTelemetryServer({ file: path.join(storageRoot(), 'native-telemetry', 'registry.json') });
 state.nativeGoalController = createGoalController({ enabled: false });
-state.nativeTelemetryWorkspaceGeneration = null;
+state.workspaceGeneration = null;
+state.nativeTelemetryActivationEpoch = crypto.randomUUID();
 function localSocket(req) {
   const address = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
   return address === '127.0.0.1' || address === '::1';
@@ -90,7 +91,7 @@ const bindingForAgent = agentId => {
   if (!state.enabledAgents.includes(agentId)) return null;
   try { return ZELLIJ.authorizationTarget(agentId, state.enabledAgents); } catch { return null; }
 };
-state.nativeTelemetryForAgent = agentId => nativeTelemetry.snapshotForAgent(agentId, bindingForAgent, state.projectRoot, state.nativeTelemetryWorkspaceGeneration);
+state.nativeTelemetryForAgent = agentId => nativeTelemetry.snapshotForAgent(agentId, bindingForAgent, state.projectRoot, state.nativeTelemetryActivationEpoch);
 // Prime the display-only inventory before the first dashboard request.  The
 // dashboard path intentionally avoids synchronous refreshes, but an entirely
 // cold cache otherwise renders an empty agent panel and leaves every toggle
@@ -103,20 +104,39 @@ function workspaceRecord(workspace = currentWorkspace()) {
   if (!record || typeof record !== 'object') return { version: 2, policy: 'off', grants: [], revoked: false, revision: 0 };
   return { version: Number.isSafeInteger(record.version) ? record.version : 1, policy: record.policy === 'on' ? 'on' : 'off', grants: Array.isArray(record.grants) ? record.grants : [], revoked: record.revoked === true, revision: Number.isSafeInteger(record.revision) && record.revision >= 0 ? record.revision : 0 };
 }
+function durableWorkspaceRecord(workspace = currentWorkspace()) {
+  const config = loadConfig();
+  const records = config.rememberedAgentWorkspaces && typeof config.rememberedAgentWorkspaces === 'object' && !Array.isArray(config.rememberedAgentWorkspaces) ? config.rememberedAgentWorkspaces : {};
+  const record = records[workspace];
+  state.rememberedAgentWorkspaces = records;
+  return workspaceRecord(workspace);
+}
+function workspaceGenerationFor(record, workspace) {
+  const generations = Array.isArray(record?.grants) ? record.grants.map(item => item?.workspace_generation).filter(value => value != null) : [];
+  const first = generations[0];
+  return first != null && generations.every(value => value === first) ? first : stableWorkspaceGeneration(workspace);
+}
+function mixedWorkspaceGeneration(record) {
+  const generations = Array.isArray(record?.grants) ? record.grants.map(item => item?.workspace_generation).filter(value => value != null) : [];
+  return new Set(generations).size > 1;
+}
 function restoreWorkspace(record, workspace) {
   const eligible = state.rememberEnabledAgents === true && record?.policy === 'on' && record.revoked !== true;
-  const result = eligible
+  const result = eligible && !mixedWorkspaceGeneration(record)
     ? ZELLIJ.restoreRememberedAgents(record.grants, workspace)
-    : { enabledAgents: [], restored: 0, skipped: record?.revoked === true ? 'remembered_enablement_revoked' : record?.policy !== 'on' ? 'workspace_policy_disabled' : 'remembered_enablement_disabled', details: Array.isArray(record?.grants) ? record.grants.map(item => ({ agent_id: item?.agent_id || null, state: record?.revoked === true ? 'revoked' : 'policy_disabled' })) : [] };
+    : { enabledAgents: [], restored: 0, skipped: mixedWorkspaceGeneration(record) ? 'mixed_workspace_generation' : record?.revoked === true ? 'remembered_enablement_revoked' : record?.policy !== 'on' ? 'workspace_policy_disabled' : 'remembered_enablement_disabled', details: Array.isArray(record?.grants) ? record.grants.map(item => ({ agent_id: item?.agent_id || null, state: mixedWorkspaceGeneration(record) ? 'unsupported_identity' : record?.revoked === true ? 'revoked' : 'policy_disabled' })) : [] };
   return { ...result, enabledAgents: Array.isArray(result.enabledAgents) ? result.enabledAgents : [], workspace_id: workspace, installation_id: state.installationId, revision: record.revision, observed_at: new Date().toISOString() };
 }
 function activateProject(project) {
   for (const agentId of state.enabledAgents) coordination.revoke({ agentId });
   const previousProject = state.projectRoot;
   setProject(project);
-  const record = workspaceRecord();
-  state.nativeTelemetryWorkspaceGeneration = record.grants.find(item => item && item.workspace_generation != null)?.workspace_generation || stableWorkspaceGeneration(currentWorkspace());
-  if (previousProject !== state.projectRoot) nativeTelemetry.invalidateProject(previousProject);
+  const record = durableWorkspaceRecord();
+  state.workspaceGeneration = workspaceGenerationFor(record, currentWorkspace());
+  if (previousProject !== state.projectRoot) {
+    state.nativeTelemetryActivationEpoch = crypto.randomUUID();
+    nativeTelemetry.invalidateProject(previousProject);
+  }
   state.rememberedAgents = record.grants;
   state.rememberEnabledAgents = record.policy === 'on' && record.revoked !== true;
   state.enablementRestore = restoreWorkspace(record, currentWorkspace());
@@ -125,7 +145,7 @@ function activateProject(project) {
 const initialWorkspace = currentWorkspace();
 const currentBrowserWorkerWorkspace = () => browserFeed.workspaceId(state.projectRoot);
 const initialRecord = workspaceRecord(initialWorkspace);
-state.nativeTelemetryWorkspaceGeneration = initialRecord.grants.find(item => item && item.workspace_generation != null)?.workspace_generation || stableWorkspaceGeneration(initialWorkspace);
+state.workspaceGeneration = workspaceGenerationFor(initialRecord, initialWorkspace);
 if (state.rememberEnabledAgents) {
   state.rememberedAgents = initialRecord.grants;
   state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace);
@@ -135,17 +155,23 @@ if (state.rememberEnabledAgents) {
 }
 const TOOLS = createTools(state, activateProject, ZELLIJ);
 function reconcileRememberedWorkspace() {
-  if (state.rememberEnabledAgents !== true || !ZELLIJ.available) return;
   const workspace = currentWorkspace();
-  const record = workspaceRecord(workspace);
+  const record = durableWorkspaceRecord(workspace);
+  state.rememberedAgents = Array.isArray(record.grants) ? record.grants : [];
+  state.rememberEnabledAgents = record.policy === 'on' && record.revoked !== true;
+  state.workspaceGeneration = workspaceGenerationFor(record, workspace);
+  if (!ZELLIJ.available) return;
   const report = restoreWorkspace(record, workspace);
   state.enablementRestore = report;
   // An incomplete inventory is observation uncertainty, not evidence that an
-  // already-authorized agent disappeared. Preserve the current set until a
-  // complete bounded observation arrives. Complete observations may remove
-  // missing, revoked, or replaced agents but can never add an ungranted one.
+  // agent is still the granted process. Complete observations may restore an
+  // exact grant or remove missing, revoked, or replaced agents; incomplete
+  // observations restore nothing.
   const pending = Array.isArray(report.details) && report.details.some(item => item.state === 'observation_pending');
-  if (!pending) state.enabledAgents = report.enabledAgents;
+  // An incomplete inventory cannot prove that the current pane is still the
+  // granted process. Fail closed instead of preserving an authorization that
+  // may refer to a revoked or replaced identity.
+  state.enabledAgents = pending ? [] : report.enabledAgents;
 }
 const rememberedReconciliationTimer = setInterval(reconcileRememberedWorkspace, 5000);
 rememberedReconciliationTimer.unref?.();
@@ -254,7 +280,7 @@ const server = http.createServer(async (req, res) => {
     const nativeHandled = await handleNativeTelemetry(req, res, {
       store: nativeTelemetry,
       projectRoot: () => state.projectRoot,
-      workspaceGeneration: () => state.nativeTelemetryWorkspaceGeneration,
+      workspaceGeneration: () => state.nativeTelemetryActivationEpoch,
       loopback: isLoopbackHost(req.headers.host, PORT),
       localTransport: localSocket(req),
       enabled: () => state.nativeTelemetryEnabled === true,
@@ -634,14 +660,14 @@ const server = http.createServer(async (req, res) => {
         state.disabledTools = [...new Set(body.disabledTools.filter(name => typeof name === 'string' && names.has(name)))];
       }
       const workspace = currentWorkspace();
-      const record = workspaceRecord(workspace);
+      const record = durableWorkspaceRecord(workspace);
       const selectionChanged = Array.isArray(body.enabledAgents);
       const rememberChanged = typeof body.rememberEnabledAgents === 'boolean';
       const forgetRequested = body.forgetRememberedAgents === true;
       const previousEnabled = new Set(state.enabledAgents);
       let nextEnabled = state.enabledAgents;
       if (Array.isArray(body.enabledAgents)) {
-        nextEnabled = body.enabledAgents.length ? ZELLIJ.validEnabledAgents(body.enabledAgents) : [];
+        nextEnabled = body.enabledAgents.length ? ZELLIJ.validEnabledAgents(body.enabledAgents, { fresh: true }) : [];
       }
       const nextPolicy = rememberChanged ? body.rememberEnabledAgents : (record.policy === 'on' && !record.revoked);
       let nextGrants = record.grants;
