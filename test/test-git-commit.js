@@ -142,3 +142,34 @@ test('nested repository and literal hyphen filename are explicitly bound', async
   fs.rmSync(outside, { recursive: true, force: true });
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('ordinary index lock is a hard transaction boundary', async () => {
+  const root = repo();
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'locked\n');
+  const s = state(root); const tools = toolsFor(s);
+  const preview = await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'locked' }, s);
+  fs.writeFileSync(path.join(root, '.git', 'index.lock'), JSON.stringify({ owner: 'disposable-test' }));
+  const result = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'index-lock-1' }, s);
+  assert.equal(result.error_code, 'index_lock_unavailable');
+  assert.equal(git(root, ['rev-parse', 'HEAD']), preview.head);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('successful operation replays by scope after its preview expires', async () => {
+  const root = repo();
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'expiry-replay\n');
+  const s = state(root); const tools = toolsFor(s);
+  const preview = await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'expiry replay' }, s);
+  const result = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'expiry-replay-1' }, s);
+  assert.equal(result.state, 'committed');
+  const recordsPath = path.join(storage, 'git-commit', 'records.json');
+  const records = JSON.parse(fs.readFileSync(recordsPath, 'utf8'));
+  const savedPreview = records.find(item => item.kind === 'preview' && item.id === preview.preview_id);
+  savedPreview.expires_at = '2000-01-01T00:00:00.000Z';
+  fs.writeFileSync(recordsPath, JSON.stringify(records));
+  const replay = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'expiry-replay-1' }, s);
+  assert.equal(replay.state, 'committed');
+  assert.equal(replay.commit_hash, result.commit_hash);
+  assert.equal(git(root, ['rev-list', '--count', 'HEAD']), '2');
+  fs.rmSync(root, { recursive: true, force: true });
+});
