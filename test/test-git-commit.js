@@ -180,6 +180,26 @@ test('killed Git transactions reconcile read-only at prepared, ref, and index bo
   }
 });
 
+test('prepared crash becomes unresolved when approved worktree bytes are changed externally', async () => {
+  const root = repo();
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'approved\n');
+  const s = state(root); const tools = toolsFor(s);
+  const preview = await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'approved bytes' }, s);
+  const childCode = `const { createTools, callTool } = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'tools.js'))}); const s = { projectRoot: process.env.TEST_PROJECT, skipJail: false, readOnly: false, disableShell: true, disabledTools: [], enabledAgents: [], gitCommitEnabled: true, gitCommitSupported: true, role: 'supervisor' }; const t = createTools(s, () => {}, null); callTool(t, 'git_commit', { preview_id: process.env.TEST_PREVIEW }, s);`;
+  const child = spawnSync(process.execPath, ['-e', childCode], { cwd: root, env: { ...process.env, NODE_ENV: 'test', EASY_MCP_AGENT_STORAGE_DIR: storage, EASY_MCP_TEST_KILL_GIT_PHASE: 'prepared', TEST_PROJECT: root, TEST_PREVIEW: preview.preview_id }, encoding: 'utf8' });
+  try {
+    assert.equal(child.status, null);
+    const records = JSON.parse(fs.readFileSync(path.join(storage, 'git-commit', 'records.json'), 'utf8'));
+    const operation = records.find(item => item.kind === 'operation' && item.preview_id === preview.preview_id);
+    assert.ok(operation);
+    fs.unlinkSync(path.join(root, '.git', 'index.lock'));
+    fs.writeFileSync(path.join(root, 'tracked.txt'), 'external bytes\n');
+    const recovered = await call(tools, 'git_commit_status', { operation_id: operation.operation_id }, s);
+    assert.equal(recovered.state, 'unknown');
+    assert.equal(git(root, ['rev-list', '--count', 'HEAD']), '1');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('successful operation replays by scope after its preview expires', async () => {
   const root = repo();
   fs.writeFileSync(path.join(root, 'tracked.txt'), 'expiry-replay\n');
