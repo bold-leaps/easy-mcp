@@ -29,6 +29,20 @@ test('worker inbox is separately authenticated, scoped, revisioned and durable',
     assert.throws(() => h.inbox.update({ principal, assignmentId: assignment.assignment_id, attemptId: 'attempt-a', target, revision: 2, kind: 'result', outcome: 'completed' }), /fresh_auth/);
   } finally { h.cleanup(); }
 });
+
+test('worker mutation binds ownership to the freshly authenticated credential', () => {
+  const h = load();
+  try {
+    const workerA = h.inbox.provision({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a' });
+    const workerB = h.inbox.provision({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-b' });
+    const principalA = h.inbox.authenticate(workerA.worker_token, state, { projectRoot: '/tmp/project', workspaceId: 'workspace-a' });
+    const target = { binding_id: 'fresh-binding', conversation_key: 'normal:https://chatgpt.com:conversation:fresh' };
+    const assignment = h.inbox.publish({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a', taskId: 'fresh-task', attemptId: 'fresh-attempt', assignmentId: 'fresh-assignment', target, payload: { instruction_ref: 'fresh' } });
+    assert.throws(() => h.inbox.update({ principal: principalA, state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', token: workerB.worker_token, assignmentId: assignment.assignment_id, revision: 1, kind: 'ack', attemptId: assignment.attempt_id, target }), /assignment_not_found/);
+    h.inbox.revoke({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', workerId: 'worker-a' });
+    assert.throws(() => h.inbox.update({ principal: principalA, state, projectRoot: '/tmp/project', workspaceId: 'workspace-a', token: workerA.worker_token, assignmentId: assignment.assignment_id, revision: 1, kind: 'ack', attemptId: assignment.attempt_id, target }), /unauthorized/);
+  } finally { h.cleanup(); }
+});
 test('worker inbox is default-off and rejects cross-scope or malformed writes', () => {
   const h = load();
   try {
@@ -68,7 +82,13 @@ test('worker wakeup high water is durable per scope across interleaving, empty r
     finish(a, 'workspace-a', '1'); finish(b, 'workspace-b', '1'); finish(a, 'workspace-a', '2'); finish(b, 'workspace-b', '2'); finish(a, 'workspace-a', '3');
     assert.equal(h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }).latest_cursor, 3);
     assert.equal(h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-b', afterCursor: 0 }).latest_cursor, 2);
-    const file = path.join(h.inbox.ROOT, 'inbox.json'); const stored = JSON.parse(fs.readFileSync(file, 'utf8')); stored.wakeups = []; fs.writeFileSync(file, JSON.stringify(stored));
+    const file = path.join(h.inbox.ROOT, 'inbox.json'); const stored = JSON.parse(fs.readFileSync(file, 'utf8')); const aKey = Object.keys(stored.wakeup_high_water).find(key => stored.wakeup_high_water[key] === 3); stored.wakeup_high_water[aKey] = 1; fs.writeFileSync(file, JSON.stringify(stored));
+    assert.equal(h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }).counter_invalid, true);
+    assert.throws(() => h.inbox.provision({ state, projectRoot, workspaceId: 'workspace-a', workerId: 'worker-a-retry' }), /counter_invalid/);
+    stored.wakeup_high_water[aKey] = 3;
+    const originalWakeups = stored.wakeups; const aEvents = originalWakeups.filter(event => event.scope.workspace_id === 'workspace-a').reverse(); stored.wakeups = [...originalWakeups.filter(event => event.scope.workspace_id !== 'workspace-a'), ...aEvents]; fs.writeFileSync(file, JSON.stringify(stored));
+    assert.equal(h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }).counter_invalid, true);
+    stored.wakeups = []; fs.writeFileSync(file, JSON.stringify(stored));
     const empty = h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 0 }); assert.equal(empty.events.length, 0); assert.equal(empty.latest_cursor, 3); assert.equal(empty.next_cursor, 3); assert.equal(empty.replay_gap, true);
     const ahead = h.inbox.wakeups({ state, projectRoot, workspaceId: 'workspace-a', afterCursor: 99 }); assert.equal(ahead.cursor_ahead, true); assert.equal(ahead.next_cursor, 3);
     delete require.cache[require.resolve('../lib/persistent-store')]; delete require.cache[require.resolve('../lib/browser-worker-inbox')]; const restarted = require('../lib/browser-worker-inbox');
@@ -98,6 +118,7 @@ test('revoked legacy scopes and malformed or exhausted counters fail closed', ()
     const fresh = h.inbox.provision({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-b', workerId: 'worker-b' });
     const storedMalformed = JSON.parse(fs.readFileSync(file, 'utf8')); const key = Object.keys(storedMalformed.wakeup_high_water)[0]; storedMalformed.wakeup_high_water[key] = -1; fs.writeFileSync(file, JSON.stringify(storedMalformed));
     assert.equal(h.inbox.wakeups({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-b', afterCursor: 0 }).counter_invalid, true);
+    assert.throws(() => h.inbox.wakeups({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-b', afterCursor: '01' }), /cursor_invalid/);
     const storedFull = JSON.parse(fs.readFileSync(file, 'utf8')); storedFull.wakeup_high_water[key] = Number.MAX_SAFE_INTEGER; fs.writeFileSync(file, JSON.stringify(storedFull));
     const principal = h.inbox.authenticate(fresh.worker_token, state, { projectRoot: '/tmp/project', workspaceId: 'workspace-b' }); const target = { binding_id: 'overflow', conversation_key: 'normal:https://chatgpt.com:conversation:overflow' }; const assignment = h.inbox.publish({ state, projectRoot: '/tmp/project', workspaceId: 'workspace-b', workerId: 'worker-b', taskId: 'overflow-task', attemptId: 'overflow-attempt', assignmentId: 'overflow-assignment', target, payload: { instruction_ref: 'overflow' } });
     const ack = h.inbox.update({ principal, state, projectRoot: '/tmp/project', workspaceId: 'workspace-b', token: fresh.worker_token, assignmentId: assignment.assignment_id, revision: 1, kind: 'ack', attemptId: assignment.attempt_id, target });
