@@ -36,6 +36,20 @@ test('default-off adapter reports uninitialized state and refuses unbound scope'
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
 
+test('production adapter persists poll cursor and reconstructs replacement state without dispatch', async () => {
+  const f = fixture();
+  try {
+    const adapter = createSupervisorServerAdapter({ state: f.state, zellij: { available: false } });
+    adapter.initializePlan({ schema_version: 1, criteria_revision: 1, purpose: 'Versioned acceptance objectives only; this manifest is not a grant, completion record or dispatch authorization.', items: [{ id: 'item-1', objective: 'fixture', acceptance_scope: 'fixture-v1', criteria_revision: 1, priority: 1, depends_on: [] }] });
+    const first = await adapter.poll({ cursor: 'event-1', event: { type: 'agent.changed' } });
+    assert.equal(first.state, 'polled'); assert.equal(first.duplicate, false); assert.equal(first.cursor, 'event-1');
+    const duplicate = await adapter.poll({ cursor: 'event-1' });
+    assert.equal(duplicate.duplicate, true); assert.equal(duplicate.cursor, 'event-1');
+    const rebuilt = adapter.reconstruct();
+    assert.equal(rebuilt.cycle.cursor, 'event-1'); assert.equal(rebuilt.cycle.retry_budget, 2); assert.equal(rebuilt.plan.scope.supervisor_scope, f.state.supervisorScope);
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
 test('inventory is complete only with all panes observed and assigns each ready target once', async () => {
   const f = fixture();
   const agents = ['tab:1/pane:1', 'tab:1/pane:2'];
