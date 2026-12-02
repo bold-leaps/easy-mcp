@@ -120,8 +120,8 @@ function mixedWorkspaceGeneration(record) {
   const generations = Array.isArray(record?.grants) ? record.grants.map(item => item?.workspace_generation).filter(value => value != null) : [];
   return new Set(generations).size > 1;
 }
-function restoreWorkspace(record, workspace) {
-  const eligible = state.rememberEnabledAgents === true && record?.policy === 'on' && record.revoked !== true;
+function restoreWorkspace(record, workspace, rememberedOptIn = state.rememberedEnablementSessionOptIn === true) {
+  const eligible = rememberedOptIn === true && record?.policy === 'on' && record.revoked !== true;
   const result = eligible && !mixedWorkspaceGeneration(record)
     ? ZELLIJ.restoreRememberedAgents(record.grants, workspace)
     : { enabledAgents: [], restored: 0, skipped: mixedWorkspaceGeneration(record) ? 'mixed_workspace_generation' : record?.revoked === true ? 'remembered_enablement_revoked' : record?.policy !== 'on' ? 'workspace_policy_disabled' : 'remembered_enablement_disabled', details: Array.isArray(record?.grants) ? record.grants.map(item => ({ agent_id: item?.agent_id || null, state: mixedWorkspaceGeneration(record) ? 'unsupported_identity' : record?.revoked === true ? 'revoked' : 'policy_disabled' })) : [] };
@@ -139,29 +139,54 @@ function activateProject(project) {
   }
   state.rememberedAgents = record.grants;
   state.rememberEnabledAgents = record.policy === 'on' && record.revoked !== true;
-  state.enablementRestore = restoreWorkspace(record, currentWorkspace());
+  state.rememberedEnablementSessionOptIn = state.rememberEnabledAgents;
+  state.enablementRestore = restoreWorkspace(record, currentWorkspace(), state.rememberedEnablementSessionOptIn);
   state.enabledAgents = state.enablementRestore.enabledAgents;
+  state.rememberedAuthorizedAgents = [...state.enabledAgents];
+  state.ephemeralAuthorizedAgents = [];
 }
 const initialWorkspace = currentWorkspace();
 const currentBrowserWorkerWorkspace = () => browserFeed.workspaceId(state.projectRoot);
 const initialRecord = workspaceRecord(initialWorkspace);
 state.workspaceGeneration = workspaceGenerationFor(initialRecord, initialWorkspace);
+state.rememberedEnablementSessionOptIn = state.rememberEnabledAgents === true;
 if (state.rememberEnabledAgents) {
   state.rememberedAgents = initialRecord.grants;
-  state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace);
+  state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace, state.rememberedEnablementSessionOptIn);
   state.enabledAgents = state.enablementRestore.enabledAgents;
+  state.rememberedAuthorizedAgents = [...state.enabledAgents];
+  state.ephemeralAuthorizedAgents = [];
 } else {
-  state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace);
+  state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace, false);
 }
 const TOOLS = createTools(state, activateProject, ZELLIJ);
 function reconcileRememberedWorkspace() {
   const workspace = currentWorkspace();
   const record = durableWorkspaceRecord(workspace);
+  const config = loadConfig();
+  const records = config.rememberedAgentWorkspaces && typeof config.rememberedAgentWorkspaces === 'object' && !Array.isArray(config.rememberedAgentWorkspaces) ? config.rememberedAgentWorkspaces : {};
+  const rememberedRecordExists = Object.prototype.hasOwnProperty.call(records, workspace);
   state.rememberedAgents = Array.isArray(record.grants) ? record.grants : [];
-  state.rememberEnabledAgents = record.policy === 'on' && record.revoked !== true;
+  const durableOptIn = record.policy === 'on' && record.revoked !== true;
+  state.rememberEnabledAgents = durableOptIn;
   state.workspaceGeneration = workspaceGenerationFor(record, workspace);
+  // A record written by another process is a preference, not permission for
+  // this process to change its live authorization. Only an explicit local
+  // opt-in (or startup/workspace activation) may enable remembered grants.
+  if (state.rememberedEnablementSessionOptIn !== true) {
+    state.enablementRestore = restoreWorkspace(record, workspace, false);
+    return;
+  }
+  const ephemeral = new Set(state.ephemeralAuthorizedAgents || []);
+  if (!durableOptIn) {
+    state.rememberedAuthorizedAgents = [];
+    state.enabledAgents = [...ephemeral].filter(agentId => state.enabledAgents.includes(agentId));
+    if (rememberedRecordExists || record.revoked === true) state.rememberedEnablementSessionOptIn = false;
+    state.enablementRestore = restoreWorkspace(record, workspace, false);
+    return;
+  }
   if (!ZELLIJ.available) return;
-  const report = restoreWorkspace(record, workspace);
+  const report = restoreWorkspace(record, workspace, true);
   state.enablementRestore = report;
   // An incomplete inventory is observation uncertainty, not evidence that an
   // agent is still the granted process. Complete observations may restore an
@@ -171,7 +196,11 @@ function reconcileRememberedWorkspace() {
   // An incomplete inventory cannot prove that the current pane is still the
   // granted process. Fail closed instead of preserving an authorization that
   // may refer to a revoked or replaced identity.
-  state.enabledAgents = pending ? [] : report.enabledAgents;
+  const restored = pending ? [] : report.enabledAgents;
+  state.rememberedAuthorizedAgents = restored;
+  state.enabledAgents = [...new Set([...ephemeral, ...restored])];
+  // Keep the source sets bounded to the live authorization set.
+  state.ephemeralAuthorizedAgents = [...ephemeral].filter(agentId => state.enabledAgents.includes(agentId));
 }
 const rememberedReconciliationTimer = setInterval(reconcileRememberedWorkspace, 5000);
 rememberedReconciliationTimer.unref?.();
@@ -582,6 +611,7 @@ const server = http.createServer(async (req, res) => {
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
         rememberEnabledAgents: state.rememberEnabledAgents,
+        rememberedEnablementSessionOptIn: state.rememberedEnablementSessionOptIn === true,
         installationId: state.installationId,
         workspaceId: currentWorkspace(),
         codexModelPromptPolicy: state.codexModelPromptPolicy,
@@ -698,9 +728,17 @@ const server = http.createServer(async (req, res) => {
         state.rememberedAgentWorkspaces = persisted.config.rememberedAgentWorkspaces;
         state.rememberedAgents = nextRecord.grants;
         state.rememberEnabledAgents = nextPolicy;
-        state.enablementRestore = restoreWorkspace(nextRecord, workspace);
+        state.rememberedEnablementSessionOptIn = nextPolicy;
+        state.enablementRestore = restoreWorkspace(nextRecord, workspace, state.rememberedEnablementSessionOptIn);
       }
       state.enabledAgents = nextEnabled;
+      if (nextPolicy) {
+        state.rememberedAuthorizedAgents = [...nextEnabled];
+        state.ephemeralAuthorizedAgents = [];
+      } else {
+        state.rememberedAuthorizedAgents = [];
+        state.ephemeralAuthorizedAgents = [...nextEnabled];
+      }
       if (selectionChanged) for (const agentId of previousEnabled) if (!nextEnabled.includes(agentId)) { coordination.revoke({ agentId }); nativeTelemetry.invalidateAgent(agentId); }
       notifyToolsChanged();
       return sendJson(res, 200, {
