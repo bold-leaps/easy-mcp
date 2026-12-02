@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { execFileSync, spawnSync } = require('child_process');
 
 const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-git-commit-storage-'));
@@ -49,12 +50,12 @@ test('safe local commit is exact-path, shell-independent, and reconciles by oper
   assert.match(result.commit_hash, /^[0-9a-f]{40}$/);
   assert.deepEqual(git(root, ['show', '--format=', '--name-only', result.commit_hash]).split('\n').sort(), ['delete-me.txt', 'new file.txt', 'tracked.txt']);
   assert.equal(fs.readFileSync(path.join(root, 'unrelated.txt'), 'utf8'), 'leave me\n');
-  assert.equal(git(root, ['status', '--porcelain']), '?? unrelated.txt');
   const reconciled = await call(tools, 'git_commit_status', { operation_id: result.operation_id }, s);
   assert.equal(reconciled.state, 'committed');
   assert.equal(reconciled.commit_hash, result.commit_hash);
   assert.equal(reconciled.reconciliation.observation_stable, true);
   assert.ok(reconciled.reconciliation.observation_attempts >= 1);
+  assert.equal(git(root, ['status', '--porcelain']), '?? unrelated.txt');
   const replay = await call(tools, 'git_commit', { preview_id: preview.preview_id, correlation_key: 'lost-response-1' }, s);
   assert.equal(replay.commit_hash, result.commit_hash);
   assert.equal(git(root, ['rev-list', '--count', 'HEAD']), '2');
@@ -175,8 +176,15 @@ test('killed Git transactions reconcile read-only at prepared, ref, and index bo
       git(root, ['add', '--', 'external.txt']);
       git(root, ['commit', '-qm', 'external concurrent writer']);
     }
+    if (phase === 'index_installed') {
+      fs.unlinkSync(path.join(root, '.git', 'index.lock'));
+      const digest = value => crypto.createHash('sha256').update(fs.readFileSync(path.join(root, '.git', 'index'))).digest('hex');
+      git(root, ['update-index', '--assume-unchanged', '--', 'tracked.txt']);
+      assert.notEqual(digest(), operation.prepared_index_evidence.prepared_index_digest, 'test must create index-byte drift');
+      assert.equal(git(root, ['write-tree']), operation.tree, 'index-byte drift must preserve the derived tree');
+    }
     const recovered = await call(tools, 'git_commit_status', { operation_id: operation.operation_id }, s);
-    assert.equal(recovered.state, expected, `${phase}: ${JSON.stringify(recovered)}`);
+    assert.equal(recovered.state, phase === 'index_installed' ? 'unknown' : expected, `${phase}: ${JSON.stringify(recovered)}`);
     assert.equal(git(root, ['rev-list', '--count', 'HEAD']), phase === 'prepared' ? '1' : (phase === 'ref_updated' ? '3' : '2'));
     fs.rmSync(root, { recursive: true, force: true });
   }
