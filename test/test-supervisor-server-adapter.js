@@ -12,6 +12,7 @@ const { createSupervisorServerAdapter, storageFor } = require('../lib/supervisor
 const { createSupervisorPilot } = require('../lib/supervisor-pilot');
 const { SupervisorLedgerStore } = require('../lib/supervisor-ledger-store');
 const { ROOT: taskRoot } = require('../lib/agent-tasks');
+const { isStrictIdleStart } = require('../lib/supervisor-idle');
 
 test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
 
@@ -42,7 +43,7 @@ test('inventory is complete only with all panes observed and assigns each ready 
   f.state.enabledAgents = agents;
   const zellij = {
     available: true,
-    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', pane_signature: agent_id })) }),
+    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none', pane_signature: agent_id })) }),
     authorizationTarget(agentId) { return { agent_id: agentId, session_id: 'session', continuity: { process_lifetime: { pid: agents.indexOf(agentId) + 10, start_time_ticks: 100 } } }; }
   };
   try {
@@ -60,7 +61,7 @@ test('allocation claims available targets in priority order while preserving pla
   const f = fixture(); const agents = ['tab:1/pane:1', 'tab:1/pane:2']; f.state.enabledAgents = agents;
   const zellij = {
     available: true,
-    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' })) }),
+    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none' })) }),
     authorizationTarget(agentId) { return { agent_id: agentId, session_id: 'session', continuity: { process_lifetime: { pid: agents.indexOf(agentId) + 10, start_time_ticks: 100 } } }; }
   };
   try {
@@ -79,7 +80,7 @@ test('inventory generation ignores observation order and unrelated execution sta
     available: true,
     statusSnapshot: async () => {
       poll += 1;
-      const rows = agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' }));
+      const rows = agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none' }));
       if (poll > 1) { rows[1].status = 'working'; rows[1].execution_state = 'working'; return { available: true, agents: rows.reverse() }; }
       return { available: true, agents: rows };
     },
@@ -96,7 +97,7 @@ test('inventory generation ignores observation order and unrelated execution sta
 
 test('active or background workers are not dispatch candidates despite prompt readiness', async () => {
   const f = fixture(); const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent];
-  const zellij = { available: true, statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'working', execution_state: 'working', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: true }] }), authorizationTarget() { return { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } }; } };
+  const zellij = { available: true, statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'working', execution_state: 'working', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: true, draft_present: false, interactive_menu_state: 'none' }] }), authorizationTarget() { return { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } }; } };
   try {
     const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
     initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
@@ -124,8 +125,8 @@ test('inventory rejects an observation containing an unconfigured agent', async 
   const zellij = {
     available: true,
     statusSnapshot: async () => ({ available: true, agents: [
-      { agent_id: 'tab:1/pane:1', status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' },
-      { agent_id: 'tab:1/pane:2', status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' }
+      { agent_id: 'tab:1/pane:1', status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none' },
+      { agent_id: 'tab:1/pane:2', status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none' }
     ] })
   };
   try {
@@ -143,7 +144,7 @@ test('inventory does not allocate a verified target to dependency-blocked work',
   f.state.enabledAgents = agents;
   const zellij = {
     available: true,
-    statusSnapshot: async () => ({ available: true, agents: agents.map((agent_id, index) => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', pane_signature: `${agent_id}-${index}` })) }),
+    statusSnapshot: async () => ({ available: true, agents: agents.map((agent_id, index) => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none', pane_signature: `${agent_id}-${index}` })) }),
     authorizationTarget(agentId) { return { agent_id: agentId, session_id: 'session', continuity: { process_lifetime: { pid: agents.indexOf(agentId) + 10, start_time_ticks: 100 } } }; }
   };
   try {
@@ -164,7 +165,7 @@ test('inventory excludes agents occupied by unresolved prepared attempts from ne
   f.state.enabledAgents = agents;
   const zellij = {
     available: true,
-    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' })) }),
+    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none' })) }),
     authorizationTarget(agentId) { return { agent_id: agentId, session_id: 'session', continuity: { process_lifetime: { pid: agents.indexOf(agentId) + 10, start_time_ticks: 100 } } }; }
   };
   try {
@@ -185,7 +186,7 @@ test('inventory refuses a ledger receipt whose task registry provenance is missi
   const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent];
   const zellij = {
     available: true,
-    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' }] }),
+    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none' }] }),
     authorizationTarget() { return { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } }; }
   };
   try {
@@ -203,7 +204,7 @@ test('prior binding cannot bypass another unresolved owner on the same agent', a
   const f = fixture(); const agents = ['tab:1/pane:1', 'tab:1/pane:2']; f.state.enabledAgents = agents;
   const zellij = {
     available: true,
-    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' })) }),
+    statusSnapshot: async () => ({ available: true, agents: agents.map(agent_id => ({ agent_id, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none' })) }),
     authorizationTarget(agentId) { return { agent_id: agentId, session_id: 'session', continuity: { process_lifetime: { pid: agents.indexOf(agentId) + 10, start_time_ticks: 100 } } }; }
   };
   try {
@@ -223,7 +224,7 @@ test('receipt target identity mismatch makes inventory incomplete', async () => 
   const f = fixture(); const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent];
   const zellij = {
     available: true,
-    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt' }] }),
+    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none' }] }),
     authorizationTarget() { return { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } }; }
   };
   try {
@@ -268,7 +269,7 @@ test('inventory and reservation generations stay stable while the selected attem
   const f = fixture(); const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent];
   const zellij = {
     available: true,
-    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', target_identity: 'process-1' }] }),
+    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none', target_identity: 'process-1' }] }),
     authorizationTarget() { return { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } }; }
   };
   try {
@@ -292,7 +293,7 @@ test('enabled cycle performs one reviewed dispatch using the stable reservation'
   const zellij = {
     available: true,
     listPanes: () => [{ agentId: agent, tabId: 1, id: 1 }],
-    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', target_identity: 'process-1' }] }),
+    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none', target_identity: 'process-1' }] }),
     authorizationTarget() { return target; },
     sendMessage: async () => { sends += 1; return { request_id: `request-${sends}`, target_signature: agent, target, delivery_state: 'submitted', transport_state: 'submitted' }; }
   };
@@ -304,5 +305,39 @@ test('enabled cycle performs one reviewed dispatch using the stable reservation'
     assert.equal(sends, 1);
     assert.equal(result.reconciliation_cycle.decisions[0].state, 'submitted');
     assert.equal(result.reconciliation_cycle.decisions[0].work_item_id, 'item-1');
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
+test('strict idle predicate rejects every unsafe dimension and exact identity mismatch', () => {
+  const base = { agent_id: 'tab:1/pane:1', status: 'waiting_for_input', execution_state: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none' };
+  assert.equal(isStrictIdleStart(base, base.agent_id), true);
+  for (const [field, value] of [['status', 'working'], ['execution_state', 'working'], ['input_readiness', 'unknown'], ['input_safety', 'unknown'], ['background_working', true], ['draft_present', true], ['interactive_menu_state', 'permission'], ['revoked', true], ['authorization_revoked', true], ['target_revoked', true]]) {
+    assert.equal(isStrictIdleStart({ ...base, [field]: value }, base.agent_id), false, field);
+  }
+  assert.equal(isStrictIdleStart(base, 'tab:1/pane:2'), false);
+  assert.equal(isStrictIdleStart({ ...base, draft_present: undefined }, base.agent_id), false);
+});
+
+test('prepared binding is refused when the target becomes working before delivery', async () => {
+  const f = fixture(); const agent = 'tab:1/pane:1'; f.state.enabledAgents = [agent]; f.state.agentTaskReportingEnabled = true; f.state.supervisorPilotEnabled = true;
+  let polls = 0; let sends = 0;
+  const target = { agent_id: agent, session_id: 'session', continuity: { process_lifetime: { pid: 10, start_time_ticks: 100 } } };
+  const zellij = {
+    available: true,
+    listPanes: () => [{ agentId: agent, tabId: 1, id: 1 }],
+    statusSnapshot: async () => {
+      polls += 1;
+      const active = polls > 1;
+      return { available: true, agents: [{ agent_id: agent, status: active ? 'working' : 'waiting_for_input', execution_state: active ? 'working' : 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: active, draft_present: false, interactive_menu_state: 'none' }] };
+    },
+    authorizationTarget() { return target; },
+    sendMessage: async () => { sends += 1; return { request_id: `request-${sends}`, target_signature: agent, target, delivery_state: 'submitted', transport_state: 'submitted' }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'item-1', text: 'one', acceptance_scope: 'a', criteria_revision: 1, priority: 1 }]);
+    const result = await createSupervisorServerAdapter({ state: f.state, zellij }).cycle();
+    assert.equal(sends, 0);
+    assert.notEqual(result.reconciliation_cycle.decisions?.[0]?.state, 'submitted');
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
