@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 
 const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-git-commit-storage-'));
 process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
@@ -153,6 +153,31 @@ test('ordinary index lock is a hard transaction boundary', async () => {
   assert.equal(result.error_code, 'index_lock_unavailable');
   assert.equal(git(root, ['rev-parse', 'HEAD']), preview.head);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('killed Git transactions reconcile read-only at prepared, ref, and index boundaries', async () => {
+  const childCode = `const { createTools, callTool } = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'tools.js'))}); const s = { projectRoot: process.env.TEST_PROJECT, skipJail: false, readOnly: false, disableShell: true, disabledTools: [], enabledAgents: [], gitCommitEnabled: true, gitCommitSupported: true, role: 'supervisor' }; const t = createTools(s, () => {}, null); callTool(t, 'git_commit', { preview_id: process.env.TEST_PREVIEW, correlation_key: process.env.TEST_CORRELATION }, s).then(x => process.stdout.write(x)).catch(error => { process.stderr.write(error.stack); process.exitCode = 1; });`;
+  for (const [phase, expected] of [['prepared', 'not_applied'], ['ref_updated', 'unknown'], ['index_installed', 'committed']]) {
+    const root = repo();
+    fs.writeFileSync(path.join(root, 'tracked.txt'), `crash-${phase}\n`);
+    const s = state(root); const tools = toolsFor(s);
+    const preview = await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: `crash ${phase}` }, s);
+    const child = spawnSync(process.execPath, ['-e', childCode], { cwd: root, env: { ...process.env, NODE_ENV: 'test', EASY_MCP_AGENT_STORAGE_DIR: storage, EASY_MCP_TEST_KILL_GIT_PHASE: phase, TEST_PROJECT: root, TEST_PREVIEW: preview.preview_id, TEST_CORRELATION: `crash-${phase}` }, encoding: 'utf8' });
+    assert.equal(child.status, null, `${phase}: child should be killed`);
+    const records = JSON.parse(fs.readFileSync(path.join(storage, 'git-commit', 'records.json'), 'utf8'));
+    const operation = records.find(item => item.kind === 'operation' && item.preview_id === preview.preview_id);
+    assert.ok(operation, `${phase}: durable operation record missing`);
+    if (phase === 'ref_updated') {
+      fs.unlinkSync(path.join(root, '.git', 'index.lock'));
+      fs.writeFileSync(path.join(root, 'external.txt'), 'external writer\n');
+      git(root, ['add', '--', 'external.txt']);
+      git(root, ['commit', '-qm', 'external concurrent writer']);
+    }
+    const recovered = await call(tools, 'git_commit_status', { operation_id: operation.operation_id }, s);
+    assert.equal(recovered.state, expected, `${phase}: ${JSON.stringify(recovered)}`);
+    assert.equal(git(root, ['rev-list', '--count', 'HEAD']), phase === 'prepared' ? '1' : (phase === 'ref_updated' ? '3' : '2'));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('successful operation replays by scope after its preview expires', async () => {
