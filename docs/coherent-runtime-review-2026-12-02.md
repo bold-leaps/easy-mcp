@@ -4,9 +4,9 @@ This isolated review candidate is based on `a25eb4b` and does not modify the fro
 
 ## Plan06 recovery result
 
-Git recovery now compares the ordinary index by exact byte digest, byte size, and format. Recovery samples the ref, ordinary index, prepared artifact, and index lock boundary twice; if the samples are not coherent it records `unknown` with `recovery_observation_unstable` instead of inferring a result. A lock is accepted only when it is the same operation's demonstrably stale lock left by a crashed process. The temporary prepared artifact may be gone after cleanup, so its durable digest evidence remains authoritative; if a surviving artifact is present, it must match exactly. Approved worktree paths are still checked by exact existence, mode, and blob bytes.
+Git recovery now compares the ordinary index by exact byte digest, byte size, and format. Recovery samples the ref, ordinary index, prepared artifact, and index lock boundary twice using descriptor-bound, no-follow reads with pre/post `fstat` identity and timestamp checks; if the samples are not coherent it records `unknown` with `recovery_observation_unstable` instead of inferring a result. A lock is accepted only when it is the same operation's demonstrably stale lock left by a crashed process. The temporary prepared artifact may be gone after cleanup, so its durable digest evidence remains authoritative; if a surviving artifact is present, it must match exactly. Approved worktree paths are still checked by exact existence, mode, and blob bytes.
 
-Regression coverage includes prepared/ref/index crash boundaries, approved worktree-byte drift, and a deterministic index interleaving that must remain unknown. No lock is removed and no replay is attempted during read-only recovery.
+Regression coverage includes prepared/ref/index crash boundaries, approved worktree-byte drift, and a deterministic A→B→A index interleaving that must remain unknown. No lock is removed and no replay is attempted during read-only recovery.
 
 ## Plan12/11 production result
 

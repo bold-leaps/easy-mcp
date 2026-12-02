@@ -72,12 +72,14 @@ test('recovery classifies a deterministic index interleaving as unknown', async 
   const indexPath = path.isAbsolute(index) ? index : path.join(root, index);
   const original = fs.readFileSync(indexPath);
   process.env.EASY_MCP_TEST_RECOVERY_INTERLEAVE = indexPath;
+  process.env.EASY_MCP_TEST_RECOVERY_ABA = '1';
   try {
     const reconciled = await call(tools, 'git_commit_status', { operation_id: result.operation_id }, s);
     assert.equal(reconciled.state, 'unknown');
     assert.equal(reconciled.error_code, 'recovery_observation_unstable');
   } finally {
     delete process.env.EASY_MCP_TEST_RECOVERY_INTERLEAVE;
+    delete process.env.EASY_MCP_TEST_RECOVERY_ABA;
     fs.writeFileSync(indexPath, original);
   }
   fs.rmSync(root, { recursive: true, force: true });
