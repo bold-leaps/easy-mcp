@@ -45,7 +45,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p05-queue | engineering complete | Actual popup/Control Center source fixtures cover durable multi-conversation queues, edit/reorder/pause/cancel/batch, revision conflicts and reload. | No real browser submission or live account test. |
 | p05-manual | engineering complete | Actual content adapter fixture verifies visible composer insertion, draft/busy/modal/target safety and input events; Chrome/Firefox builds pass allowlist checks. | Automatic real-browser submission remains intentionally unsupported. |
 | p06-preview | partial | Exact-path Git preview and jail tests. | Plan 10 still flags literal path, hook/config and nested-repository review. |
-| p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths and bounded stable ref/index/artifact reconciliation. External changes during separate observations remain `unknown`; approved worktree verification is retained. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
+| p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths and bounded stable ref/index/artifact reconciliation. Exact index-byte drift that preserves the same derived tree remains `unknown`; the tree-equality fallback is not accepted as proof, and approved worktree verification is retained for no-effect recovery only. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
 | p07-restore | partial | Workspace grant identity, revocation, PID/session/workspace-generation reuse rejection, stale/incomplete inventory, disposable timer/startup/mutation coverage, unavailable-Zellij fail-closed behavior and memory-only authorization separation; targeted recovery/restoration suite plus effective-authorization suite 4/4. | Disposable evidence is complete for the reviewed policy boundary; live restoration is not activated. |
 | p07-ui | partial | TUI restoration and enablement panel tests. | Final integrated UI review and live policy acceptance remain. |
 | p08-preview | engineering complete | TUI Recent Activity argument-preview renderer and formatter; width, grapheme, ANSI/control sanitization, secret-redaction and headless rendering tests. | No live browser claim applies; dashboard reuse is out of scope. |
@@ -101,3 +101,9 @@ instants and removes the approved-worktree verification needed for a safe
 current mainline follow-up retains approved-worktree verification and adds a
 bounded stable-observation requirement; this is evidence toward Plan 06, not
 full acceptance.
+
+The focused regression now mutates only the installed index flags after an
+`index_installed` crash boundary. Git still derives the original prepared tree,
+but the current index digest differs, so reconciliation remains `unknown`.
+This explicitly guards the controller boundary against treating a separately
+observed tree as proof of coherent exact-index recovery.
