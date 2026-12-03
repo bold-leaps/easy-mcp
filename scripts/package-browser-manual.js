@@ -5,7 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
-const APPROVED_SOURCE_SHA = '60643dbd1cf142968c679e7b10ebf6fe4181c3f0';
+const APPROVED_SOURCE_SHA = 'b275ea00015f0406b9c29a789b198c4b60192cbf';
 const BROWSERS = ['chrome', 'firefox'];
 const FILES = ['background.js', 'control-center.html', 'control-center.js', 'core.js', 'icon.png', 'manifest.json', 'popup.html', 'popup.js', 'ui.css'];
 const SECRET_MARKERS = [Buffer.from('BEGIN PRIVATE KEY'), Buffer.from('BEGIN RSA PRIVATE KEY'), Buffer.from('gho_'), Buffer.from('EASY_MCP_TOKEN'), Buffer.from('/root/'), Buffer.from('/home/')];
