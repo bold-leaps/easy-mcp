@@ -38,6 +38,7 @@ const workerAssignments = {
   MAX_RECORDS: 256,
   terminalStates: new Set(['completed', 'failed', 'cancelled']),
   async read() { const value = await browserApi.storage.local.get('easyMcpWorkerAssignments'); return Array.isArray(value.easyMcpWorkerAssignments) ? value.easyMcpWorkerAssignments : []; },
+  async unavailableScopes() { const value = await browserApi.storage.local.get('easyMcpWorkerUnavailableScopes'); return value.easyMcpWorkerUnavailableScopes || {}; },
   async readHealth() { const value = await browserApi.storage.local.get('easyMcpWorkerAssignmentHealth'); return value.easyMcpWorkerAssignmentHealth || { state: 'healthy', capacity: this.MAX_RECORDS }; },
   async write(assignments, health = null) {
     if (assignments.length > this.MAX_RECORDS) {
@@ -55,11 +56,17 @@ const workerAssignments = {
       assignments = [...unresolved, ...terminal.slice(-keepTerminal)];
       health = { state: 'healthy', capacity: this.MAX_RECORDS, retained: assignments.length, unresolved: unresolved.length, gap: false };
     }
+    if (!health) {
+      const priorHealth = await this.readHealth();
+      const unresolved = assignments.filter(item => !this.terminalStates.has(item?.state)).length;
+      if (priorHealth.state === 'capacity_exhausted' && unresolved < this.MAX_RECORDS) health = { state: 'healthy', capacity: this.MAX_RECORDS, retained: assignments.length, unresolved, gap: false };
+    }
     await browserApi.storage.local.set({ easyMcpWorkerAssignments: assignments, ...(health ? { easyMcpWorkerAssignmentHealth: health } : {}) }); return assignments;
   },
-  async merge(assignments) { const current = await this.read(); const merged = new Map(current.filter(item => item?.assignment_key).map(item => [item.assignment_key, item])); for (const item of assignments) { const prior = merged.get(item.assignment_key); if (!prior || item.revision > prior.revision || (item.revision === prior.revision && ['queued', 'acknowledged', 'running', 'completed', 'failed', 'cancelled'].includes(item.state) && prior.state === 'unavailable')) merged.set(item.assignment_key, item); } return this.write([...merged.values()]); },
+  async merge(assignments) { const current = await this.read(); const unavailable = await this.unavailableScopes(); const merged = new Map(current.filter(item => item?.assignment_key).map(item => [item.assignment_key, item])); for (const item of assignments) { const prior = merged.get(item.assignment_key); if (unavailable[item.scope_key] || prior?.state === 'unavailable') continue; if (!prior || item.revision > prior.revision) merged.set(item.assignment_key, item); } return this.write([...merged.values()]); },
   async update(assignmentKey, expectedRevision, updater) { const current = await this.read(); let updated = false; const next = current.map(item => { if (item.assignment_key !== assignmentKey || item.revision !== expectedRevision) return item; updated = true; return updater(item); }); if (!updated) throw new Error('Local worker assignment revision is stale'); return this.write(next); },
-  async markUnavailable(scopeKey) { const current = await this.read(); return this.write(current.map(item => item.scope_key === scopeKey ? { ...item, state: 'unavailable', unavailable_reason: 'worker credential forgotten or revoked' } : item)); }
+  async markUnavailable(scopeKey) { const current = await this.read(); const unavailable = await this.unavailableScopes(); unavailable[scopeKey] = { marked_at: new Date().toISOString(), reason: 'worker credential forgotten or revoked' }; await browserApi.storage.local.set({ easyMcpWorkerUnavailableScopes: unavailable }); return this.write(current.map(item => item.scope_key === scopeKey ? { ...item, state: 'unavailable', unavailable_reason: 'worker credential forgotten or revoked' } : item)); },
+  async clearUnavailable(scopeKey) { const unavailable = await this.unavailableScopes(); delete unavailable[scopeKey]; await browserApi.storage.local.set({ easyMcpWorkerUnavailableScopes: unavailable }); }
 };
 
 function profileForTab(tab) { return tab?.incognito ? 'incognito' : 'normal'; }
@@ -186,6 +193,7 @@ async function configureWorker(message) {
   if (!origin || !core.safeWorkerId || !core.safeWorkerId(message.worker_id) || typeof message.token !== 'string' || !message.token || !core.safeId || !core.safeId(message.server_id) || !core.safeId(message.workspace_id)) throw new Error('Explicit worker scope and credential are required');
   const assignments = await core.fetchWorkerInbox({ origin, token: message.token, serverId: message.server_id, workspaceId: message.workspace_id, workerId: message.worker_id });
   const scopeKey = core.workerScopeKey({ origin, serverId: message.server_id, workspaceId: message.workspace_id, workerId: message.worker_id });
+  await workerAssignments.clearUnavailable(scopeKey);
   await workerCredentialStore.put({ scope_key: scopeKey, worker_id: message.worker_id, origin, token: message.token, server_id: message.server_id, workspace_id: message.workspace_id });
   await workerAssignments.merge(assignments);
   return { configured: true, scope_key: scopeKey, worker_id: message.worker_id, server_id: message.server_id, workspace_id: message.workspace_id, assignments: assignments.length };
@@ -197,7 +205,10 @@ async function updateWorkerAssignment(message) {
     if (assignment.state === 'unavailable') throw new Error('Worker assignment is unavailable after credential revocation or forget');
     if (message.revision !== assignment.revision || message.attempt_id !== assignment.attempt_id || JSON.stringify(message.target) !== JSON.stringify(assignment.target)) throw new Error('Worker assignment revision, attempt, or target is stale');
     const credential = await workerCredentialStore.get(assignment.scope_key); if (!credential || credential.server_id !== assignment.scope.server_id || credential.workspace_id !== assignment.scope.workspace_id || credential.worker_id !== assignment.worker_id) throw new Error('Worker credential scope is unavailable');
-    const result = await core.updateWorkerAssignment({ origin: credential.origin, token: credential.token, serverId: credential.server_id, workspaceId: credential.workspace_id, workerId: credential.worker_id, assignmentId: assignment.assignment_id, revision: message.revision, attemptId: assignment.attempt_id, target: assignment.target, kind: message.type === 'worker_ack' ? 'ack' : 'result', outcome: message.outcome, summary: message.summary, result: message.result });
+    let result;
+    try { result = await core.updateWorkerAssignment({ origin: credential.origin, token: credential.token, serverId: credential.server_id, workspaceId: credential.workspace_id, workerId: credential.worker_id, assignmentId: assignment.assignment_id, revision: message.revision, attemptId: assignment.attempt_id, target: assignment.target, kind: message.type === 'worker_ack' ? 'ack' : 'result', outcome: message.outcome, summary: message.summary, result: message.result }); }
+    catch (error) { if (error?.code === 'AUTHORIZATION_REJECTED') await workerAssignments.markUnavailable(assignment.scope_key); throw error; }
+    if (!result || result.assignment_id !== assignment.assignment_id || result.attempt_id !== assignment.attempt_id || JSON.stringify(result.target) !== JSON.stringify(assignment.target) || !Number.isSafeInteger(result.revision) || typeof result.state !== 'string') throw new Error('Worker update response scope or revision is invalid');
     await workerAssignments.update(assignment.assignment_key, assignment.revision, item => ({ ...item, revision: result.revision, state: result.state, acknowledgement: result.acknowledgement || item.acknowledgement || null, result: result.result || item.result || null }));
     return result;
   });
