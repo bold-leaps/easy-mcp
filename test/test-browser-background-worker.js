@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
+const http = require('node:http');
 const vm = require('node:vm');
 const { spawn } = require('node:child_process');
 
@@ -39,8 +40,8 @@ class FakeIndexedDB {
 function loadBackground({ storage, indexedDB }) {
   const listeners = {};
   const local = {
-    async get(key) { if (key === 'easyMcpWorkerAssignments') return { easyMcpWorkerAssignments: storage.assignments || [] }; if (key === 'easyMcpState') return { easyMcpState: storage.state || {} }; return {}; },
-    async set(value) { if (value.easyMcpWorkerAssignments) storage.assignments = value.easyMcpWorkerAssignments; if (value.easyMcpState) storage.state = value.easyMcpState; }
+    async get(key) { if (key === 'easyMcpWorkerAssignments') return { easyMcpWorkerAssignments: storage.assignments || [] }; if (key === 'easyMcpWorkerAssignmentHealth') return { easyMcpWorkerAssignmentHealth: storage.assignmentHealth || undefined }; if (key === 'easyMcpState') return { easyMcpState: storage.state || {} }; return {}; },
+    async set(value) { if (value.easyMcpWorkerAssignments) storage.assignments = value.easyMcpWorkerAssignments; if (value.easyMcpWorkerAssignmentHealth) storage.assignmentHealth = value.easyMcpWorkerAssignmentHealth; if (value.easyMcpState) storage.state = value.easyMcpState; }
   };
   const api = {
     runtime: { id: 'fixture-extension', getURL: file => `chrome-extension://fixture-extension/${file}`, onMessage: { addListener(fn) { listeners.message = fn; } }, onInstalled: { addListener(fn) { listeners.installed = fn; } }, onStartup: { addListener(fn) { listeners.startup = fn; } } },
@@ -89,6 +90,32 @@ test('service-worker restart recovers an ambiguous manual delivery before exposi
   assert.equal(snapshot.result.history.at(-1).reason, 'restart recovery');
 });
 
+test('worker retention preserves all unresolved assignments and reports a capacity gap', async () => {
+  const browserStorage = { assignments: Array.from({ length: 256 }, (_, index) => ({
+    assignment_key: `scope|binding|conversation|assignment-${index}`,
+    scope_key: 'scope', assignment_id: `assignment-${index}`, state: 'queued', revision: 1,
+    role_intent: 'worker', worker_id: 'worker', attempt_id: `attempt-${index}`,
+    scope: { server_id: 'server', workspace_id: 'workspace' }, target: { binding_id: 'binding', conversation_key: 'normal:https://chatgpt.com:conversation:retention' }
+  })) };
+  const server = http.createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ protocol_version: 1, assignments: [{ protocol_version: 1, kind: 'task_assignment', assignment_id: 'new-assignment', task_id: 'new-task', attempt_id: 'new-attempt', worker_id: 'worker', scope: { server_id: 'server', workspace_id: 'workspace', project_root: '/tmp/project' }, target: { binding_id: 'binding', conversation_key: 'normal:https://chatgpt.com:conversation:retention' }, role_intent: 'worker', revision: 1, state: 'queued', payload: { instruction_ref: 'new-task' } }] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const harness = loadBackground({ storage: browserStorage, indexedDB: new FakeIndexedDB() });
+    const result = await harness.invoke({ type: 'configure_worker', surface: 'control', origin, token: 'worker-token', server_id: 'server', workspace_id: 'workspace', worker_id: 'worker' });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /capacity|reconcile/i);
+    const snapshot = await harness.invoke({ type: 'worker_snapshot', surface: 'control' });
+    assert.equal(snapshot.result.assignments.length, 256);
+    assert.equal(snapshot.result.assignments.filter(item => item.state === 'queued').length, 256);
+    assert.equal(snapshot.result.health.state, 'capacity_exhausted');
+    assert.equal(snapshot.result.health.gap, true);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
 test('background worker scopes isolate identical assignment IDs across servers and quarantine legacy credentials', async () => {
   const projectA = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-worker-scope-a-')); const projectB = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-worker-scope-b-'));
   const storageA = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-worker-scope-storage-a-')); const storageB = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-worker-scope-storage-b-'));
@@ -110,7 +137,9 @@ test('background worker scopes isolate identical assignment IDs across servers a
     const harness = loadBackground({ storage: browserStorage, indexedDB }); const snapshot = await harness.invoke({ type: 'worker_snapshot', surface: 'control' });
     assert.equal(snapshot.result.assignments.length, 2); assert.notEqual(snapshot.result.assignments[0].assignment_key, snapshot.result.assignments[1].assignment_key); assert.notEqual(snapshot.result.assignments[0].scope_key, snapshot.result.assignments[1].scope_key);
     const first = snapshot.result.assignments[0]; const stale = await harness.invoke({ type: 'worker_ack', surface: 'control', assignment_key: first.assignment_key, scope_key: first.scope_key, assignment_id: first.assignment_id, revision: first.revision - 1, attempt_id: first.attempt_id, target: first.target }); assert.equal(stale.ok, false); assert.match(stale.error, /stale|revision/i);
-    const forgotten = await harness.invoke({ type: 'forget_worker', surface: 'control', scope_key: first.scope_key }); assert.equal(forgotten.ok, true); const afterForget = await harness.invoke({ type: 'worker_snapshot', surface: 'control' }); assert.equal(afterForget.result.assignments.find(item => item.assignment_key === first.assignment_key).state, 'unavailable'); assert.equal(afterForget.result.assignments.filter(item => item.state === 'unavailable').length, 1);
+    const polling = harness.alarm({ name: 'easy-mcp-poll' });
+    const forgotten = await harness.invoke({ type: 'forget_worker', surface: 'control', scope_key: first.scope_key });
+    await polling; assert.equal(forgotten.ok, true); const afterForget = await harness.invoke({ type: 'worker_snapshot', surface: 'control' }); assert.equal(afterForget.result.assignments.find(item => item.assignment_key === first.assignment_key).state, 'unavailable'); assert.equal(afterForget.result.assignments.filter(item => item.state === 'unavailable').length, 1);
   } finally { await stop(serverA); await stop(serverB); fs.rmSync(projectA, { recursive: true, force: true }); fs.rmSync(projectB, { recursive: true, force: true }); fs.rmSync(storageA, { recursive: true, force: true }); fs.rmSync(storageB, { recursive: true, force: true }); }
 });
 
@@ -163,7 +192,8 @@ test('actual extension background persists worker credentials and assignments ac
     snapshot = await harness.invoke({ type: 'worker_snapshot', surface: 'control' });
     assert.equal(snapshot.result.assignments.length, 2, 'durable local assignments remain visible after revocation');
     const next = snapshot.result.assignments.find(item => item.assignment_id === 'assignment-background-2');
+    assert.equal(next.state, 'unavailable', 'authoritative revocation must disable local actions');
     const rejected = await harness.invoke({ type: 'worker_ack', surface: 'control', assignment_key: next.assignment_key, scope_key: next.scope_key, assignment_id: 'assignment-background-2', revision: 1, attempt_id: next.attempt_id, target: next.target });
-    assert.equal(rejected.ok, false); assert.match(rejected.error, /401|authorization|transport/i);
+    assert.equal(rejected.ok, false); assert.match(rejected.error, /unavailable|revok/i);
   } finally { await stop(server); fs.rmSync(project, { recursive: true, force: true }); fs.rmSync(storageDir, { recursive: true, force: true }); }
 });
