@@ -91,7 +91,10 @@ process.stdin.on('data', chunk => {
     }
     // Let both real panes finish their initial redraw before the strict idle
     // observation used by production delivery.
-    await new Promise(resolve => setTimeout(resolve, 3500));
+    // Floating-pane creation and the first full-screen redraw can complete at
+    // different times on the installed Zellij. Settle both enrolled panes
+    // before the supervisor takes its strict-idle snapshot.
+    await new Promise(resolve => setTimeout(resolve, 7000));
     const panes = JSON.parse((await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env })).stdout)
       .filter(pane => !pane.is_plugin && !pane.exited && /codex/.test(pane.pane_command || ''));
     assert.equal(panes.length, 2, JSON.stringify(panes));
