@@ -35,8 +35,28 @@ const workerCredentialStore = {
   async remove(scopeKey) { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials_scoped', 'readwrite'); tx.objectStore('worker_credentials_scoped').delete(scopeKey); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); }
 };
 const workerAssignments = {
+  MAX_RECORDS: 256,
+  terminalStates: new Set(['completed', 'failed', 'cancelled']),
   async read() { const value = await browserApi.storage.local.get('easyMcpWorkerAssignments'); return Array.isArray(value.easyMcpWorkerAssignments) ? value.easyMcpWorkerAssignments : []; },
-  async write(assignments) { await browserApi.storage.local.set({ easyMcpWorkerAssignments: assignments.slice(-256) }); return assignments; },
+  async readHealth() { const value = await browserApi.storage.local.get('easyMcpWorkerAssignmentHealth'); return value.easyMcpWorkerAssignmentHealth || { state: 'healthy', capacity: this.MAX_RECORDS }; },
+  async write(assignments, health = null) {
+    if (assignments.length > this.MAX_RECORDS) {
+      const terminal = assignments.filter(item => this.terminalStates.has(item?.state));
+      const unresolved = assignments.filter(item => !this.terminalStates.has(item?.state));
+      if (unresolved.length > this.MAX_RECORDS) {
+        const error = new Error('Worker assignment retention capacity is full; reconcile or archive terminal assignments before accepting more work');
+        error.code = 'WORKER_ASSIGNMENT_CAPACITY_EXHAUSTED';
+        await browserApi.storage.local.set({ easyMcpWorkerAssignmentHealth: { state: 'capacity_exhausted', capacity: this.MAX_RECORDS, retained: assignments.length, unresolved: unresolved.length, gap: true, reason: error.message } });
+        throw error;
+      }
+      // Only terminal history is evictable. Unresolved records, including
+      // unavailable records retained for revocation/reconciliation, survive.
+      const keepTerminal = this.MAX_RECORDS - unresolved.length;
+      assignments = [...unresolved, ...terminal.slice(-keepTerminal)];
+      health = { state: 'healthy', capacity: this.MAX_RECORDS, retained: assignments.length, unresolved: unresolved.length, gap: false };
+    }
+    await browserApi.storage.local.set({ easyMcpWorkerAssignments: assignments, ...(health ? { easyMcpWorkerAssignmentHealth: health } : {}) }); return assignments;
+  },
   async merge(assignments) { const current = await this.read(); const merged = new Map(current.filter(item => item?.assignment_key).map(item => [item.assignment_key, item])); for (const item of assignments) { const prior = merged.get(item.assignment_key); if (!prior || item.revision > prior.revision || (item.revision === prior.revision && ['queued', 'acknowledged', 'running', 'completed', 'failed', 'cancelled'].includes(item.state) && prior.state === 'unavailable')) merged.set(item.assignment_key, item); } return this.write([...merged.values()]); },
   async update(assignmentKey, expectedRevision, updater) { const current = await this.read(); let updated = false; const next = current.map(item => { if (item.assignment_key !== assignmentKey || item.revision !== expectedRevision) return item; updated = true; return updater(item); }); if (!updated) throw new Error('Local worker assignment revision is stale'); return this.write(next); },
   async markUnavailable(scopeKey) { const current = await this.read(); return this.write(current.map(item => item.scope_key === scopeKey ? { ...item, state: 'unavailable', unavailable_reason: 'worker credential forgotten or revoked' } : item)); }
@@ -141,8 +161,8 @@ async function handleMessage(message, sender) {
   if (message.type === 'verify_source_target') { if (page !== 'control') throw new Error('Target verification is control-center only'); if (!Number.isInteger(message.source_tab_id) || typeof message.source_conversation_key !== 'string') throw new Error('A verified ChatGPT tab is required'); const source = await activeTab(message.source_tab_id); if (source.conversationKey !== message.source_conversation_key) throw new Error('Selected ChatGPT tab changed; choose it again'); return verifiedTarget(source); }
   if (message.type === 'list_source_targets') { if (page !== 'control') throw new Error('Target selection is control-center only'); const tabs = await browserApi.tabs.query({}); return tabs.filter(tab => tab?.active && conversationForTab(tab)).map(tab => verifiedTarget({ tab, ...conversationForTab(tab) })); }
   if (message.type === 'control_snapshot') { if (page !== 'control') throw new Error('Global snapshot is control-center only'); return { ...(await coordinator.snapshot()), pending_source_target: await readPendingControlTarget(sender.tab?.id) }; }
-  if (message.type === 'worker_snapshot') { if (page !== 'control') throw new Error('Worker snapshot is control-center only'); return { assignments: await workerAssignments.read() }; }
-  if (message.type === 'configure_worker') { if (page !== 'control') throw new Error('Worker configuration is control-center only'); return configureWorker(message); }
+  if (message.type === 'worker_snapshot') { if (page !== 'control') throw new Error('Worker snapshot is control-center only'); return { assignments: await workerAssignments.read(), health: await workerAssignments.readHealth() }; }
+  if (message.type === 'configure_worker') { if (page !== 'control') throw new Error('Worker configuration is control-center only'); return serializeBindingWork(() => configureWorker(message)); }
   if (message.type === 'worker_ack' || message.type === 'worker_result') { if (page !== 'control') throw new Error('Worker updates are control-center only'); return updateWorkerAssignment(message); }
   if (message.type === 'forget_worker') { if (page !== 'control') throw new Error('Worker credential management is control-center only'); return forgetWorker(message); }
   if (message.type === 'acknowledge_source_target') { if (page !== 'control') throw new Error('Target acknowledgement is control-center only'); await clearPendingControlTarget(sender.tab?.id, message.generation); return { acknowledged: true, generation: message.generation || null }; }
@@ -190,12 +210,20 @@ let workerPollFlight = null;
 async function pollWorkerAssignments() {
   await ensureRecovered();
   if (workerPollFlight) return workerPollFlight;
-  workerPollFlight = workerCredentialStore.all().then(async records => {
+  workerPollFlight = serializeBindingWork(async () => {
+    const records = await workerCredentialStore.all();
     for (const credential of records) {
       try {
         const assignments = await core.fetchWorkerInbox({ origin: credential.origin, token: credential.token, serverId: credential.server_id, workspaceId: credential.workspace_id, workerId: credential.worker_id });
         await workerAssignments.merge(assignments);
-      } catch { /* The assignment remains durable locally; the next poll retries. */ }
+      } catch (error) {
+        // An authoritative authorization rejection is not a transient outage.
+        // Keep the durable records visible, but do not offer worker mutations.
+        if (error?.code === 'AUTHORIZATION_REJECTED') {
+          await workerAssignments.markUnavailable(credential.scope_key);
+        }
+        // Transport failures leave the last durable state available for reconciliation.
+      }
     }
     return workerAssignments.read();
   }).finally(() => { workerPollFlight = null; });
