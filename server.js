@@ -372,6 +372,8 @@ const server = http.createServer(async (req, res) => {
         const body = JSON.parse(await readBody(req) || '{}');
         const freshPrincipal = browserWorker.authenticate(browserToken, state, { projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace() });
         if (!freshPrincipal) return sendJson(res, 401, { error: 'browser_worker_unauthorized' });
+        const expectedScope = freshPrincipal.scope;
+        if (!body.scope || body.scope.server_id !== expectedScope.server_id || body.scope.workspace_id !== expectedScope.workspace_id || body.scope.worker_id !== freshPrincipal.worker_id) return sendJson(res, 400, { error: 'browser_worker_scope_mismatch' });
         const result = browserWorker.update({ principal: freshPrincipal, state, projectRoot: state.projectRoot, workspaceId: currentBrowserWorkerWorkspace(), token: browserToken, assignmentId: body.assignment_id, revision: body.revision, attemptId: body.attempt_id, target: body.target, kind: url.pathname.endsWith('/ack') ? 'ack' : 'result', outcome: body.outcome, summary: body.summary, result: body.result });
         return sendJson(res, 200, { success: true, ...result });
       } catch (error) { return sendJson(res, 400, { error: error.message }); }

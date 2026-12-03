@@ -19,8 +19,8 @@ test('browser worker client validates scoped assignments and keeps worker transp
   assert.equal(assignments[0].role_intent, 'worker');
   assert.equal(assignments[0].scope.workspace_id, 'workspace-1');
   const target = { binding_id: 'binding-1', conversation_key: 'normal:https://chatgpt.com:conversation:abc' };
-  await core.updateWorkerAssignment({ origin: 'https://mcp.example', token: 'worker-secret', assignmentId: 'assignment-1', attemptId: 'attempt-1', target, revision: 1, kind: 'ack', fetchImpl });
-  await core.updateWorkerAssignment({ origin: 'https://mcp.example', token: 'worker-secret', assignmentId: 'assignment-1', attemptId: 'attempt-1', target, revision: 2, kind: 'result', outcome: 'completed', summary: 'done', fetchImpl });
+  await core.updateWorkerAssignment({ origin: 'https://mcp.example', token: 'worker-secret', serverId: 'server-1', workspaceId: 'workspace-1', workerId: 'worker-1', assignmentId: 'assignment-1', attemptId: 'attempt-1', target, revision: 1, kind: 'ack', fetchImpl });
+  await core.updateWorkerAssignment({ origin: 'https://mcp.example', token: 'worker-secret', serverId: 'server-1', workspaceId: 'workspace-1', workerId: 'worker-1', assignmentId: 'assignment-1', attemptId: 'attempt-1', target, revision: 2, kind: 'result', outcome: 'completed', summary: 'done', fetchImpl });
   assert.equal(calls[1].options.headers.Authorization, 'Bearer worker-secret');
   assert.equal(JSON.parse(calls[2].options.body).outcome, 'completed');
   await assert.rejects(() => core.fetchWorkerInbox({ origin: 'https://mcp.example', token: 'worker-secret', serverId: 'server-2', workspaceId: 'workspace-1', workerId: 'worker-1', fetchImpl }), /schema rejected/);
