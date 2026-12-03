@@ -6,6 +6,6 @@ The production supervisor task registry now verifies the exact objective payload
 
 The disposable production-adapter test creates a real supervisor assignment, writes a terminal result for the exact task ID, records an independent criteria-bound review, constructs a replacement adapter, and verifies durable result/review reconstruction without replay. Existing replacement tests cover malformed results, uncertain/lost transport, receiver fencing, fresh readiness, target replacement, dependency blocking, and independent work.
 
-Validation: the focused supervisor/server/task-authority suite passed 57 tests sequentially. The full sequential regression suite passed 374 tests.
+Validation: the focused supervisor/server/task-authority suite passed 21 tests in the current integrated selection. The full sequential regression suite passed 375 tests.
 
 Remaining blockers are unchanged: no live activation or multi-supervisor deployment was authorized, and an external supervisor must perform live acceptance. Uncertain transport remains reconciliation-only and is never automatically replayed.
