@@ -15,8 +15,10 @@ function waitForFile(file, predicate = () => true, timeout = 3000) {
   return new Promise((resolve, reject) => {
     const poll = () => {
       if (fs.existsSync(file)) {
-        const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-        if (predicate(value)) return resolve(value);
+        try {
+          const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+          if (predicate(value)) return resolve(value);
+        } catch {}
       }
       if (Date.now() - started > timeout) return reject(new Error('fixture receipt timeout'));
       setTimeout(poll, 10);
