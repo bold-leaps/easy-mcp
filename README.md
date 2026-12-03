@@ -146,6 +146,8 @@ Provisioning and manual-scope instructions are in
 The first-install operational checklist is in
 [`integrations/browser/docs/browser-operational-acceptance.md`](integrations/browser/docs/browser-operational-acceptance.md).
 
+For independent review in a parent project containing multiple repositories, use `git_diff` with `repository: "repo-name"` and optionally `path: "src/file.js"` (relative to that repository). The default is the selected project's exact repository root. This is an unstaged, literal-path diff; it does not include untracked files or inspect submodule worktrees. It refuses out-of-jail Git metadata and repositories with configured filters rather than executing them. As with other local Git reads, the path jail is not an OS sandbox or a guarantee against concurrent external configuration changes. Git mutation permission is unchanged.
+
 MCP clients that support dynamic catalogs receive `notifications/tools/list_changed` on the legacy SSE stream when human settings change. Streamable HTTP sessions do not have a server-push channel here, so clients must refresh `tools/list` after a settings response, reconnect, or a disabled-tool error. `initialize.serverInfo.catalog_revision`, `tools/list._meta.easy_mcp_catalog_revision`, and `get_capabilities.catalog_revision` identify the catalog/schema revision; these do not invalidate a connector's cached catalog by themselves. Read-only mode blocks file writes, shell commands, job starts/stops, deletes, and agent task delivery; the folder jail is path enforcement rather than an OS sandbox, and shell/agents retain the server user's permissions.
 
 ### Structured agent tasks
