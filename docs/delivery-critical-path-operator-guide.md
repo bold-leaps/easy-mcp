@@ -132,6 +132,13 @@ healthy eligible count. Seven-pane startup is bounded by the installed
 Zellij capability; a timeout is reported as blocked with the achieved count,
 never as a pass. Never add `allow_unknown_readiness` to the strict command.
 
+Browser source distributions were rebuilt with `node integrations/browser/build.js`.
+The manual ZIP packager intentionally refused the current tree because its
+hard-coded approved source SHA is `ea6dac84b493d5bce6118afa0edd4a2e6bb8cdbf`
+while the checked-in browser distribution has since advanced; this is a
+release-approval boundary, not a reason to bypass the allowlist. No ZIP release
+artifact is claimed from this candidate.
+
 ## Finite criterion matrix
 
 | Criterion | Evidence/status | Supported scope or blocker |

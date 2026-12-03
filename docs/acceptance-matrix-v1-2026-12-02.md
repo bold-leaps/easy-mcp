@@ -110,10 +110,26 @@ payload digest, worker and pane identity, and independently counts Enter.
 
 | Deliverable | Current disposition | Evidence and boundary |
 | --- | --- | --- |
-| L-F1 strict transport | 1/2/4-pane calibration passed; 7-pane setup blocked by installed Zellij startup timeout | `scripts/plan14-production-volume.js`, `fixtures/plan14-codex-worker.js`, `test/test-plan14-production-volume.js`; final 1000-attempt result files are recorded after bounded jobs complete. No paid calls or live panes. |
+| L-F1 strict transport | 1/2/4-pane calibration passed; all 1000-attempt profiles were blocked by disposable-session/action failures before completion | `scripts/plan14-production-volume.js`, `fixtures/plan14-codex-worker.js`, `test/test-plan14-production-volume.js`; no 1000-attempt pass is claimed. No paid calls or live panes. |
 | L-F2 enrollment/retention | supported for verified pane/process/session identity and durable uncertain delivery references | Existing association, replacement/revocation and instruction-retention tests; arbitrary panes without verified binding remain unavailable. |
 | L-F3 operator/restoration/manual browser | supported as default-off advisory/manual workflow | Operator guide, restoration/TUI/server role surfaces, deterministic DOM/VM and disposable HTTP/browser-worker lifecycle. Live ChatGPT submission and native goal/compact controls remain unsupported/live-only. |
 | L-F4 artifacts/guide | built locally; release packaging remains source-SHA gated | `node integrations/browser/build.js` rebuilt Chrome/Firefox distributions; manual package creation requires the approved source tree SHA and is not a live release. |
+
+### Plan14 bounded execution record
+
+| Profile | Result | Evidence |
+| --- | --- | --- |
+| strict, 1 pane, 10 eligible | **10/10 passed** | exact receipts, 10 pasted, 10 independently counted Enters, 10 reads; p50/p95/p99/max 484/551/551/551 ms; zero safety negatives. |
+| strict, 2 panes, 10 eligible | **10/10 passed** | exact per-pane receipts and independent Enters; p50/p95/p99/max 1444/2315/2315/2315 ms; zero safety negatives. |
+| strict, 4 panes, 10 eligible | **10/10 passed** | exact per-pane receipts and independent Enters; p50/p95/p99/max 2630/3188/3188/3188 ms; zero safety negatives. |
+| strict, 7 panes, 10 eligible | **blocked before workload** | installed Zellij 0.44.1 did not publish all seven disposable panes before the bounded setup timeout; no attempts were counted. |
+| strict, 1 pane, 1000 eligible | **blocked at 300/1000** | the disposable Zellij session disappeared while the worker process remained alive; the bounded job was terminated and no 1000-attempt claim is made. |
+| strict, 2 panes, 1000 eligible | **blocked before first counted attempt** | the two-pane job reached a Zellij action/list-panes failure before progress was published; it was terminated with no claim. |
+| strict, 4 panes, 1000 eligible | **blocked before workload** | the installed Zellij server reported `There is no active session` during disposable setup; it was terminated with no claim. |
+
+The 1000-attempt interruption is a harness/session-lifetime blocker, not a
+transport success. The release remains limited to the exact completed
+calibration evidence until the 1000-pane jobs finish without session loss.
 | p13-envelope | engineering complete | Browser worker scoped envelopes and immutable assignment fields; actual source/UI and disposable server harness in the Plan 05/13 evidence checkpoint. | No arbitrary browser text injection; manual composer boundary remains. |
 | p13-lifecycle | engineering complete | Worker-role MCP `fetch`, `ack`, `result`, fresh auth, role-filtered catalog, actual background-service-worker VM harness with fake IndexedDB persistence, restart/reload and revocation; disposable production/server lifecycle evidence. Service-worker startup now reconciles persisted active/prepared manual leases to paused `uncertain` before snapshots or polling, with no silent replay. Supervisor assignment, wakeup, review, and continuation are exercised through the real MCP tools in the production fixture. | No live browser worker activation. |
 | p13-wakeup | engineering complete | Durable wakeups, high-water/replay-gap handling, typed result references, cross-conversation denial, uncertain delivery, restart/reload, independent review and supervisor continuation; actual background-service-worker and disposable HTTP/production fixtures. | Live tunnel/account, real progress attribution and external supervisor acceptance remain. |
