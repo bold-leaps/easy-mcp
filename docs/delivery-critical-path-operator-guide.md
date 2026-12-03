@@ -62,4 +62,31 @@ controller remains the safe fallback for ordinary read-only observation.
   candidate.
 - A retained unresolved instruction eventually receives an explicit durable
   expiry tombstone before its file is reclaimed; it is never blindly resent.
+- The sequential suite's headless TUI lane is currently unavailable in the
+  installed environment because `@xterm/headless` is not present
+  (`MODULE_NOT_FOUND` from `test/test-tui-headless.js`). No installation or
+  live configuration change was performed; the remaining TUI/browser lanes
+  pass, and this dependency must be supplied before claiming headless-TUI
+  coverage.
+
+## Acceptance commands
+
+The focused integrated lanes are:
+
+```sh
+node --test --test-concurrency=1 test/test-zellij.js \
+  test/test-zellij-process-association.js \
+  test/test-supervisor-task-registry.js \
+  test/test-supervisor-runtime-control.js \
+  test/test-supervisor-runtime-production.js \
+  test/test-supervisor-reconciliation.js \
+  test/test-supervisor-server-adapter.js test/test-git-commit.js
+EASY_MCP_RUN_ZELLIJ_ACCEPTANCE=1 node --test --test-concurrency=1 \
+  test/test-supervisor-runtime-zellij.js
+```
+
+The second command uses a private disposable Zellij session, two real PTY
+workers, artifact-before-result publication, independent review, dependent
+continuation, process death/replacement, no-replay, and a separate operator
+stop. It does not modify the user's existing session.
 
