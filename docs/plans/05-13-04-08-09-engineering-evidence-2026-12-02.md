@@ -58,6 +58,13 @@ proves the model-facing supervisor route rather than only testing the
 administrative HTTP handlers; it remains disposable evidence and does not
 authorize live browser activation.
 
+The actual background service-worker harness also covers restart reconciliation:
+when a worker restarts with an active or prepared manual-delivery lease, startup
+recovery runs before control snapshots or polling, marks the affected queue item
+paused and `uncertain`, records the recovery evidence, and removes the lease.
+This preserves the manual review boundary and prevents silent replay. The
+regression is deterministic and does not submit browser text.
+
 Git operation reconciliation now performs a bounded repeated observation of
 the branch ref, ordinary index, and durable prepared-index artifact. If those
 surfaces do not remain stable across the observation window, reconciliation
@@ -65,3 +72,16 @@ stays `unknown` with `reconciliation_observation_unstable`; it never upgrades
 separately timed reads into an atomic-observation claim. Approved worktree
 verification remains required for a `not_applied` result. This narrows the
 Plan 06 ambiguity but does not close its full crash/external-writer acceptance.
+
+## Follow-up validation — native/restoration boundaries and exact-index guard
+
+On the current mainline source, the disposable native/restoration suite passed
+21/21: native pairing and telemetry HTTP scope/epoch/replay/revocation,
+workspace-generation rejection across A→B→A changes, live binding replacement,
+restart re-pairing, stable remembered-workspace generations, and durable
+restoration persistence. The PiG outbox fixture independently passed 17/17.
+
+The Git crash fixture also mutates installed index flags after the
+`index_installed` boundary while preserving the same `write-tree` result. The
+reconciler returns `unknown` because the exact prepared index digest no longer
+matches. This is a conservative Plan 06 guard, not Plan 06 acceptance.

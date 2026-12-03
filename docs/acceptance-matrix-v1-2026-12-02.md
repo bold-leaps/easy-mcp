@@ -21,7 +21,7 @@ unrelated untracked checkpoint files were not included.
 | Antigravity observation and delivery | `node --test test/test-agent-observation.js test/test-zellij.js` | 52/52 passed; hint-free draft footer, current-composer matching, mixed permission-banner negatives and mock paste-to-Enter footer transition. |
 | Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 15/15 passed in the current working tree; canonical generation, active-worker exclusion, priority allocation, stable append/prepare generation and one actual disposable dispatch are included. |
 | Supervisor service/registry focused suite | `node --test test/test-supervisor-service.js test/test-supervisor-task-registry.js` | 15/15 passed in the current working tree; provenance-before-projection, mutation-time provenance revalidation and target-binding rejection are included. |
-| Integrated suite | `NODE_PATH=/root/repos/ai/review-liv-delivery-inventory/node_modules node --test --test-concurrency=1` | 372/372 passed on the isolated review worktree without installing dependencies; one expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. Sequential execution is required because process-global TUI fixtures can interfere under parallel test workers. |
+| Integrated suite | `NODE_PATH=/root/repos/ai/review-liv-delivery-inventory/node_modules node --test --test-concurrency=1` | 374/374 passed on the isolated review worktree without installing dependencies; one expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. Sequential execution is required because process-global TUI fixtures can interfere under parallel test workers. |
 | Package wrapper | `npm test` | Not runnable here: `npm` is unavailable; equivalent Node test command was used. |
 
 ## Requirement-by-requirement evidence
@@ -45,7 +45,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p05-queue | engineering complete | Actual popup/Control Center source fixtures cover durable multi-conversation queues, edit/reorder/pause/cancel/batch, revision conflicts and reload. | No real browser submission or live account test. |
 | p05-manual | engineering complete | Actual content adapter fixture verifies visible composer insertion, draft/busy/modal/target safety and input events; Chrome/Firefox builds pass allowlist checks. | Automatic real-browser submission remains intentionally unsupported. |
 | p06-preview | partial | Exact-path Git preview and jail tests. | Plan 10 still flags literal path, hook/config and nested-repository review. |
-| p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths and bounded stable ref/index/artifact reconciliation. External changes during separate observations remain `unknown`; approved worktree verification is retained. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
+| p06-transaction | blocked | Safe commit capability remains gated; transaction tests cover refusal paths and bounded stable ref/index/artifact reconciliation. Exact index-byte drift that preserves the same derived tree remains `unknown`; the tree-equality fallback is not accepted as proof, and approved worktree verification is retained for no-effect recovery only. | Exact approved bytes/tree, index reconciliation, crash and external-writer acceptance remain open. |
 | p07-restore | partial | Workspace grant identity, revocation, PID/session/workspace-generation reuse rejection, stale/incomplete inventory, disposable timer/startup/mutation coverage, unavailable-Zellij fail-closed behavior and memory-only authorization separation; targeted recovery/restoration suite plus effective-authorization suite 4/4. | Disposable evidence is complete for the reviewed policy boundary; live restoration is not activated. |
 | p07-ui | partial | TUI restoration and enablement panel tests. | Final integrated UI review and live policy acceptance remain. |
 | p08-preview | engineering complete | TUI Recent Activity argument-preview renderer and formatter; width, grapheme, ANSI/control sanitization, secret-redaction and headless rendering tests. | No live browser claim applies; dashboard reuse is out of scope. |
@@ -58,9 +58,9 @@ Plan 10 still requires a correction or authorized live evidence.
 | p12-cycle | partial | Default-off supervisor cycle, canonical generation, active-worker exclusion, priority allocation, stable reservation and disposable actual dispatch tests; `516ebde` prevents prior binding occupancy bypass. | Dispatch remains gated and no live cycle is authorized. |
 | p12-resume | partial | Durable uncertain/review/continuation paths and receipt provenance checks. | Restart/live supervisor replacement acceptance remains. |
 | p13-envelope | engineering complete | Browser worker scoped envelopes and immutable assignment fields; actual source/UI and disposable server harness in the Plan 05/13 evidence checkpoint. | No arbitrary browser text injection; manual composer boundary remains. |
-| p13-lifecycle | engineering complete | Worker-role MCP `fetch`, `ack`, `result`, fresh auth, role-filtered catalog, actual background-service-worker VM harness with fake IndexedDB persistence, restart/reload and revocation; disposable production/server lifecycle evidence. Supervisor assignment, wakeup, review, and continuation are exercised through the real MCP tools in the production fixture. | No live browser worker activation. |
+| p13-lifecycle | engineering complete | Worker-role MCP `fetch`, `ack`, `result`, fresh auth, role-filtered catalog, actual background-service-worker VM harness with fake IndexedDB persistence, restart/reload and revocation; disposable production/server lifecycle evidence. Service-worker startup now reconciles persisted active/prepared manual leases to paused `uncertain` before snapshots or polling, with no silent replay. Supervisor assignment, wakeup, review, and continuation are exercised through the real MCP tools in the production fixture. | No live browser worker activation. |
 | p13-wakeup | engineering complete | Durable wakeups, high-water/replay-gap handling, typed result references, cross-conversation denial, uncertain delivery, restart/reload, independent review and supervisor continuation; actual background-service-worker and disposable HTTP/production fixtures. | Live tunnel/account, real progress attribution and external supervisor acceptance remain. |
-| p-release-evidence | blocked | Focused evidence above and final sequential integrated suite: 372/372 passed on the isolated review worktree. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
+| p-release-evidence | blocked | Focused evidence above and final sequential integrated suite: 374/374 passed on the isolated review worktree. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
 
 ## Selective Ken integration review
 
@@ -101,3 +101,9 @@ instants and removes the approved-worktree verification needed for a safe
 current mainline follow-up retains approved-worktree verification and adds a
 bounded stable-observation requirement; this is evidence toward Plan 06, not
 full acceptance.
+
+The focused regression now mutates only the installed index flags after an
+`index_installed` crash boundary. Git still derives the original prepared tree,
+but the current index digest differs, so reconciliation remains `unknown`.
+This explicitly guards the controller boundary against treating a separately
+observed tree as proof of coherent exact-index recovery.

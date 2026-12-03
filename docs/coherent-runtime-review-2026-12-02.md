@@ -1,6 +1,6 @@
 # Coherent runtime review
 
-This isolated review candidate is based on `a25eb4b` and does not modify the frozen Liv integration candidate at `72f9567`. It remains unmerged for supervisor review.
+This isolated review candidate was reconciled with `main` at `e8bf0aa` and preserves frozen Liv-review commit `4e619e1`. It remains isolated for supervisor review.
 
 ## Plan06 recovery result
 
@@ -15,7 +15,7 @@ The production server-adapter replacement test exercises durable reconstruction 
 ## Validation
 
 - Git recovery and supervisor production suites: 64 tests passed sequentially in the combined run.
-- Full sequential regression suite: 373 tests passed sequentially.
+- Full sequential regression suite: 374 tests passed sequentially.
 - No live agents, credentials, Easy MCP processes, remote branches, or Liv worktrees were changed.
 
 ## Remaining limitations
