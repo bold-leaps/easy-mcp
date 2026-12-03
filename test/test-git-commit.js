@@ -225,6 +225,26 @@ test('prepared crash becomes unresolved when approved worktree bytes are changed
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('tampered approved artifact is refused before ref mutation', async () => {
+  const root = repo();
+  fs.writeFileSync(path.join(root, 'tracked.txt'), 'approved bytes\n');
+  const s = state(root); const tools = toolsFor(s);
+  const preview = await call(tools, 'git_commit_preview', {
+    repository: '.', paths: ['tracked.txt'], message: 'artifact binding'
+  }, s);
+  const recordsPath = path.join(storage, 'git-commit', 'records.json');
+  const records = JSON.parse(fs.readFileSync(recordsPath, 'utf8'));
+  const saved = records.find(item => item.id === preview.preview_id);
+  const artifact = path.join(saved.artifact_dir, saved.paths[0].artifact_name);
+  fs.writeFileSync(artifact, 'tampered bytes\n');
+  const result = await call(tools, 'git_commit', {
+    preview_id: preview.preview_id, correlation_key: 'artifact-binding-1'
+  }, s);
+  assert.equal(result.error_code, 'approved_artifact_unreadable');
+  assert.equal(git(root, ['rev-parse', 'HEAD']), preview.head);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('successful operation replays by scope after its preview expires', async () => {
   const root = repo();
   fs.writeFileSync(path.join(root, 'tracked.txt'), 'expiry-replay\n');
