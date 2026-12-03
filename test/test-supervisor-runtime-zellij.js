@@ -71,6 +71,7 @@ process.stdin.on('data', chunk => {
 `, { mode: 0o755 });
   const env = { ...process.env, EASY_MCP_AGENT_STORAGE_DIR: storage, EASY_MCP_PROJECT: project };
   const children = [];
+  const supervisors = [];
   try {
     await run('zellij', ['attach', '--create-background', session], { env });
     // Keep the disposable workers out of the session's initial shell pane;
@@ -101,6 +102,7 @@ process.stdin.on('data', chunk => {
     assert.ok(agents.every(agent => probeController.authorizationTarget(agent, agents).continuity.process_lifetime), JSON.stringify(agents.map(agent => probeController.authorizationTarget(agent, agents))));
     await run(process.execPath, ['supervisor.js', 'init', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--manifest', manifest], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 1024 * 1024 });
     const first = spawn(process.execPath, ['supervisor.js', 'start', '--dispatch', '--interval-ms', '500', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents.join(',')], { cwd: process.cwd(), env: runtimeEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    supervisors.push(first);
     let firstOutput = ''; let firstError = ''; first.stdout.on('data', chunk => { firstOutput += chunk; }); first.stderr.on('data', chunk => { firstError += chunk; });
     try { await waitFor(() => firstOutput.includes('"state": "running"'), 20000, 'runtime start'); }
     catch (error) {
@@ -171,6 +173,7 @@ process.stdin.on('data', chunk => {
     // A distinct operator process fences a fresh long-running supervisor; its
     // next production tick tears down the timer and lets the process exit.
     const keeper = spawn(process.execPath, ['supervisor.js', 'start', '--dispatch', '--interval-ms', '500', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[0]], { cwd: process.cwd(), env: runtimeEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    supervisors.push(keeper);
     let keeperOutput = ''; keeper.stdout.on('data', chunk => { keeperOutput += chunk; });
     await waitFor(() => keeperOutput.includes('"state": "running"'), 20000, 'stop-test runtime start');
     const stop = await run(process.execPath, ['supervisor.js', 'stop', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime'], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 1024 * 1024 });
@@ -187,6 +190,11 @@ process.stdin.on('data', chunk => {
     assert.equal(gitResult.committed.state, 'committed');
     assert.equal((await run('git', ['-C', project, 'show', '--format=%s', '--no-patch', 'HEAD'], { env })).stdout.trim(), 'disposable reviewed authority');
   } finally {
+    const supervisorExits = supervisors.map(child => {
+      if (child.exitCode != null || child.signalCode != null) return Promise.resolve();
+      return new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM'); });
+    });
+    await Promise.all(supervisorExits);
     const exits = children.map(child => {
       if (child.exitCode != null || child.signalCode != null) return Promise.resolve();
       return new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM'); });

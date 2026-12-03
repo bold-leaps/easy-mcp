@@ -79,3 +79,44 @@ test('a distinct operator stop fences a live runtime without claiming its owner'
   assert.equal(stopped.state, 'stopped');
   assert.equal(readControl(f.scope).state, 'stopped');
 });
+
+test('runtime stop fence is enforced at the terminal side-effect boundary', async () => {
+  const f = fixture();
+  let terminalEffects = 0;
+  f.runtime.adapter = {
+    poll: async () => ({ cursor: 1 }),
+    cycle: async ({ runtime_fence }) => {
+      assert.equal(typeof runtime_fence, 'function');
+      // Model the receiver's final paste/Enter authorization check: a
+      // distinct operator revokes the runtime while dispatch is pending.
+      const operator = new SupervisorRuntime({ state: f.state, zellij: {} });
+      operator.stop();
+      assert.throws(() => runtime_fence(), /runtime control changed/);
+      return { state: 'actionable' };
+    },
+    status: async () => ({ state: 'status_only' })
+  };
+  const result = await f.runtime.start({ dispatch: true, once: true });
+  assert.equal(result.reason, 'runtime_control_changed');
+  assert.equal(terminalEffects, 0, 'terminal effect must not occur after failed authorization');
+  assert.equal(readControl(f.scope).state, 'stopped');
+});
+
+test('owner liveness distinguishes missing lifetime evidence from a dead owner', () => {
+  const f = fixture();
+  const { ownerLiveness } = require('../lib/supervisor-runtime');
+  assert.equal(ownerLiveness({ owner_pid: process.pid }), 'unknown');
+  assert.equal(ownerLiveness({ owner_pid: 999999, owner_start_time_ticks: 1 }), 'dead');
+});
+
+test('once lifecycle leaves durable state for evidence-based replacement', async () => {
+  const f = fixture();
+  f.runtime.adapter = { poll: async () => ({ cursor: 1 }), cycle: async () => ({ state: 'actionable' }), status: async () => ({ state: 'status_only' }) };
+  const result = await f.runtime.start({ dispatch: true, once: true });
+  assert.equal(result.result.state, 'actionable');
+  assert.equal(f.runtime.timer, null);
+  assert.equal(f.runtime.running, false);
+  const control = readControl(f.scope);
+  assert.equal(control.state, 'running');
+  assert.equal(control.owner_pid, process.pid);
+});

@@ -90,3 +90,15 @@ workers, artifact-before-result publication, independent review, dependent
 continuation, process death/replacement, no-replay, and a separate operator
 stop. It does not modify the user's existing session.
 
+## Finite criterion matrix
+
+| Criterion | Evidence/status | Supported scope or blocker |
+| --- | --- | --- |
+| Start, recurring cycles, once, stop, dead-owner takeover | `test/test-supervisor-runtime-control.js`, production and installed-Zellij acceptance | Supported with durable control revision and PID/start-time fencing |
+| Stop/revocation during pending paste/Enter | runtime fence is passed through reconciliation to the delivery authorization callback and checked before terminal effects | Supported; late effects are refused and the cycle is not published over the stop fence |
+| Authenticated worker own-task reporting | `test/test-agent-coordination.js`, task-authority and MCP role tests | Agent credentials report only their bound task/project/instance; supervisor verification remains separate |
+| Safe Git preview/commit and recovery | `test/test-git-commit.js`, disposable wire path in installed-Zellij acceptance | Supported only after exact approved-byte and transaction-recovery checks |
+| Installed Zellij 0.44 pane binding | installed-Zellij acceptance and pane-scoped process-environment tests | Supported for explicitly enrolled panes; arbitrary ambiguous existing panes remain unavailable |
+| Headless TUI | sequential suite reports `MODULE_NOT_FOUND: @xterm/headless` | Dependency unavailable in this environment; no install performed |
+| Live activation, client installation, push, restart, permission changes | intentionally not performed | Requires separate human approval and is outside this candidate |
+
