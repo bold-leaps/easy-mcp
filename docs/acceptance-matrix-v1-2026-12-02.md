@@ -2,7 +2,7 @@
 
 This is an evidence ledger, not an acceptance claim. Source review and
 disposable fixtures do not authorize live activation. The matrix was refreshed
-from `main` at `a25eb4b` after the reviewed Antigravity, paste-delivery,
+from `main` at `118cbea` after the reviewed Antigravity, paste-delivery,
 supervisor-recovery, and typed browser-wakeup hardening;
 unrelated untracked checkpoint files were not included.
 
@@ -19,9 +19,9 @@ unrelated untracked checkpoint files were not included.
 | Effective authorization regression | `NODE_PATH=/root/repos/ai/review-liv-delivery-inventory/node_modules node --test --test-concurrency=1 test/test-effective-authorization.js test/test-restoration-lifecycle.js` | 4/4 passed; disposable startup, settings mutation, real reconciliation timer, memory-only preservation, external non-opt-in, revocation dominance, unavailable Zellij, incomplete inventory and A-B-A workspace lifecycle. |
 | PiG native outbox | `python3 -m unittest discover -s integrations/pig-native-telemetry -p 'test_*.py'` | 17/17 passed; process-safe sequencing, bounded persistence, registration recovery and explicit uncertain delivery. |
 | Antigravity observation and delivery | `node --test test/test-agent-observation.js test/test-zellij.js` | 52/52 passed; hint-free draft footer, current-composer matching, mixed permission-banner negatives and mock paste-to-Enter footer transition. |
-| Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 15/15 passed in the current working tree; canonical generation, active-worker exclusion, priority allocation, stable append/prepare generation and one actual disposable dispatch are included. |
-| Supervisor service/registry focused suite | `node --test test/test-supervisor-service.js test/test-supervisor-task-registry.js` | 15/15 passed in the current working tree; provenance-before-projection, mutation-time provenance revalidation and target-binding rejection are included. |
-| Integrated suite | `NODE_PATH=/root/repos/ai/review-liv-delivery-inventory/node_modules node --test --test-concurrency=1` | 374/374 passed on the isolated review worktree without installing dependencies; one expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. Sequential execution is required because process-global TUI fixtures can interfere under parallel test workers. |
+| Supervisor adapter adversarial suite | `node --test test/test-supervisor-server-adapter.js` | 21/21 passed in the current working tree; canonical generation, active-worker exclusion, priority allocation, stable append/prepare generation, one actual disposable dispatch, exact objective binding and criteria-bound independent review are included. |
+| Supervisor service/registry focused suite | `node --test test/test-supervisor-service.js test/test-supervisor-task-registry.js` | 15/15 passed in the current working tree; provenance-before-projection, mutation-time provenance revalidation, target-binding rejection, exact objective binding and strict criteria-bound review projection are included. |
+| Integrated suite | `NODE_PATH=/root/repos/ai/review-liv-delivery-inventory/node_modules node --test --test-concurrency=1` | 375/375 passed on the isolated review worktree without installing dependencies; one expected browser fixture subprocess emits its deliberate unsafe-source diagnostic and the test passes. Sequential execution is required because process-global TUI fixtures can interfere under parallel test workers. |
 | Package wrapper | `npm test` | Not runnable here: `npm` is unavailable; equivalent Node test command was used. |
 
 ## Requirement-by-requirement evidence
@@ -35,7 +35,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p01-detect | partial | Context-recovery fixtures and bounded journal tests in prior main history; reviewed in the Plan 10 audit. | No authorized installed-client/live provider evidence. |
 | p01-recover | partial | Recovery reservations, consent, uncertain transport, restart observation and identity tests; targeted recovery suite 22/22. | Live native recovery remains gated and unaccepted. |
 | p02-onboard | partial | Scoped pairing, role filtering and revocation tests in main history. | Full Plan 10 re-review and authorized client proof remain. |
-| p02-terminal | partial | Durable task registry and terminal-authority tests; supervisor receipt reconciliation in `95928da`. | Existing Plan 10 concerns about lifecycle authority require final review. |
+| p02-terminal | partial | Durable task registry and terminal-authority tests; supervisor receipt reconciliation now binds exact task objective payload hashes and, for production supervisor projection, exact acceptance criteria revisions; mismatched objective/review evidence is withheld. | Existing Plan 10 concerns about live client registration and lifecycle authority require final review. |
 | p03-goals | partial | Capability-gated native goals, direct verified transport fixture, replacement identity and revision tests; included in native targeted suite 24/24. | No verified installed native client activation. |
 | p04-capability | engineering complete | Versioned read-only Codex/PiG capability manifests expose verified telemetry fields and explicit unsupported readiness/command surfaces; adapter fixtures and Plan 04 evidence checkpoint cover field-level fallback. | Installed-client activation is unsupported here; terminal fallback remains required and native interfaces stay disabled by default. |
 | p04-durable | engineering complete | Native telemetry durable HTTP, expiry, replay, A-B-A generation, live-binding replacement, attribution, revocation and restart re-pairing; PiG outbox persistence/recovery suite. | No live credential/permission change or activation allowed. |
@@ -50,7 +50,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p07-ui | partial | TUI restoration and enablement panel tests. | Final integrated UI review and live policy acceptance remain. |
 | p08-preview | engineering complete | TUI Recent Activity argument-preview renderer and formatter; width, grapheme, ANSI/control sanitization, secret-redaction and headless rendering tests. | No live browser claim applies; dashboard reuse is out of scope. |
 | p09-refresh | engineering complete | Headless TUI refresh, stale snapshot, polling/mutation races, backpressure, shutdown and stable-identity tests. | Real multi-agent reconnect and visual terminal proof remain live-only. |
-| p10-review | partial | This matrix, direct source review, exact commit references and residual classification. | Release remains blocked until all high-risk Plan 10 findings are closed. |
+| p10-review | partial | This matrix, direct source review, exact commit references, strict objective/criteria-bound supervisor regression and residual classification. | Release remains blocked until all high-risk Plan 10 findings and live-only gates are closed. |
 | p11-identity | partial | Scoped identity, target continuity and role-bound task tests. | Multi-supervisor live fencing is not activated. |
 | p11-journal | partial | Durable event/outbox/replay and bounded evidence tests. | Independent acceptance of all cross-client lifecycle paths remains. |
 | p11-fence | partial | Ledger CAS, reservation, receipt and supervisor occupancy tests; `516ebde` adds external task occupancy. | No live multi-supervisor deployment. |
@@ -60,7 +60,7 @@ Plan 10 still requires a correction or authorized live evidence.
 | p13-envelope | engineering complete | Browser worker scoped envelopes and immutable assignment fields; actual source/UI and disposable server harness in the Plan 05/13 evidence checkpoint. | No arbitrary browser text injection; manual composer boundary remains. |
 | p13-lifecycle | engineering complete | Worker-role MCP `fetch`, `ack`, `result`, fresh auth, role-filtered catalog, actual background-service-worker VM harness with fake IndexedDB persistence, restart/reload and revocation; disposable production/server lifecycle evidence. Service-worker startup now reconciles persisted active/prepared manual leases to paused `uncertain` before snapshots or polling, with no silent replay. Supervisor assignment, wakeup, review, and continuation are exercised through the real MCP tools in the production fixture. | No live browser worker activation. |
 | p13-wakeup | engineering complete | Durable wakeups, high-water/replay-gap handling, typed result references, cross-conversation denial, uncertain delivery, restart/reload, independent review and supervisor continuation; actual background-service-worker and disposable HTTP/production fixtures. | Live tunnel/account, real progress attribution and external supervisor acceptance remain. |
-| p-release-evidence | blocked | Focused evidence above and final sequential integrated suite: 374/374 passed on the isolated review worktree. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
+| p-release-evidence | blocked | Focused evidence above and final sequential integrated suite: 375/375 passed on the isolated review worktree. | Plan 10 corrections, authorized live acceptance, and release approval are outstanding. |
 
 ## Selective Ken integration review
 
