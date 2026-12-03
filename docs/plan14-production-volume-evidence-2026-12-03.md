@@ -42,3 +42,10 @@ transport evidence, and the final wait compares the complete set of expected
 instruction references with the receiver's set before the run can pass.
 The campaign uses a disposable socket, session, project, and storage root and
 removes them on completion.
+
+Browser/TUI acceptance boundary: the bounded browser worker, HTTP, queue,
+restart, revocation, packaging, and DOM/VM suites pass, and the headless TUI
+suite passes with the installed `@xterm/headless` dependency. Chrome is
+installed, but the repository has no browser automation harness and the
+browser contract deliberately has no real ChatGPT composer or Send path;
+therefore no live browser-account or automatic-prompt acceptance is claimed.

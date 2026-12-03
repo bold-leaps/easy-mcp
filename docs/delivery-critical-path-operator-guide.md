@@ -99,6 +99,6 @@ stop. It does not modify the user's existing session.
 | Authenticated worker own-task reporting | `test/test-agent-coordination.js`, task-authority and MCP role tests | Agent credentials report only their bound task/project/instance; supervisor verification remains separate |
 | Safe Git preview/commit and recovery | `test/test-git-commit.js`, disposable wire path in installed-Zellij acceptance | Supported only after exact approved-byte and transaction-recovery checks |
 | Installed Zellij 0.44 pane binding | installed-Zellij acceptance and pane-scoped process-environment tests | Supported for explicitly enrolled panes; arbitrary ambiguous existing panes remain unavailable |
-| Headless TUI | sequential suite reports `MODULE_NOT_FOUND: @xterm/headless` | Dependency unavailable in this environment; no install performed |
+| Headless TUI | `scripts/run-bounded-tests.js` and `test/test-tui-headless.js` pass with `@xterm/headless` | Supported for deterministic headless acceptance; no live terminal claim |
 | Live activation, client installation, push, restart, permission changes | intentionally not performed | Requires separate human approval and is outside this candidate |
 
