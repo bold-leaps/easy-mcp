@@ -128,6 +128,29 @@ test('unreadable process metadata is unknown rather than dead', () => {
   }
 });
 
+test('owner liveness uses exactly one lifetime observation and rejects malformed PID identity', () => {
+  const { ownerLiveness, processStartTimeTicks } = require('../lib/supervisor-runtime');
+  const ticks = processStartTimeTicks(process.pid);
+  assert.ok(Number.isSafeInteger(ticks));
+  const originalRead = fs.readFileSync;
+  const statPath = `/proc/${process.pid}/stat`;
+  let reads = 0;
+  fs.readFileSync = function mockedRead(file, ...args) {
+    if (file === statPath && ++reads > 1) {
+      throw Object.assign(new Error('transient permission denied'), { code: 'EACCES' });
+    }
+    return originalRead.call(this, file, ...args);
+  };
+  try {
+    assert.equal(ownerLiveness({ owner_pid: process.pid, owner_start_time_ticks: ticks }), 'alive');
+    assert.equal(reads, 1);
+    assert.equal(ownerLiveness({ owner_pid: String(process.pid), owner_start_time_ticks: ticks }), 'unknown');
+    assert.equal(reads, 1);
+  } finally {
+    fs.readFileSync = originalRead;
+  }
+});
+
 test('once lifecycle leaves durable state for evidence-based replacement', async () => {
   const f = fixture();
   f.runtime.adapter = { poll: async () => ({ cursor: 1 }), cycle: async () => ({ state: 'actionable' }), status: async () => ({ state: 'status_only' }) };
