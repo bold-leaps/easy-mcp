@@ -99,6 +99,21 @@ Current L-package source/test review is on integrated main `16d5870` plus the
 subsequent local runtime/harness corrections. These rows distinguish supported
 disposable behavior, unsupported installed-client capabilities and live-only
 acceptance rather than marking all three plans simply complete.
+
+## Reconciled L-F1 through L-F4 execution evidence — 2026-12-03
+
+Plan14 now has a strict normal-mode profile that does not pass
+`allow_unknown_readiness` or `unknown_readiness_policy`; the older fallback
+campaign remains available only as a labelled comparison. The receiver checks
+the actual controller transaction against a per-pane map of instruction path,
+payload digest, worker and pane identity, and independently counts Enter.
+
+| Deliverable | Current disposition | Evidence and boundary |
+| --- | --- | --- |
+| L-F1 strict transport | 1/2/4-pane calibration passed; 7-pane setup blocked by installed Zellij startup timeout | `scripts/plan14-production-volume.js`, `fixtures/plan14-codex-worker.js`, `test/test-plan14-production-volume.js`; final 1000-attempt result files are recorded after bounded jobs complete. No paid calls or live panes. |
+| L-F2 enrollment/retention | supported for verified pane/process/session identity and durable uncertain delivery references | Existing association, replacement/revocation and instruction-retention tests; arbitrary panes without verified binding remain unavailable. |
+| L-F3 operator/restoration/manual browser | supported as default-off advisory/manual workflow | Operator guide, restoration/TUI/server role surfaces, deterministic DOM/VM and disposable HTTP/browser-worker lifecycle. Live ChatGPT submission and native goal/compact controls remain unsupported/live-only. |
+| L-F4 artifacts/guide | built locally; release packaging remains source-SHA gated | `node integrations/browser/build.js` rebuilt Chrome/Firefox distributions; manual package creation requires the approved source tree SHA and is not a live release. |
 | p13-envelope | engineering complete | Browser worker scoped envelopes and immutable assignment fields; actual source/UI and disposable server harness in the Plan 05/13 evidence checkpoint. | No arbitrary browser text injection; manual composer boundary remains. |
 | p13-lifecycle | engineering complete | Worker-role MCP `fetch`, `ack`, `result`, fresh auth, role-filtered catalog, actual background-service-worker VM harness with fake IndexedDB persistence, restart/reload and revocation; disposable production/server lifecycle evidence. Service-worker startup now reconciles persisted active/prepared manual leases to paused `uncertain` before snapshots or polling, with no silent replay. Supervisor assignment, wakeup, review, and continuation are exercised through the real MCP tools in the production fixture. | No live browser worker activation. |
 | p13-wakeup | engineering complete | Durable wakeups, high-water/replay-gap handling, typed result references, cross-conversation denial, uncertain delivery, restart/reload, independent review and supervisor continuation; actual background-service-worker and disposable HTTP/production fixtures. | Live tunnel/account, real progress attribution and external supervisor acceptance remain. |

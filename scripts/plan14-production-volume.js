@@ -18,6 +18,10 @@ if (process.env.PLAN14_RUN_PRODUCTION_VOLUME !== '1') {
 const binary = process.env.EASY_MCP_ZELLIJ_BIN || '/usr/local/bin/zellij';
 const count = Number(process.env.PLAN14_VOLUME_COUNT || 1000);
 if (!Number.isInteger(count) || count < 1 || count > 10000) throw new Error('PLAN14_VOLUME_COUNT must be 1..10000');
+const profile = process.env.PLAN14_PROFILE || 'baseline-unknown-readiness';
+if (!['strict', 'baseline-unknown-readiness'].includes(profile)) throw new Error('PLAN14_PROFILE must be strict or baseline-unknown-readiness');
+const seed = String(process.env.PLAN14_SEED || 'plan14-release-2026-12-03');
+const resultFile = process.env.PLAN14_RESULT_FILE || null;
 
 function run(args, env) {
   return spawnSync(binary, args, { env, encoding: 'utf8', timeout: 30000 });
@@ -44,7 +48,7 @@ async function main() {
   const storage = path.join(root, 'storage');
   const project = path.join(root, 'project');
   const workers = Number(process.env.PLAN14_VOLUME_WORKERS || 1);
-  if (!Number.isInteger(workers) || workers < 1 || workers > 4) throw new Error('PLAN14_VOLUME_WORKERS must be 1..4');
+  if (!Number.isInteger(workers) || workers < 1 || workers > 7) throw new Error('PLAN14_VOLUME_WORKERS must be 1..7');
   const receipts = Array.from({ length: workers }, (_, index) => path.join(root, `receipt-${index}.json`));
   const session = `easy-mcp-plan14-production-${process.pid}-${Date.now()}`;
   fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
@@ -59,7 +63,11 @@ async function main() {
     const panes = () => JSON.parse(run(['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], zellijCliEnv).stdout)
       .filter(item => !item.is_plugin && !item.exited && String(item.pane_command || '').includes('plan14-codex-worker'));
     const paneList = await waitFor(() => panes().length >= workers ? panes().slice(0, workers) : null);
-    const agentIds = paneList.map(pane => `tab:${pane.tab_id}/pane:${pane.id}`);
+    const jobs = paneList.map(pane => {
+      const workerIndex = receipts.findIndex(receipt => String(pane.pane_command || '').includes(receipt));
+      if (workerIndex < 0) throw new Error(`pane is not bound to a known receipt: ${pane.pane_command}`);
+      return { pane, workerIndex, agentId: `tab:${pane.tab_id}/pane:${pane.id}` };
+    });
     // Let the disposable PTY finish its first redraw and let Zellij publish
     // the pane/process binding before the first transaction. Without this
     // settling interval the first observation can race pane publication and
@@ -71,28 +79,39 @@ async function main() {
     let submitted = 0;
     let refused = 0;
     const failures = [];
-    await Promise.all(agentIds.map(async (agentId, workerIndex) => {
+    const safetyNegatives = { draft: 0, menu: 0, busy: 0, unknown: 0, background: 0, conflicting_paste: 0, replacement_or_revocation: 0, slow_or_partial_redraw: 0, disconnect_or_crash: 0 };
+    const startedAt = Date.now();
+    const progressEvery = Math.max(1, Number(process.env.PLAN14_PROGRESS_EVERY || 100));
+    await Promise.all(jobs.map(async ({ agentId, workerIndex, pane }) => {
       for (let i = workerIndex; i < count; i += workers) {
-        const requestId = crypto.randomUUID();
+        const requestDigest = crypto.createHash('sha256').update(`${seed}:${workerIndex}:${i}`).digest('hex');
+        const requestId = `${requestDigest.slice(0, 8)}-${requestDigest.slice(8, 12)}-${requestDigest.slice(12, 16)}-${requestDigest.slice(16, 20)}-${requestDigest.slice(20, 32)}`;
         const started = Date.now();
         try {
-          const result = await controller.sendMessage(agentId, [agentId], `production coordinator fixture delivery ${i} ✓`, {
-            request_id: requestId,
-            project_root: project,
-            // This campaign is an explicitly authorized production-coordinator
-            // exercise of the retained unknown-readiness path. The campaign
-            // still records every refusal; it does not manufacture readiness.
-            allow_unknown_readiness: true,
-            unknown_readiness_policy: true
-          });
+          const current = (await controller.statusSnapshot([agentId], agentId)).agents?.[0];
+          if (!current || current.input_readiness !== 'ready' || current.interactive_menu_state === 'open' || current.composer_state === 'draft') {
+            const category = current?.input_readiness === 'draft_present' ? 'draft' : current?.interactive_menu_state === 'open' ? 'menu' : current?.status === 'working' ? 'busy' : 'unknown';
+            safetyNegatives[category] += 1;
+            throw new Error(`eligible attempt refused by current status: ${category}`);
+          }
+          const options = { request_id: requestId, project_root: project };
+          if (profile === 'baseline-unknown-readiness') {
+            // Historical comparison only. The strict release profile supplies
+            // no unknown-readiness override.
+            options.allow_unknown_readiness = true;
+            options.unknown_readiness_policy = true;
+          }
+          const result = await controller.sendMessage(agentId, [agentId], `production coordinator fixture delivery ${i} ✓`, options);
           if (result.delivery_state !== 'submitted') throw new Error(`unexpected delivery state ${result.delivery_state}`);
           const evidence = result.evidence || [];
           const paste = evidence.find(item => item.state === 'paste_accepted')?.observed_at;
           const enter = evidence.find(item => item.state === 'enter_accepted')?.observed_at;
           if (paste && enter) latencies.push(Date.parse(enter) - Date.parse(paste));
           else latencies.push(Date.now() - started);
-          perRequest.push({ worker: workerIndex, index: i, request_id: requestId, instruction_path: result.path, delivery_state: result.delivery_state, evidence });
+          const payload_digest = crypto.createHash('sha256').update(fs.readFileSync(result.path)).digest('hex');
+          perRequest.push({ worker: workerIndex, index: i, agent_id: agentId, pane_id: pane.id, request_id: requestId, payload_digest, instruction_path: result.path, delivery_state: result.delivery_state, evidence });
           submitted += 1;
+          if (submitted % progressEvery === 0) process.stderr.write(`plan14 progress profile=${profile} submitted=${submitted}/${count}\n`);
         } catch (error) {
           refused += 1;
           if (failures.length < 20) {
@@ -106,13 +125,19 @@ async function main() {
     const sorted = latencies.filter(Number.isFinite).sort((a, b) => a - b);
     const percentile = p => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : null;
     const records = await Promise.all(receipts.map(receipt => waitFor(() => fs.existsSync(receipt) && JSON.parse(fs.readFileSync(receipt, 'utf8')), 20000)));
-    const received = records.flatMap(item => item.received || []);
-    const expected = perRequest.map(item => item.instruction_path);
-    const exactReceipts = expected.length === received.length && new Set(expected).size === expected.length && expected.every(item => received.includes(item)) && new Set(received).size === received.length;
-    const receiver = { pasted: records.reduce((sum, item) => sum + item.pasted, 0), entered: records.reduce((sum, item) => sum + item.entered, 0), read: records.reduce((sum, item) => sum + item.read, 0), exact_receipts: exactReceipts, received_instruction_paths: received, workers: records };
-    const output = { count, workers, eligible: count, submitted, refused, per_request: perRequest, receiver, failures, latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: sorted.at(-1) || null, samples: sorted.length } };
-    process.stdout.write(JSON.stringify(output) + '\n');
-    if (submitted !== count || receiver.pasted !== count || receiver.entered !== count || receiver.read !== count || !exactReceipts) process.exitCode = 1;
+    const received = records.flatMap((item, index) => (item.received || []).map(receipt => ({ ...receipt, worker: index, pane_id: item.pane_id, session_name: item.session_name })));
+    const expected = perRequest.map(item => ({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id }));
+    const receiptKey = item => `${item.path}\0${item.payload_digest}\0${item.worker}\0${item.pane_id}`;
+    const expectedKeys = expected.map(receiptKey);
+    const receivedKeys = received.map(receiptKey);
+    const exactReceipts = expected.length === received.length && new Set(expectedKeys).size === expectedKeys.length && expectedKeys.every(key => receivedKeys.includes(key)) && new Set(receivedKeys).size === receivedKeys.length;
+    const receiver = { pasted: records.reduce((sum, item) => sum + item.pasted, 0), entered: records.reduce((sum, item) => sum + item.entered, 0), enter_count: records.reduce((sum, item) => sum + (item.enter_count || 0), 0), read: records.reduce((sum, item) => sum + item.read, 0), exact_receipts: exactReceipts, independent_enter_count: records.every(item => item.enter_count === item.entered), received, workers: records };
+    const resource = process.resourceUsage();
+    const output = { profile, seed, count, workers, eligible: count, submitted, refused, per_request: perRequest, receiver, safety_negatives: safetyNegatives, failures, duration_ms: Date.now() - startedAt, latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: sorted.at(-1) || null, samples: sorted.length }, process_metrics: { user_cpu_us: resource.userCPUTime, system_cpu_us: resource.systemCPUTime, max_rss_kb: resource.maxRSS, worker_processes: records.length } };
+    if (resultFile) fs.writeFileSync(resultFile, JSON.stringify(output, null, 2) + '\n', { mode: 0o600 });
+    const summary = { profile, seed, count, workers, eligible: count, submitted, refused, receiver: { pasted: receiver.pasted, entered: receiver.entered, enter_count: receiver.enter_count, read: receiver.read, exact_receipts: receiver.exact_receipts, independent_enter_count: receiver.independent_enter_count }, safety_negatives: safetyNegatives, failures: failures.slice(0, 3), duration_ms: output.duration_ms, latency_ms: output.latency_ms, process_metrics: output.process_metrics, result_file: resultFile };
+    process.stdout.write(JSON.stringify(resultFile ? summary : output) + '\n');
+    if (submitted !== count || receiver.pasted !== count || receiver.entered !== count || receiver.enter_count !== count || receiver.read !== count || !receiver.independent_enter_count || !exactReceipts) process.exitCode = 1;
   } finally {
     try { run(['kill-session', session], zellijCliEnv || env); } catch {}
     if (child && child.exitCode == null) child.kill('SIGTERM');

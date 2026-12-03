@@ -1,12 +1,16 @@
 'use strict';
 
 const fs = require('node:fs');
+const crypto = require('node:crypto');
+const { StringDecoder } = require('node:string_decoder');
 const receiptPath = process.argv[2];
 if (!receiptPath) throw new Error('receipt path required');
+const decoder = new StringDecoder('utf8');
 let buffer = '';
 let draft = '';
 let pasted = 0;
 let entered = 0;
+let enterCount = 0;
 let read = 0;
 const received = [];
 function prompt() {
@@ -17,7 +21,7 @@ function prompt() {
   process.stdout.write('\x1b[2J\x1b[H› Ask Codex to do anything\nGPT-5 medium · /tmp · ? for shortcuts\n');
 }
 function record() {
-  fs.writeFileSync(receiptPath, JSON.stringify({ pasted, entered, read, received }) + '\n', { mode: 0o600 });
+  fs.writeFileSync(receiptPath, JSON.stringify({ pasted, entered, enter_count: enterCount, read, received, pane_id: process.env.ZELLIJ_PANE_ID || null, session_name: process.env.ZELLIJ_SESSION_NAME || null }) + '\n', { mode: 0o600 });
 }
 function instructionPath(text) {
   return /Open and read (\/tmp\/easy-mcp-agent-instructions\/instruction-[^\s]+\.txt)/.exec(text)?.[1] || null;
@@ -26,7 +30,11 @@ function submit(text) {
   entered += 1;
   const file = instructionPath(text);
   if (file) {
-    try { fs.readFileSync(file, 'utf8'); read += 1; received.push(file); } catch {}
+    try {
+      const contents = fs.readFileSync(file, 'utf8');
+      read += 1;
+      received.push({ path: file, payload_digest: crypto.createHash('sha256').update(contents).digest('hex') });
+    } catch {}
   }
   buffer = '';
   draft = '';
@@ -37,7 +45,9 @@ process.stdin.setRawMode?.(true);
 process.stdin.resume();
 process.stdin.on('data', chunk => {
   const wasEmpty = buffer.length === 0;
-  const text = chunk.toString('utf8').replace(/\x1b\[200~/g, '').replace(/\x1b\[201~/g, '');
+  // StringDecoder preserves a UTF-8 code point when Zellij splits it across
+  // PTY chunks. ASCII bracketed-paste markers remain independently visible.
+  const text = decoder.write(chunk).replace(/\x1b\[200~/g, '').replace(/\x1b\[201~/g, '');
   buffer += text;
   if (!buffer.includes('\r') && !buffer.includes('\n')) {
     if (wasEmpty) pasted += 1;
@@ -46,6 +56,7 @@ process.stdin.on('data', chunk => {
     record();
     return;
   }
+  enterCount += (buffer.match(/[\r\n]/g) || []).length;
   const submitted = buffer.replace(/[\r\n]+$/, '');
   if (wasEmpty) {
     pasted += 1;

@@ -107,6 +107,31 @@ workers, artifact-before-result publication, independent review, dependent
 continuation, process death/replacement, no-replay, and a separate operator
 stop. It does not modify the user's existing session.
 
+## Strict terminal-delivery evidence
+
+The production controller has two explicitly named benchmark profiles. The
+historical comparison profile (`baseline-unknown-readiness`) retains the
+separately authorized unknown-readiness fallback. Release evidence must use
+`strict`, which supplies no such override:
+
+```sh
+NODE_PATH=/root/repos/ai/review-liv-delivery-inventory/node_modules \
+PLAN14_RUN_PRODUCTION_VOLUME=1 PLAN14_PROFILE=strict \
+PLAN14_VOLUME_COUNT=1000 PLAN14_VOLUME_WORKERS=1 \
+PLAN14_RESULT_FILE=/tmp/plan14-strict.json \
+node scripts/plan14-production-volume.js
+```
+
+The disposable receiver reports current Codex-shaped idle composer evidence,
+bracketed-paste receipt, an independently counted Enter, UTF-8-safe chunk
+decoding, exact instruction-content SHA-256, and verified pane identity. The
+aggregate records paste-to-Enter p50/p95/p99/max, application duration,
+bounded process CPU/RSS and safety-negative counters. A profile passes only
+when submitted, read, entered, enter_count, and exact receipts all match the
+healthy eligible count. Seven-pane startup is bounded by the installed
+Zellij capability; a timeout is reported as blocked with the achieved count,
+never as a pass. Never add `allow_unknown_readiness` to the strict command.
+
 ## Finite criterion matrix
 
 | Criterion | Evidence/status | Supported scope or blocker |
