@@ -57,6 +57,29 @@ Plan 10 still requires a correction or authorized live evidence.
 | p12-backlog | partial | Versioned backlog schema, DAG validation and deterministic projection tests. | Manifest is objectives only, not completion authority. |
 | p12-cycle | partial | Default-off supervisor cycle, canonical generation, active-worker exclusion, priority allocation, stable reservation and disposable actual dispatch tests; `516ebde` prevents prior binding occupancy bypass. | Dispatch remains gated and no live cycle is authorized. |
 | p12-resume | partial | Durable uncertain/review/continuation paths and receipt provenance checks. | Restart/live supervisor replacement acceptance remains. |
+
+## Reconciled K-package evidence — 2026-12-03
+
+The original rows above are retained as historical revision evidence. The
+following additive disposition records the current integrated main rather than
+silently rewriting the earlier matrix.
+
+| Criterion | Current disposition | Evidence and remaining boundary |
+| --- | --- | --- |
+| p02-onboard | engineering complete for disposable scoped authority | Pairing, registration, expiry, revocation, replacement and role/scope tests pass in `test/test-agent-coordination.js`, native telemetry tests and HTTP server tests. Live client installation/configuration remains live-only. |
+| p02-terminal | engineering complete for bounded terminal authority | `test/test-agent-coordination.js`, `test/test-task-authority-store.js`, `test/test-supervisor-task-registry.js` and the 35-test K lane cover own-task binding, result/review separation and cross-process review retention. Native client reporting remains capability-gated. |
+| p06-preview | engineering complete for the conservative preview contract | Exact-path, nested-repository, literal-name, symlink, lock, hook/config and jail tests pass in `test/test-git-commit.js`. Commit permission remains off by default. |
+| p06-transaction | supported only as reviewed opt-in transaction path; otherwise disabled | Crash boundaries, external writers, index/ref CAS, approved-byte drift and read-only recovery pass in `test/test-git-commit.js`. `gitCommitSupported` remains false by default; no live rollout or broad atomicity claim is made. |
+| p10-review | engineering complete for the K-owned review gates | Current main has objective/criteria/review-bound evidence, bounded uncertainty, explicit unsupported/live-only classifications, and the full sequential suite passes 392/394 with 2 intentional skips. |
+| p11-identity | engineering complete for disposable scoped identity | Pairing, instance/session/epoch, process lifetime and role-bound task tests pass; live multi-supervisor deployment remains disabled. |
+| p11-journal | engineering complete for durable bounded evidence | Event/outbox/replay-gap, retention, restart and conflict tests pass; no native lifecycle event API is required on Zellij 0.44.1. |
+| p11-fence | engineering complete for local disposable operation | Reservation, receiver, lease, runtime stop-at-terminal-effect, replacement and no-replay tests pass; live activation remains disabled. |
+| p12-backlog | engineering complete for versioned scoped DAG planning | Manifest, dependency, criteria revision, malformed evidence and independent-work projection tests pass. A manifest is never completion authority. |
+| p12-cycle | engineering complete for disposable supervisor operation | Real installed-Zellij acceptance passes 1/1 with two PTY workers, independent review, dependent continuation, process replacement and no replay; default-off dispatch remains the policy boundary. |
+| p12-resume | engineering complete for reviewed replacement/recovery | Durable reconstruction, uncertain transport, stop/takeover and repeated no-work cycles pass; live service restart/activation is intentionally not performed. |
+
+Current integrated HEAD for this reconciliation: `ed135a4` (with the
+concurrent receipt and boundary clarifications immediately preceding it).
 | p13-envelope | engineering complete | Browser worker scoped envelopes and immutable assignment fields; actual source/UI and disposable server harness in the Plan 05/13 evidence checkpoint. | No arbitrary browser text injection; manual composer boundary remains. |
 | p13-lifecycle | engineering complete | Worker-role MCP `fetch`, `ack`, `result`, fresh auth, role-filtered catalog, actual background-service-worker VM harness with fake IndexedDB persistence, restart/reload and revocation; disposable production/server lifecycle evidence. Service-worker startup now reconciles persisted active/prepared manual leases to paused `uncertain` before snapshots or polling, with no silent replay. Supervisor assignment, wakeup, review, and continuation are exercised through the real MCP tools in the production fixture. | No live browser worker activation. |
 | p13-wakeup | engineering complete | Durable wakeups, high-water/replay-gap handling, typed result references, cross-conversation denial, uncertain delivery, restart/reload, independent review and supervisor continuation; actual background-service-worker and disposable HTTP/production fixtures. | Live tunnel/account, real progress attribution and external supervisor acceptance remain. |
