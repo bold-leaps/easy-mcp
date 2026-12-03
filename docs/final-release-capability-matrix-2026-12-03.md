@@ -22,6 +22,24 @@ are separate decisions.
 | 13 browser continuation | Supported as manual worker fetch/ack/result/review continuation | Browser worker bridge and disposable HTTP suites | Automatic Send, private APIs and real account are excluded |
 | 14 terminal transport | Supported only for strict enrolled terminal delivery evidence | Installed-Zellij acceptance and Plan14 evidence | Strict multi-profile 1000-attempt campaign remains incomplete; no override-based claim |
 
+## Reproduced release boundaries
+
+- The real installed-Zellij command
+  `EASY_MCP_RUN_ZELLIJ_ACCEPTANCE=1 node --test --test-concurrency=1
+  test/test-supervisor-runtime-zellij.js` was run twice against Zellij 0.44.1.
+  Both runs failed closed during the disposable continuation campaign: one left
+  a dependent attempt durably `prepared`/unresolved, and the other recorded
+  `unknown` delivery because the target was no longer strictly idle at the
+  final pre-delivery check. No unsafe Enter was sent. This is not claimed as a
+  passing PTY release gate until the active fixture/transport work is repaired.
+- The final shared sequential suite passed 396 tests with 0 failures and 2
+  skips using the existing `NODE_PATH` dependency. The deliberate browser
+  unsafe-source fixture emits its expected diagnostic while its test passes.
+- Git mutation remains unavailable at ordinary startup (`gitCommitSupported:
+  false`). The reproducible reason is the post-observation external-writer
+  window documented in the operator guide; preview/status and read-only
+  reconciliation remain available.
+
 ## Current acceptance commands
 
 ```sh
