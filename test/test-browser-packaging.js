@@ -6,11 +6,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { assertSafeTree } = require('../scripts/package-browser-manual');
+const { APPROVED_SOURCE_SHA, assertSafeTree } = require('../scripts/package-browser-manual');
 
 const root = path.resolve(__dirname, '..');
 const packager = path.join(root, 'scripts', 'package-browser-manual.js');
-const sourceSha = 'ea6dac84b493d5bce6118afa0edd4a2e6bb8cdbf';
+const sourceSha = APPROVED_SOURCE_SHA;
 
 test('packaging rejects altered browser input even with the approved SHA', () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-packaging-negative-'));

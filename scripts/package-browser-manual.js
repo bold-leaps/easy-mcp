@@ -5,14 +5,14 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
-const APPROVED_SOURCE_SHA = 'ea6dac84b493d5bce6118afa0edd4a2e6bb8cdbf';
+const APPROVED_SOURCE_SHA = '00ce231fee71011b09219f0cafaf2cfd8c444844';
 const BROWSERS = ['chrome', 'firefox'];
 const FILES = ['background.js', 'control-center.html', 'control-center.js', 'core.js', 'icon.png', 'manifest.json', 'popup.html', 'popup.js', 'ui.css'];
 const SECRET_MARKERS = [Buffer.from('BEGIN PRIVATE KEY'), Buffer.from('BEGIN RSA PRIVATE KEY'), Buffer.from('gho_'), Buffer.from('EASY_MCP_TOKEN'), Buffer.from('/root/'), Buffer.from('/home/')];
 const APPROVED_BROWSER_PREFIXES = ['integrations/browser/src', 'integrations/browser/build.js', 'integrations/browser/contract-v1.json', 'integrations/browser/dist'];
 
 function parseArgs(argv) {
-  const args = { output: path.resolve('release/browser-manual-v1.2'), sourceSha: process.env.SOURCE_SHA || '' };
+  const args = { output: path.resolve('release/browser-manual-v1.3'), sourceSha: process.env.SOURCE_SHA || '' };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--output') args.output = path.resolve(argv[++i] || '');
     else if (argv[i] === '--source-sha') args.sourceSha = argv[++i] || '';
@@ -75,7 +75,7 @@ function assertSafeTree(directory, browser) {
       const manifest = JSON.parse(data.toString('utf8'));
       const expectedName = browser === 'chrome' ? 'Easy MCP Completion Notifications (Chrome MV3)' : 'Easy MCP Completion Notifications (Firefox)';
       const expectedBackground = browser === 'chrome' ? { service_worker: 'background.js' } : { scripts: ['core.js', 'background.js'] };
-      if (manifest.manifest_version !== 3 || manifest.version !== '0.1.2' || manifest.name !== expectedName || JSON.stringify(manifest.background) !== JSON.stringify(expectedBackground)) throw new Error(`invalid ${browser} manifest identity or background in ${file}`);
+      if (manifest.manifest_version !== 3 || manifest.version !== '0.1.3' || manifest.name !== expectedName || JSON.stringify(manifest.background) !== JSON.stringify(expectedBackground)) throw new Error(`invalid ${browser} manifest identity or background in ${file}`);
       if (manifest.content_scripts || manifest.web_accessible_resources) throw new Error(`unexpected content injection in ${file}`);
     }
   }
@@ -100,7 +100,7 @@ function assertApprovedTree(repoRoot, sourceSha) {
 }
 
 function notes(sourceSha) {
-  return `# Easy MCP browser manual prerelease .2\n\nSource SHA: \`${sourceSha}\`\nExtension version: \`0.1.2\`\n\nThis is the reviewed exact-task/manual-only prerelease. The feed is disabled by default; browser draft insertion, automatic Send, production origins, and future-agent monitoring remain disabled.\n\nChrome: extract the Chrome ZIP, open chrome://extensions, enable Developer mode, and choose Load unpacked.\n\nFirefox: extract the Firefox ZIP, open about:debugging#/runtime/this-firefox, choose Load Temporary Add-on, and select manifest.json. A signed add-on is required for persistent Firefox installation outside temporary development loading.\n\nThe extension has no bundled credentials. Local server provisioning and an observer token are separate, explicit, local-admin-only steps.\n\nThe bounded test runner writes TEST-RESULTS.md; unavailable optional capabilities are recorded there rather than silently omitted.\n\nThis prerelease supersedes neither the existing .1 release nor any live installation until separately reviewed and approved.\n`;
+  return `# Easy MCP browser manual prerelease .3\n\nSource SHA: \`${sourceSha}\`\nExtension version: \`0.1.3\`\n\nThis is the reviewed exact-task/manual-only prerelease. The feed is disabled by default; browser draft insertion, automatic Send, production origins, and future-agent monitoring remain disabled.\n\nChrome: extract the Chrome ZIP, open chrome://extensions, enable Developer mode, and choose Load unpacked.\n\nFirefox: extract the Firefox ZIP, open about:debugging#/runtime/this-firefox, choose Load Temporary Add-on, and select manifest.json. A signed add-on is required for persistent Firefox installation outside temporary development loading.\n\nThe extension has no bundled credentials. Local server provisioning and an observer token are separate, explicit, local-admin-only steps.\n\nThe bounded test runner writes TEST-RESULTS.md; unavailable optional capabilities are recorded there rather than silently omitted.\n\nThis prerelease supersedes neither the existing .1 nor .2 release nor any live installation until separately reviewed and approved.\n`;
 }
 
 function main() {
@@ -108,7 +108,7 @@ function main() {
   const repoRoot = path.resolve('.');
   assertApprovedTree(repoRoot, sourceSha);
   fs.mkdirSync(output, { recursive: true });
-  const generated = new Set(['RELEASE-NOTES.md', 'SHA256SUMS', 'TEST-RESULTS.md', ...BROWSERS.map(browser => `easy-mcp-browser-${browser}-manual-v1.2.zip`)]);
+  const generated = new Set(['RELEASE-NOTES.md', 'SHA256SUMS', 'TEST-RESULTS.md', ...BROWSERS.map(browser => `easy-mcp-browser-${browser}-manual-v1.3.zip`)]);
   const extras = fs.readdirSync(output).filter(name => !generated.has(name));
   if (extras.length) throw new Error(`unexpected files in output directory: ${extras.join(', ')}`);
   const archives = [];
@@ -116,7 +116,7 @@ function main() {
     const directory = path.resolve('integrations/browser/dist', browser);
     assertSafeTree(directory, browser);
     const entries = FILES.map(name => ({ name, data: fs.readFileSync(path.join(directory, name)) }));
-    const archive = path.join(output, `easy-mcp-browser-${browser}-manual-v1.2.zip`);
+    const archive = path.join(output, `easy-mcp-browser-${browser}-manual-v1.3.zip`);
     fs.writeFileSync(archive, zipStored(entries));
     archives.push(archive);
   }
@@ -126,4 +126,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { assertSafeTree, zipStored, parseArgs };
+module.exports = { APPROVED_SOURCE_SHA, assertSafeTree, zipStored, parseArgs };

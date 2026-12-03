@@ -1,4 +1,4 @@
-name: Package browser manual prerelease .2
+name: Package browser manual prerelease .3
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       source_sha:
         description: 'Reviewed source SHA to package'
         required: true
-        default: 'ea6dac84b493d5bce6118afa0edd4a2e6bb8cdbf'
+        default: '00ce231fee71011b09219f0cafaf2cfd8c444844'
         type: string
 
 permissions:
@@ -43,12 +43,12 @@ jobs:
           node scripts/package-browser-manual.js --source-sha "$SOURCE_SHA"
 
       - name: Independently validate ZIP archives
-        run: python3 scripts/verify-browser-archives.py release/browser-manual-v1/*.zip
+        run: python3 scripts/verify-browser-archives.py release/browser-manual-v1.3/*.zip
 
       - name: Upload packaging artifact only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: easy-mcp-browser-manual-v1.2-${{ inputs.source_sha }}
-          path: release/browser-manual-v1/
+          name: easy-mcp-browser-manual-v1.3-${{ inputs.source_sha }}
+          path: release/browser-manual-v1.3/
           if-no-files-found: error
           retention-days: 14
