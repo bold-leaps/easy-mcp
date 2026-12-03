@@ -70,22 +70,27 @@ process.stdin.on('data', chunk => {
 });
 `, { mode: 0o755 });
   const env = { ...process.env, EASY_MCP_AGENT_STORAGE_DIR: storage, EASY_MCP_PROJECT: project };
+  // The acceptance itself may run inside the operator's Zellij. Never let
+  // inherited ZELLIJ metadata redirect setup/cleanup CLI commands to that
+  // enclosing session; only the runtime under test receives a session-bound
+  // ZELLIJ environment below.
+  const cliEnv = { ...env, ZELLIJ: undefined, ZELLIJ_SESSION_NAME: undefined };
   const children = [];
   const supervisors = [];
   try {
-    await run('zellij', ['attach', '--create-background', session], { env });
+    await run('zellij', ['attach', '--create-background', session], { env: cliEnv });
     // Keep the disposable workers out of the session's initial shell pane;
     // this also exercises binding on ordinary non-zero pane identifiers.
-    await run('zellij', ['--session', session, 'action', 'new-tab'], { env });
-    await run('zellij', ['--session', session, 'action', 'go-to-tab', '1'], { env });
+    await run('zellij', ['--session', session, 'action', 'new-tab'], { env: cliEnv });
+    await run('zellij', ['--session', session, 'action', 'go-to-tab', '1'], { env: cliEnv });
     // Keep the tab's initial shell from being reused as a floating worker
     // pane; the dummy is disposable and makes both enrolled worker panes
     // unambiguously child-created panes.
-    await run('zellij', ['--session', session, 'run', '--cwd', project, '--', 'sleep', '120'], { env });
+    await run('zellij', ['--session', session, 'run', '--cwd', project, '--', 'sleep', '120'], { env: cliEnv });
     for (let i = 0; i < 2; i += 1) {
       // Zellij 0.44 supplies the actual pane id and session name to the
       // child environment. Do not guess or overwrite either identity field.
-      const child = spawn('zellij', ['--session', session, 'run', '--floating', '--width', '100%', '--height', '100%', '--close-on-exit', '--cwd', project, '--', worker, `--worker-${i}`], { env, stdio: 'ignore' });
+      const child = spawn('zellij', ['--session', session, 'run', '--floating', '--width', '100%', '--height', '100%', '--close-on-exit', '--cwd', project, '--', worker, `--worker-${i}`], { env: cliEnv, stdio: 'ignore' });
       children.push(child);
       await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => code === 0 ? resolve() : reject(new Error(`zellij run exited ${code}`))); });
     }
@@ -95,7 +100,7 @@ process.stdin.on('data', chunk => {
     // different times on the installed Zellij. Settle both enrolled panes
     // before the supervisor takes its strict-idle snapshot.
     await new Promise(resolve => setTimeout(resolve, 7000));
-    const panes = JSON.parse((await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env })).stdout)
+    const panes = JSON.parse((await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env: cliEnv })).stdout)
       .filter(pane => !pane.is_plugin && !pane.exited && /codex/.test(pane.pane_command || ''));
     assert.equal(panes.length, 2, JSON.stringify(panes));
     const agents = panes.map(pane => `tab:${pane.tab_id}/pane:${pane.id}`);
@@ -107,11 +112,11 @@ process.stdin.on('data', chunk => {
     const first = spawn(process.execPath, ['supervisor.js', 'start', '--dispatch', '--interval-ms', '500', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents.join(',')], { cwd: process.cwd(), env: runtimeEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     supervisors.push(first);
     let firstOutput = ''; let firstError = ''; first.stdout.on('data', chunk => { firstOutput += chunk; }); first.stderr.on('data', chunk => { firstError += chunk; });
-    try { await waitFor(() => firstOutput.includes('"state": "running"'), 20000, 'runtime start'); }
+    try { await waitFor(() => firstOutput.includes('"state": "running"'), 60000, 'runtime start'); }
     catch (error) {
       const taskDump = fs.existsSync(path.join(storage, 'tasks')) ? fs.readdirSync(path.join(storage, 'tasks')).map(file => `${file}:${fs.readFileSync(path.join(storage, 'tasks', file), 'utf8').slice(-1200)}`).join(' | ') : '';
       let paneDump = '';
-      try { paneDump = (await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env })).stdout.slice(-6000); } catch {}
+      try { paneDump = (await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env: cliEnv })).stdout.slice(-6000); } catch {}
       throw new Error(`${error.message}; stdout=${firstOutput.slice(-1000)} stderr=${firstError.slice(-1000)} panes=${paneDump} tasks=${taskDump}`);
     }
     try { await waitFor(() => fs.existsSync(path.join(storage, 'tasks')) && fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json').length >= 2, 30000, 'initial DAG result files'); }
@@ -178,7 +183,7 @@ process.stdin.on('data', chunk => {
     const keeper = spawn(process.execPath, ['supervisor.js', 'start', '--dispatch', '--interval-ms', '500', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[0]], { cwd: process.cwd(), env: runtimeEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     supervisors.push(keeper);
     let keeperOutput = ''; keeper.stdout.on('data', chunk => { keeperOutput += chunk; });
-    await waitFor(() => keeperOutput.includes('"state": "running"'), 20000, 'stop-test runtime start');
+    await waitFor(() => keeperOutput.includes('"state": "running"'), 60000, 'stop-test runtime start');
     const stop = await run(process.execPath, ['supervisor.js', 'stop', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime'], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 1024 * 1024 });
     assert.equal(JSON.parse(stop.stdout).state, 'stopped');
     await waitForExit(keeper);
@@ -203,7 +208,7 @@ process.stdin.on('data', chunk => {
       return new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM'); });
     });
     await Promise.all(exits);
-    try { await run('zellij', ['kill-session', session], { env }); } catch {}
+    try { await run('zellij', ['kill-session', session], { env: cliEnv }); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

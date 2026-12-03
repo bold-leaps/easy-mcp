@@ -2,7 +2,7 @@
 
 This is an evidence ledger, not an acceptance claim. Source review and
 disposable fixtures do not authorize live activation. The matrix was refreshed
-from `main` at `118cbea` after the reviewed Antigravity, paste-delivery,
+from `main` at `16d5870` after the reviewed Antigravity, paste-delivery,
 supervisor-recovery, and typed browser-wakeup hardening;
 unrelated untracked checkpoint files were not included.
 
@@ -78,8 +78,27 @@ silently rewriting the earlier matrix.
 | p12-cycle | engineering complete for disposable supervisor operation | Real installed-Zellij acceptance passes 1/1 with two PTY workers, independent review, dependent continuation, process replacement and no replay; default-off dispatch remains the policy boundary. |
 | p12-resume | engineering complete for reviewed replacement/recovery | Durable reconstruction, uncertain transport, stop/takeover and repeated no-work cycles pass; live service restart/activation is intentionally not performed. |
 
-Current integrated HEAD for this reconciliation: `ed135a4` (with the
+Current integrated HEAD for this reconciliation: `16d5870` (with the
 concurrent receipt and boundary clarifications immediately preceding it).
+
+## Reconciled L-package dispositions — 2026-12-03
+
+These additive rows close the previously missing Plan 01, 03 and 07
+dispositions without converting fixture evidence into live activation approval.
+
+| Criterion | Current disposition | Evidence and exact boundary |
+| --- | --- | --- |
+| p01-detect | engineering complete for bounded advisory detection | Sanitized active-413, historical/quoted/stale/draft/menu and identity fixtures in `test/test-context-recovery.js`; current evidence is scoped, redacted and does not infer context exhaustion from arbitrary transcript text. |
+| p01-recover | supported as consent-gated suggest-only recovery | `test/test-context-recovery-actions.js` covers reservations, uncertain outcomes, restart observation, handover binding and no retry. Automatic compact/new-session/bootstrap remains unsupported because installed PiG exposes no verified authenticated control/success contract. |
+| p03-capability | engineering complete for explicit capability gating | `lib/native-goals.js` and `test/test-native-goals.js` require verified native capability, session binding, bounded literal text and explicit operations; disabled/unverified clients fail closed. |
+| p03-goal-lifecycle | disposable verified/mock lifecycle only; native installed-client action unsupported | Goal set/status/control, revision conflicts, replacement identity, correlation idempotence and no-terminal-fallback tests pass. No installed Codex/PiG native goal activation or inferred achievement is claimed. |
+| p07-restore | engineering complete for the reviewed disposable restoration policy | `test/test-workspace-restoration.js`, `test/test-restoration-lifecycle.js` and effective-authorization tests cover stable workspace generations, exact process/session identity, revocation dominance, incomplete inventory, unavailable Zellij, A→B→A isolation and atomic remembered writes. |
+| p07-live | live-only and intentionally unperformed | No live service restart, real user grant migration or browser-account restoration was activated; arbitrary existing panes without verified process binding remain unavailable. |
+
+Current L-package source/test review is on integrated main `16d5870` plus the
+subsequent local runtime/harness corrections. These rows distinguish supported
+disposable behavior, unsupported installed-client capabilities and live-only
+acceptance rather than marking all three plans simply complete.
 | p13-envelope | engineering complete | Browser worker scoped envelopes and immutable assignment fields; actual source/UI and disposable server harness in the Plan 05/13 evidence checkpoint. | No arbitrary browser text injection; manual composer boundary remains. |
 | p13-lifecycle | engineering complete | Worker-role MCP `fetch`, `ack`, `result`, fresh auth, role-filtered catalog, actual background-service-worker VM harness with fake IndexedDB persistence, restart/reload and revocation; disposable production/server lifecycle evidence. Service-worker startup now reconciles persisted active/prepared manual leases to paused `uncertain` before snapshots or polling, with no silent replay. Supervisor assignment, wakeup, review, and continuation are exercised through the real MCP tools in the production fixture. | No live browser worker activation. |
 | p13-wakeup | engineering complete | Durable wakeups, high-water/replay-gap handling, typed result references, cross-conversation denial, uncertain delivery, restart/reload, independent review and supervisor continuation; actual background-service-worker and disposable HTTP/production fixtures. | Live tunnel/account, real progress attribution and external supervisor acceptance remain. |

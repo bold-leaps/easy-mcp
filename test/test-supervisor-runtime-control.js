@@ -29,7 +29,7 @@ test('runtime never enables grants itself and fails closed on unknown control', 
 test('runtime coalesces overlapping ticks and stop fences the late completion', async () => {
   const f = fixture();
   f.runtime.adapter = { poll: async () => ({ cursor: 0 }), cycle: async () => ({ state: 'actionable' }), status: async () => ({ state: 'status_only' }) };
-  await f.runtime.start({ dispatch: true, once: true });
+  await f.runtime.start({ dispatch: true });
   let release;
   f.runtime.adapter = {
     poll: async () => new Promise(resolve => { release = resolve; }),
@@ -107,6 +107,8 @@ test('owner liveness distinguishes missing lifetime evidence from a dead owner',
   const { ownerLiveness } = require('../lib/supervisor-runtime');
   assert.equal(ownerLiveness({ owner_pid: process.pid }), 'unknown');
   assert.equal(ownerLiveness({ owner_pid: 999999, owner_start_time_ticks: 1 }), 'dead');
+  assert.equal(ownerLiveness({ owner_pid: 42, owner_start_time_ticks: 1 }, () => ({ unavailable: 'unknown' })), 'unknown');
+  assert.equal(ownerLiveness({ owner_pid: 42, owner_start_time_ticks: 1 }, () => ({ unavailable: 'dead' })), 'dead');
 });
 
 test('once lifecycle leaves durable state for evidence-based replacement', async () => {
@@ -114,9 +116,23 @@ test('once lifecycle leaves durable state for evidence-based replacement', async
   f.runtime.adapter = { poll: async () => ({ cursor: 1 }), cycle: async () => ({ state: 'actionable' }), status: async () => ({ state: 'status_only' }) };
   const result = await f.runtime.start({ dispatch: true, once: true });
   assert.equal(result.result.state, 'actionable');
+  assert.equal(result.runtime_state, 'stopped');
   assert.equal(f.runtime.timer, null);
   assert.equal(f.runtime.running, false);
   const control = readControl(f.scope);
-  assert.equal(control.state, 'running');
-  assert.equal(control.owner_pid, process.pid);
+  assert.equal(control.state, 'stopped');
+});
+
+test('start does not arm a recurring timer after the first tick stops the runtime', async () => {
+  const f = fixture();
+  f.runtime.adapter = {
+    poll: async () => ({ cursor: 1 }),
+    cycle: async () => { f.runtime.stop(); return { state: 'actionable' }; },
+    status: async () => ({ state: 'status_only' })
+  };
+  const result = await f.runtime.start({ dispatch: true });
+  assert.equal(result.state, 'stopped');
+  assert.equal(f.runtime.timer, null);
+  assert.equal(f.runtime.running, false);
+  assert.equal(readControl(f.scope).state, 'stopped');
 });
