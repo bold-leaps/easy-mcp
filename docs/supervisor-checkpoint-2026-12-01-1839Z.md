@@ -1,0 +1,7 @@
+# Supervisor checkpoint 18:39 UTC
+
+Capabilities 2.3.1; shell and Git commit gates disabled; no bypass. Read operating contract and campaign. Main b72eabc5e02e33642612e6dca83bb941fe791704 ahead 160, restoration and delivery identity checkpoint; Ken isolated 53730e24b937b81dec87ee69a171a1701ff2a5e2 clean. Prior Ken 710e7efa-c3d7-4533-9dbb-bfa82cffbb65 and Liv d2f6e7fe-4a14-4b04-b0ad-f6d689e36b7c both explicit v2 completed and fresh safe readiness. No independent full-suite acceptance.
+
+Static review: supervisor-service.js 116–118 retry key excludes attempt ID; 136 stale prepared comparison omits objective, acceptance scope, payload target and scope; 57 duplicate inventory IDs can evade membership/length check; 138 global stale prepared blocks unrelated work. workspace-restoration.js 5 coerces tuple types and NUL joins, 23–25 duplicate grant ordering may mask revocation; require canonical typed tuple and fail closed on conflicts, freshness evidence. Findings sent in new structured tasks.
+
+Ken 0c2c5e18-01ce-4760-92a2-0c48de39014d submitted 18:39:21 UTC: coordination retry identity, exact payload, scoped quarantine, receiver and Git recovery. Liv b808cf39-3146-436d-afbc-199f272e675e submitted 18:39:24 UTC: restoration corrections, native and browser actual transport, reviewed integration. Liv remains single integration owner. Both submissions confirmed, execution not yet verified. No live activation or permission changes. Continue full backlog; no plan declared complete.

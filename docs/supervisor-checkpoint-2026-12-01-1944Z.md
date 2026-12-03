@@ -1,0 +1,7 @@
+# Supervisor checkpoint 19:44 UTC
+
+Main 4920b9ef6a3e1d946aa0265133428e0e0ad87a06 ahead 162; Ken isolated cbc38d3c4ba826b6dc8d94eb725dd83e2b515c3e. Recovered latest tasks from 1852Z checkpoint: Ken c5888896-a17e-4929-98fa-3d11b209b73c and Liv 55f37ec8-6586-47d5-8702-7569e60faf82, both explicit v2 completed; fresh safe empty prompts, no background work reported. No independent full acceptance.
+
+Source review: candidate supervisor-service.js projectTaskEvidence iterates all ledger intents before current scope check; stalePrepared filters all unresolved intents and refuses foreign-scope prepared work. Duplicate target detection compares full binding rather than actual agent identity. Main workspace-restoration.js skips malformed grants during conflict detection, allowing a valid same-agent grant alongside malformed revoked grant; grants/revocations unbounded, attempts type not strictly validated. Require adversarial tests and scoped correction before acceptance.
+
+New structured submissions: Ken d2e6c3a8-5084-4219-9089-de211429d9ff (isolated scope/fencing, Plan02/06/11/12); Liv fa76455d-3596-4a86-ac8e-e3d350f70c1c (restoration, actual native/browser wiring, sole main integration owner). Both transport submitted, execution not yet verified. Shell and Git commit gates disabled; no bypass, live activation or permission changes. Continue requirement matrix and independent review; full plans not accepted.

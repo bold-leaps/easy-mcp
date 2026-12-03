@@ -1,0 +1,7 @@
+# Supervisor checkpoint 21:10 UTC
+
+Main 43d69f36f949ccfeccb6a7df555f70abaa2d3620 ahead 163; Liv reports 313/313 sequential tests and diff check. Ken isolated a667b7730ff178f2dc5ac3a94b7bd0722479f865 reports 328/328, 19 service tests. Previous tasks d2e6c3a8-5084-4219-9089-de211429d9ff and fa76455d-3596-4a86-ac8e-e3d350f70c1c both completed per durable registry. Fresh safe empty prompts verified; prior readiness problem resolved.
+
+Reviewed main pilot composition, transport, task registry and Plans 12/13. Findings: task registry strips exact verification provenance and does not check terminal result against authoritative lifecycle; pilot permits dispatch_enabled while service disabled, infers async from function constructor, delivery can override receiver receipt fields. Require exact binding, coherent gates, explicit async contract, current authorization and durable actual task registry integration. Browser worker/server and supervisor wakeup continuation still need production-compatible disposable wire acceptance; restoration needs actual UI wiring. Native installed capability proof and safe Git transaction integration remain incomplete.
+
+New submitted tasks: Ken 6064e925-b2a4-47ef-976a-9edb38444c69 (pilot, authority, actual registry and Git); Liv 80c9c23a-e26e-4af1-922e-72a90921961d (browser worker/wakeup, restoration, native transport and reviewed integration). Both instructed to continue multiple independent milestones. No live activation, restart, permission changes, installation, push or gate bypass. Full design acceptance not established.

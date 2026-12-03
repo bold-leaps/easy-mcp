@@ -1,0 +1,7 @@
+# Supervisor checkpoint 23:14 UTC
+
+Main 3a96f4e30f59793c6f58dc371a63cb6b39681a8a ahead 167. Liv ea003605-ca71-4103-a5b9-edd02856c08c completed, reports 324/324; browser worker review/continuation integrated. Ken 2aae0e20-7b34-4071-992d-b1f7ef01843a completed, candidate 74707f6a8950891fec52fcc7dd63ac8debc1ad28 reports 335/335 and 35 focused, positive disposable MCP task/result/review/restart/dependent cycle. Counts reported, not independently executed.
+
+Source review: candidate supervisor-server-adapter.js:31-33 includes observed_at in generation, fresh captures may invalidate reservations; :67-82 modulo allocation reuses agents and needs unresolved-task exclusion. Main browser-worker-inbox.js:15,77,85,109 hashes String(object), not exact result; :83-87 continuation lacks atomic parent-child idempotency; credential scope/revocation and replay gap require correction. No plan accepted solely on tests. Native installed-client capability and controlled live acceptance remain unverified.
+
+Both previous tasks terminal and safe empty prompts observed. New submissions Ken 623bf46b-5461-45ec-8fd4-883de13a73ef (production cycle corrections, task authority, Git), Liv 80cdcdd8-39d5-45b4-b34c-2a608fcdc289 (browser digest/continuation/revocation, native/restoration/TUI, sole integration owner). Continue remaining manifest milestones. No live gates changed, push, restart, installation or permission changes.

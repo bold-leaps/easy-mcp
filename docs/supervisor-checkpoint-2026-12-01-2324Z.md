@@ -1,0 +1,7 @@
+# Supervisor checkpoint 23:24 UTC
+
+Main 7c2e20ac846adeec5867aa2bb5a1e7757ec7eb4b ahead 168. Ken 623bf46b-5461-45ec-8fd4-883de13a73ef and Liv 80cdcdd8-39d5-45b4-b34c-2a608fcdc289 explicitly completed v2, no supervisor verification; Ken candidate hash not independently established. Both safe empty prompts observed before new submissions.
+
+Independent main source/test review: supervisor-server-adapter.js semanticGeneration includes ledger revision, allocation traverses all plan items without dependency/terminal eligibility or global unresolved occupancy; test-supervisor-server-adapter.js tests status-only allocation, not positive dispatch. browser-worker-inbox.js derives next cursor from globally retained wakeups, so complete eviction of one scope resets its cursor and hides gaps; test-browser-worker-inbox.js only exercises single-scope eviction. Legacy update path without state/token requires production boundary audit. No independent full-suite execution (shell disabled); Git commit disabled. No acceptance claimed.
+
+New structured submissions: Ken 70ea0442-b076-4a8b-9ce0-275a184bfe49 (isolated supervisor cycle, terminal authority, Git concurrency and acceptance matrix); Liv b5a06d31-2f1b-4d51-9ad1-576d2917ff97 (durable scoped cursor, credential boundary, reviewed integration, native/restoration/TUI). Liv sole main integration owner. Both submissions succeeded; execution not yet verified. No live activation, push, restart, installation, permission or credential changes. Continue manifest milestones and independent review.

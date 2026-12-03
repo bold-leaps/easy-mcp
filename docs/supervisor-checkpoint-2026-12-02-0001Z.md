@@ -1,0 +1,7 @@
+# Supervisor checkpoint 00:01 UTC
+
+Main 4072f7a03d99da76dba03816442a1d3145063c09 ahead 169, Persist scoped browser wakeup high water. Ken 70ea0442-b076-4a8b-9ce0-275a184bfe49 and Liv b5a06d31-2f1b-4d51-9ad1-576d2917ff97 completed v2, no supervisor verification; both fresh safe empty prompts. Ken candidate hash not independently established.
+
+Independent source/test review on main: browser-worker-inbox.js:179 misses replay gap when all retained events evicted but cursor below high water; test-browser-worker-inbox.js:72 explicitly expects false. Provisioning :61 initializes missing counter to zero without retained/ambiguous migration check. Supervisor-server-adapter.js:39-46 still hashes attempts including newly prepared state; :98-117 allocation lacks global unresolved-worker pre-reservation and uses plan order; :118-129 may retain stale eligible binding. Positive dispatch and concurrency evidence needed. No independent full-suite execution (shell disabled); Git commit disabled. No acceptance claimed.
+
+New structured tasks submitted successfully: Ken ee84d337-55f3-441d-afcf-e1a9a9d9ea2f isolated supervisor/authority/Git work; Liv f002f73f-2408-40e2-bb84-2387efb09501 browser gap/migration corrections, native/restoration/TUI, reviewed integration. Liv sole main integration owner. Execution not yet verified. No live activation, push, restart, installation, permission or credential changes. Continue requirement matrix and review.

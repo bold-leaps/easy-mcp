@@ -1,0 +1,5 @@
+# Supervisor checkpoint 21:56 UTC
+
+Main ab49bdff593ed7c42f4558b99086b62e3cd2bdc2, ahead 164; Liv reports 316/316 sequential tests. Ken isolated 50e5c88ee7992dca002698d136a228d6d960b2dc reports 330/330, focused 30/30. Previous tasks 6064e925-b2a4-47ef-976a-9edb38444c69 and 80c9c23a-e26e-4af1-922e-72a90921961d both completed per registry, both safe empty prompts observed. Candidate provenance fixes await reviewed integration.
+
+Reviewed roadmap and main supervisor-service.js: evidence projection still lacks exact receipt/task/attempt binding at service boundary; production server composition and complete ledger inventory remain missing acceptance. Offline tests alone do not establish full design completion. New tasks Ken 30deaa11-8da7-4daa-942d-557574ca2b1f (actual server composition, authoritative registry, receiver gates and Git route); Liv 9405021c-e397-4e78-ab58-aa5247f6f395 (reviewed integration, actual browser worker reporting/wakeup wire, restoration and native transports). Both submitted through safe auto mode. No live activation, restart, permission/credential changes, install, push or bypass. Continue all unblocked criteria.

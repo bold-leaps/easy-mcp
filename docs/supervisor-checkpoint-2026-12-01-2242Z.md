@@ -1,0 +1,7 @@
+# Supervisor checkpoint 22:42 UTC
+
+Main 4ebc92d0b00edbe54905160b0a2416f258a21634 ahead 166; Liv task daa87577-6a17-45cc-a3f0-7e769ea5391d completed, reports 323/323. Ken task 611b6a98-928a-414b-b6c5-2d574a00a142 completed, candidate 7133b00 reports 334/334 and 34 focused. Both safe empty prompts observed before new submissions. Main adds scoped browser workers, typed wakeups, supervisor MCP status/cycle and inventory corrections. Counts agent-reported, not independent execution.
+
+Source review main supervisor-server-adapter.js:34-48,110-119 semantic generation includes ledger revision which may self-invalidate on reservation; 77-105 inventory count not exact IDs, allocation consumes agents before eligibility and prior binding not revalidated; 123-134 final authorization callback only checks global dispatch gate. Require positive disposable production delivery and review-driven continuation, exact fresh authorization and restart proof. Plans12/13 still incomplete; roadmap requires controlled client acceptance. No live gates changed.
+
+New submitted tasks Ken 2aae0e20-7b34-4071-992d-b1f7ef01843a (production cycle, authority, Git), Liv ea003605-ca71-4103-a5b9-edd02856c08c (browser end-to-end, native transports, restoration, remaining TUI/browser criteria, sole integration owner). Continue eligible implementation, no live activation, push, restart, installation, permission/credential changes or bypass.

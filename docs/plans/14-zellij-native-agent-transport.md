@@ -1,0 +1,293 @@
+# Plan 14 — Reliable Zellij agent transport using unmodified upstream Zellij
+
+Status: proposed engineering roadmap, 2026-12-03. Target baseline: upstream Zellij 0.46.1 (released 2026-11-24), verified against the official release listing and user guide on 2026-12-03. This is a new plan, not an assertion that the installed versions or new transport are already accepted. The human requested no changes to Zellij itself. No fork, patches, embedded custom distribution, private IPC protocol, or replacement of upstream binaries with modified builds. A separately built optional Easy MCP Rust/WASM plugin may use public upstream APIs only.
+
+## 1. Objective and scope
+
+Make Easy MCP terminal-agent dispatch reliable, measurable and recoverable under ordinary load, slow redraw, concurrent agents, transient disconnects and changing TUI layouts. Eliminate unnecessary subprocesses and repeated screen polling by adopting upstream event streams. Distinguish a message that was never submitted, a transport-level submission, agent acceptance, execution, terminal result and supervisor verification. Preserve manual human control and existing authority. Avoid both lost work and duplicate work.
+
+This plan complements Plans 02, 04, 07, 09, 10, 11 and 12; browser delivery remains Plan 05/13. Prefer authenticated client-native task acceptance when implemented and authorized; terminal transport remains useful for clients without a supported native API. Keep Zellij as the human-visible terminal multiplexer. The initial solution is Node.js and official CLI commands, not a mandatory plugin.
+
+## 2. Current baseline and hypotheses
+
+Inspection of main's lib/zellij.js on 2026-12-03 shows the existing transaction: check authorization/identity/readiness; persist instruction file and delivery; invoke action paste; persist paste_accepted; run action dump-screen (up to three attempts, 100 ms delay between attempts); match the agent-family-specific visible composer; revalidate target; persist enter_attempted; invoke action write with byte 13; persist enter_accepted and submitted. The three capture attempts also have separate command timeouts, so the nominal 100 ms delay is not an end-to-end deadline. Current limits include a 100 KiB instruction, 1 s status cache, 1 h ordinary instruction-file retention and 24 h unresolved retention. Confirm current implementation at the start of work; these are inspected defaults, not new requirements.
+
+Previously observed Codex and Antigravity failures had paste_accepted with no enter_attempted. Wrapped drafts, hint-free footers and delayed/incomplete observations caused composer verification to fail. Live Codex deliveries succeeded after the earlier Easy MCP correction and service restart. That is evidence of a verification/control-path defect, not proof of a Zellij defect. Other plausible causes are subprocess startup/IPC queuing, PTY delivery, agent event-loop and paste processing, render throttling, host contention, human edits, and stale identity or authorization. Measure before attributing blame.
+
+Zellij 0.46.1 upstream provides:
+- action paste (bracketed paste), action send-keys Enter, targeted pane IDs, structured list-panes/list-tabs;
+- subscribe --format json: initial rendered viewport, changed viewport updates, pane close notifications;
+- events: initial session state and structured lifecycle/focus/mode events (introduced in 0.46.1);
+- plugin pipes, pane-render events and run_action/ActionComplete with correlation context. Pane-render reports are periodic, not a byte-level PTY stream. Plugin action completion is NOT application-level acceptance.
+
+No claim of atomic paste+Enter or guaranteed agent consumption from any of these APIs. Session events are not a durable journal. A silent unchanged viewport is normal, not itself proof of a disconnected stream. A pane ID/title alone is not stable process or agent identity.
+
+## 3. Non-negotiable invariants
+
+1. Easy MCP remains the sole authority for role, workspace, enabled agent, supervisor lease/fence, target identity, draft safety, mode, task and effective policy. No plugin or worker can expand grants, enable Shell, bypass folder jail, approve menus, override permissions or run arbitrary commands.
+2. Pin installation, explicit Zellij session, session-server lifetime/epoch, terminal pane ID, tab/agent binding, verified process lifetime where available, client family/session and workspace generation. Resolve changes conservatively. Never choose the currently focused pane or a similarly named replacement.
+3. New autonomous assignments require strict idle/start semantics (no active/background work, human draft, interactive menu, compacting or unknown state). Steering is a separately authorized and tested action, not an idle-start substitute. Existing explicit human overrides are not silently expanded by this plan.
+4. Serialize effects per exact target across cooperating processes/transport implementations. Use existing supervisor lease and durable attempt reservation plus a process-safe lock; recheck fence and effective policy immediately before each effect. Different independent panes may proceed concurrently within bounded host capacity.
+5. Persist intent before paste and before Enter. Never automatically repeat an ambiguous effect, fall back to another transport mid-attempt, clear a human draft, force focus, inject Ctrl-C, or press Enter merely because a timer elapsed. Do not inject a trailing newline as a substitute for proof of safe composer ownership.
+6. Exact own-paste verification uses the currently bound client-specific composer, not global text occurrence in scrollback, transcript or rendered tool output. Handle physical wrapping and Unicode safely; no normalization that changes meaningful content or accepts truncation, appended text, a second prompt or a conflicting draft.
+7. Human input can race any external terminal automation. A per-pane Easy MCP lock does not lock the human out. Re-observe immediately before Enter; if evidence is stale, ambiguous or changed, stop. Document the residual time-of-check/time-of-use gap. Stronger guarantees require cooperative client-native acceptance or exclusive disposable test input, not a claim that upstream Zellij has an atomic compare-and-submit primitive.
+8. Transport success is not task completion; no supervisor verification from idle, render, attention or ActionComplete alone. Native acknowledgment must bind the same task, request, agent and attempt under existing authenticated policy.
+9. No secret-bearing payloads, terminal contents or credentials in logs, metrics, plugin diagnostics or committed fixtures. Bounded storage; redact/strip control sequences for display; treat all terminal output as untrusted data.
+10. No software installation, live session restart, enabling plugin permissions or production cutover by an agent without applicable human authorization. Ordinary tested local merges into main are already authorized; every agent works in its own worktree and merges reviewed checkpoints regularly.
+
+## 4. Version discovery and upgrade runbook
+
+### 4.1 Inventory each actual agent host and account
+
+Run as the OS account that owns the Zellij session (and separately inspect the Easy MCP service account/environment). On Linux/Bash:
+
+    hostname
+    id
+    uname -srm
+    type -a zellij
+    command -v zellij
+    readlink -f "$(command -v zellij)"
+    zellij --version
+    zellij list-sessions
+    printf 'session=%s\n' "${ZELLIJ_SESSION_NAME:-<outside>}"
+    ps -u "$(id -un)" -o pid,ppid,lstart,args | grep '[z]ellij'
+
+For each identified session-server PID, inspect the actual executable and its version (do not guess which process is the server):
+
+    readlink /proc/SERVER_PID/exe
+    /proc/SERVER_PID/exe --version
+
+Replace SERVER_PID with the identified numeric PID. A deleted executable or a different version/path signals a running old process; if inspection is denied, record unknown, not verified. Do not read or print all process environment variables (they can contain secrets). Record the real service unit/launcher, configured binary, session and effective account; for a confirmed systemd unit inspect only selected nonsecret fields, e.g.:
+
+    systemctl show ACTUAL_UNIT --property=MainPID,FragmentPath,User
+
+Use --user for user services. Easy MCP must report the absolute executable it actually launches, its observed version, session capability results, and where verified the active server version/epoch. Do not trust interactive shell PATH, a package-manager listing, or zellij --version alone.
+
+On Windows (only if Zellij runs natively there):
+
+    Get-Command zellij -All | Select-Object Source,Version
+    zellij --version
+    zellij list-sessions
+    Get-Process zellij -ErrorAction SilentlyContinue | Select-Object Id,Path,StartTime
+
+For SSH or WSL agents, inventory inside the remote Linux host or WSL distribution instead; updating the Windows laptop will not upgrade a remote session. On macOS use command -v/type -a, zellij --version, ps and appropriate process executable inspection. Keep a per-host matrix with OS/architecture, install method, CLI path/version/hash, session server PID/start/version, agent clients/versions, Easy MCP commit, probe outcomes and date. Missing evidence is explicitly unknown.
+
+### 4.2 Minimum and pinning policy
+
+Reference release and preferred initial deployment: 0.46.1. Full event transport requires subscribe JSON, events NDJSON, targeted paste, targeted send-keys, complete structured inventory, and correct server behavior. Require all needed functional probes; a numeric version alone does not grant capabilities. Existing pre-0.46.1 sessions may stay on the reviewed legacy fallback. A 0.46.0 or vendor backport may support a subset; record individual support instead of assuming parity. Future releases are candidates only after regression/compatibility testing. No floating latest in production. Pin absolute binary path and hash; avoid accidental PATH changes. Do not require Rust installation on deployment hosts for the CLI-only stages.
+
+### 4.3 Stage an unmodified official Linux binary side by side
+
+Preferred for existing remote Linux sessions: download the upstream release artifact, verify its published checksum, install into a versioned user-owned directory, keep the old binary untouched. Check release assets at https://github.com/zellij-org/zellij/releases/tag/v0.46.1. The Linux GNU archive is the normal glibc build; musl is the static alternative if the host requires it. Confirm architecture, ABI, asset names and checksum before proceeding. Example for Linux x86_64/glibc, Bash, with curl, tar and sha256sum available:
+
+    set -euo pipefail
+    VERSION=0.46.1
+    ARCH=x86_64
+    test "$(uname -m)" = "$ARCH"
+    ASSET="zellij-$ARCH-unknown-linux-gnu.tar.gz"
+    BASE="https://github.com/zellij-org/zellij/releases/download/v$VERSION"
+    STAGE=$(mktemp -d)
+    cd "$STAGE"
+    curl --fail --location --show-error --output "$ASSET" "$BASE/$ASSET"
+    # Obtain the release's published archive digest (requires existing jq).
+    curl --fail --location --show-error \
+      "https://api.github.com/repos/zellij-org/zellij/releases/tags/v$VERSION" \
+      -o release.json
+    DIGEST=$(jq -er --arg asset "$ASSET" --arg tag "v$VERSION" '
+      select(.tag_name == $tag and .draft == false and .prerelease == false)
+      | [.assets[] | select(.name == $asset and .state == "uploaded")]
+      | select(length == 1) | .[0].digest
+      | select(type == "string" and test("^sha256:[0-9a-f]{64}$"))
+    ' release.json)
+    printf '%s  %s\n' "${DIGEST#sha256:}" "$ASSET" | sha256sum -c -
+    # If the digest is unavailable, STOP and obtain the exact matching
+    # published checksum manually; verify which artifact it covers.
+    tar -tzf "$ASSET"
+    tar -xzf "$ASSET" zellij
+    ./zellij --version
+    DEST="$HOME/.local/opt/zellij/$VERSION"
+    install -d -m 0755 "$DEST"
+    # Refuse to overwrite an existing version with different bytes.
+    if test -e "$DEST/zellij"; then
+        cmp "$STAGE/zellij" "$DEST/zellij"
+    else
+        install -m 0755 "$STAGE/zellij" "$DEST/zellij"
+    fi
+    "$DEST/zellij" --version
+    sha256sum "$DEST/zellij"
+
+The checksum step uses the release metadata's asset digest when available; alternatively obtain the exact matching upstream checksum asset and verify the artifact it names. No guessed checksum or assumption about checksum filename/content. The GitHub REST API documents the release asset digest field (https://docs.github.com/en/rest/releases/assets). A checksum distributed by the same upstream protects against accidental corruption, not every supply-chain threat; verify publisher/release provenance and signatures/attestations when available. For aarch64 use the corresponding official asset after checking uname -m. For musl use the matching documented archive and checksum. Inspect archive members before extraction; do not extract unexpected paths. Clean the temporary directory after recording the approved artifact/hash.
+
+Alternative existing installation methods: use the same OS package manager (e.g. check dnf info zellij / apt-cache policy zellij / brew info zellij before selecting the exact available version). Do not assume repositories offer 0.46.1. If Cargo is already installed and authorized, the source-build alternative is:
+
+    cargo install zellij --locked --version 0.46.1 --root "$HOME/.local/opt/zellij/0.46.1-cargo"
+    "$HOME/.local/opt/zellij/0.46.1-cargo/bin/zellij" --version
+
+For Windows native, choose the official versioned ZIP or MSI from that same release, verify SHA-256 using Get-FileHash, stage ZIP into a separate version directory or upgrade through the existing installer/package channel after checking exact version. Prefer side-by-side testing rather than globally overwriting an active installation. No unpinned curl-to-shell installer. No sudo or global replacement needed for side-by-side Linux staging.
+
+### 4.4 Isolated smoke test against the actual candidate server
+
+Use an authorized disposable test account or unique isolated socket/config directory and session, never the active agent session. Example Bash commands (run outside a live Zellij pane, or remove inherited ZELLIJ/ZELLIJ_SESSION_NAME only in this test shell):
+
+    Z="$HOME/.local/opt/zellij/0.46.1/zellij"
+    "$Z" --version
+    "$Z" subscribe --help
+    "$Z" events --help
+    "$Z" action paste --help
+    "$Z" action send-keys --help
+    "$Z" action list-panes --help
+    export ZELLIJ_SOCKET_DIR="$(mktemp -d /tmp/easy-mcp-zj.XXXXXX)"
+    unset ZELLIJ ZELLIJ_SESSION_NAME
+    S="easy-mcp-plan14-test"
+    "$Z" attach --create-background "$S" -- /bin/cat
+    "$Z" --session "$S" action list-panes --json
+
+Confirm the actual command syntax from candidate help, explicit session name, unique socket directory and terminal pane ID before proceeding. /bin/cat is only a disposable echo fixture, not evidence of agent acceptance; use a purpose-built raw/bracketed-paste fixture for the benchmark. In two separate terminals with the same test socket environment, set Z and S as above and replace terminal_N with the discovered test pane ID:
+
+    "$Z" --session "$S" events
+    "$Z" --session "$S" subscribe --pane-id terminal_N --format json
+
+Then in a third test shell with the same environment:
+
+    "$Z" --session "$S" action paste --pane-id terminal_N "plan14-smoke-unique-id"
+    "$Z" --session "$S" action send-keys --pane-id terminal_N Enter
+
+Observe initial_state, initial pane_update, updated viewport and the test program's response; verify server PID/version and that the session and selected pane match. Use bounded timeouts in automation, check exit codes, stdout schemas, stderr and actual fixture acceptance. Test two panes without focus switching, one close event, subscription reconnect and session termination. Stop streams, then terminate ONLY the named disposable test session using the candidate CLI's documented kill-session command; remove only its own temporary directory after verifying no server still uses it. Never use kill-all-sessions or remove shared sockets. If an option is absent or a probe fails, leave production unchanged and record unsupported capability.
+
+### 4.5 Production rollout and rollback
+
+1. Record current binary hash/path, active session-server versions, configuration/layouts, pending tasks, uncertain delivery attempts and effective permissions. Back up configuration and Easy MCP's supported durable stores; do not copy credentials into logs or repo. Checkpoint worktrees and instruct existing agents to stop at a safe boundary before any session migration.
+2. Test the candidate side by side, including actual installed agent client versions in disposable sessions. Compare baseline and candidate before changing the service. Run Plan 10 independent review.
+3. A client upgrade is NOT a server upgrade. Upstream documents cross-version attach where IPC contract versions match, but older installed releases may not share that contract and an existing server does not acquire new code/features when its binary on disk is replaced. Do not assume a new client can use events against an old server. Probe actual running session. Leave active old sessions and their original binary alone when necessary.
+4. Prefer a new candidate session under the same approved account and a distinct explicit name, with staged configuration and isolated test socket initially. Move agents only after authorized handover/checkpoint and revalidate grants; no automatic migration or duplicate assignment. A resurrected layout does not restore an arbitrary live process or prove task continuation.
+5. After human approval, change Easy MCP launcher/config to the verified absolute candidate binary and explicit approved session/socket context. Restart Easy MCP only when required; do not kill Zellij or agent processes just to restart MCP. Re-run service-context probes and live synthetic smoke. Keep fallback selectable, preserve durable receipts and suspend unresolved targets.
+6. If regression occurs, disable event/plugin dispatch for new attempts, drain/reconcile existing attempts, restore previous binary/path/config and legacy mode; no silent cross-version attach. Keep old sessions if still running. If a candidate session must be replaced, perform the same explicit task handover. Never replay a delivery whose paste/Enter outcome is ambiguous. Rollback must not discard task, grant, journal or result evidence.
+
+## 5. Target architecture
+
+    Easy MCP tool/role gates + task authority + supervisor fence
+                          |
+              Durable delivery coordinator
+                          |
+         +----------------+----------------+
+         |                                 |
+    Zellij CLI effect adapter        Observation manager
+    paste / send-keys               events + subscribe (NDJSON)
+         |                                 |
+         +---------- upstream Zellij ------+
+                          |
+             Agent PTY / TUI / native adapter
+                          |
+         authenticated receipt / result (where supported)
+
+Keep Node.js orchestration and existing tool interfaces. Introduce a versioned transport adapter, not a parallel task registry. Candidate modes: legacy_poll, stream_observe (shadow read-only), stream_dispatch, optional_plugin. Configuration names are proposals; map them to existing settings and catalogue conventions. Default legacy behavior unchanged until reviewed activation. Never use a fallback to repeat an effect already attempted.
+
+### 5.1 Capability and identity module
+
+Proposed lib/zellij-capabilities.js: discover pinned executable, version/hash, available commands, runtime session feature probes, process identity evidence and diagnostic reasons. Cache immutable binary data by path/hash; session evidence by session-server epoch. Invalidate on process replacement, config change, socket context change or stream reconnect. Use execFile/spawn with fixed argv and an explicit sanitized environment, no shell interpolation. Use explicit session on every CLI action. No raw undocumented sockets. Missing proof disables enhanced mode, not the existing safe fallback.
+
+### 5.2 Event-driven observation module
+
+Proposed lib/zellij-observer.js: one lifecycle stream per approved session (scope/filter as supported) and one multiplexed content subscription for the approved terminal panes, not all unrelated panes. Validate NDJSON with bounded byte/line buffers, schema version adapter, UTF-8/control-sequence handling, monotonic arrival times and per-connection epoch. Keep only the latest necessary viewport in memory; no scrollback collection by default. Deduplicate identical snapshots. Record local sequence, not a fabricated upstream event ID. Treat events and pane streams as independently ordered; reconcile against a fresh complete inventory and process identity before mutations.
+
+Spawn nonblocking children; bounded stderr, restart with jittered exponential backoff (initial proposal 250 ms to 10 s), abort on revoke/shutdown, avoid orphan children. On disconnect, mark source stale immediately, invalidate prepared observations and block new writes from that source. Require initial_state plus initial pane snapshots and fresh authorization/identity checks on reconnection. Unknown event types never imply readiness; known malformed or overflowing streams quarantine/reconnect. Quiet viewports are normal; use process-liveness checks and a bounded periodic authoritative read-only reconciliation (initial 5 s; tune from measurements). A fresh safe mutation check may still need a dump-screen; streams reduce repeated polling but don't prove freshness just by being connected.
+
+Route existing statusResult/composerMatchesInstruction through normalized observations. Keep existing native telemetry precedence where verified. Do not split UI and dispatch into inconsistent readiness definitions. Publish source, age, confidence, stream health and capability availability additively to existing TUI/MCP status; no event-per-keystroke remote disclosure.
+
+### 5.3 Delivery state machine and correlation
+
+Use existing delivery-store and task IDs, per-target process-safe serialization and supervisor lease reservation. Before any terminal side effect, persist request_id, task_id/attempt_id if any, target binding, policy/fence generation, transport, instruction reference/hash, adapter version, owner and attempt timestamps. Short generated instruction-reference wrapper stays inside existing size limits. Use unique request token bound to the exact instruction, not a token the model can forge as authoritative acknowledgment. Persist files with appropriate owner-only access.
+
+    prepared -> paste_attempted -> paste_accepted
+             -> composer_verified -> enter_attempted -> enter_accepted
+             -> submitted (transport)
+             -> agent_acknowledged (separate authenticated evidence)
+             -> task running / result / independently verified (existing task protocol)
+
+Record terminal outcomes as refused_before_effect, paste_unverified, pasted_not_submitted, enter_outcome_unknown, submitted_unacknowledged, or accepted, as additive reasons/evidence rather than breaking existing enums. A crash after persisted paste_attempted or enter_attempted but before a receipt is uncertain, not proof of no effect. If a persisted receipt proves no Enter was invoked, report that precisely; legacy records without proof remain unknown.
+
+Algorithm:
+1. Reserve and fence attempt, ensure exact scope and strict readiness, subscribe before paste and establish baseline snapshot/epoch. Obtain fresh complete inventory and composer proof; use legacy safe observation if enhanced mode has not been selected for this attempt.
+2. Recheck authorization, target and draft; persist paste_attempted. Issue upstream action paste once, explicit terminal ID, session and binary. Persist outcome. A timeout is ambiguous, not permission to retry.
+3. Wait asynchronously for a new relevant composer observation, including events that arrive before the paste process exits (buffer bounded observations during the call). Initial or pre-paste snapshots alone cannot verify the paste. Use exact current composer proof and unique instruction wrapper. Accept a later safe full snapshot with matching identity if the stream changes are coalesced; never accept stale generation. Transient incomplete redraw may trigger bounded read-only recapture. Definitive conflicting text, menu, background work, replacement, revocation or ambiguous ownership stops. Initial configurable monotonic deadline 5 s (test/tune; cap 15 s) for post-paste verification; no sleep-only Enter. Independent command and total attempt deadlines.
+4. Immediately before Enter, acquire final fresh composer/target/authority proof and compare generation/digest. If it changed or freshness cannot be established, pause with evidence. Persist enter_attempted, then call upstream action send-keys --pane-id terminal_N Enter exactly once. Compare to legacy byte 13 on disposable fixtures; retain legacy only if tested and pinned for that client.
+5. Persist enter_accepted only when upstream reports success. Watch for post-submit observation (composer clears, current run begins) as heuristic, separately from authenticated agent acceptance. If composer remains, do not automatically press Enter again. Update phase/reason and show operator-visible pending state.
+6. On terminal-stream failure, process death, lost lease or restart: recover durable attempt, read-only re-observe and reconcile task receipts. No silent resend. A safe explicit resume operation for a proven own pasted draft may be designed later: same immutable request, no prior Enter attempt proven, exact target/composer/fence and current authorization, explicit human confirmation unless a separately reviewed policy authorizes it. Never resume unknown Enter outcome automatically.
+7. Retain unresolved instruction file and ledger evidence until adjudicated within a defined quota and retention policy; do not let routine cleanup make an outstanding request unreadable. If retention expires, surface a tombstone/unavailable reference and block replay; never delete active unresolved evidence silently. Bound quotas by denying new work rather than evicting needed recovery evidence. Coordinate with existing one-hour/24-hour cleanup and task authority.
+
+## 6. Measurement and root-cause experiment
+
+Implement an instrumented fixture before switching live dispatch. Use a disposable PTY/TUI receiver (Node or Python with existing dependencies) that enables bracketed paste, records receipt of bracket markers and payload, stages its composer, supports configurable delayed/partial redraw, and counts Enter and unique accepted IDs. Fixture never executes received instructions. Use separate read-only observation and trusted test-channel timestamps; no claim that fixture behavior equals real Codex. Validate with installed agent TUIs using harmless synthetic work in isolated projects, with owner approval for provider usage and native receipt tools where supported.
+
+For each request capture UTC for audit, local monotonic deltas for timings: queued, lease acquired, precheck complete, paste process spawned/exited, fixture PTY paste received, first changed render, first exact composer proof, final precheck, Enter process spawned/exited, fixture Enter received, first post-submit observation, native acknowledgment. Cross-process timestamps require an explicit comparable host clock or calibrated correlation; don't subtract arbitrary clocks. Report p50/p95/p99/max, sample size, error/timeout count, CPU/RSS and subprocess count. No raw prompts, paths with secrets or transcript in metrics. Native acknowledgment latency is not model completion latency.
+
+Run baseline and candidate in same host/account, same agent versions and pane geometry, fixed input and comparable load. Compare:
+- existing dump-screen + raw write 13;
+- stream observation shadow + existing effect path;
+- stream observation + send-keys Enter;
+- optional plugin only if remaining measured benefit justifies it.
+Test warm/cold subprocess, idle/loaded CPU, multiple agents (1/2/4/7 or actual capacity), narrow/wide/resized panes, ASCII/Unicode/wrapped instruction reference, slow redraw, partial render, hidden/unfocused panes, human draft/typing, modal, active work/background, context compaction, agent exit and pane replacement. Inject command timeout, nonzero exit, malformed NDJSON, dropped/coalesced observations, disconnect/reconnect, restart before/after paste and Enter, stale lease, revoke and file cleanup. Randomize delays and preserve deterministic seeds. Measure original and new Zellij versions side by side, not simultaneous against same pane.
+
+Classify failures: precheck refused, paste IPC error, paste not received by fixture, composer not rendered, composer parser mismatch, authorization/identity invalidated, Enter never attempted, Enter attempted but unconfirmed, Enter arrived but receiver did not submit, submitted without application receipt. Only evidence from the instrumented receiving fixture or actual native integration can isolate PTY/application-level loss. A Zellij subprocess returning success is not sufficient. Host bottleneck claims require measurements from the actual agent host, not inferred from inference-server hardware.
+
+## 7. Optional upstream plugin (conditional later phase)
+
+Only if CLI streams plus send-keys leave a demonstrated material bottleneck or observation gap, evaluate a repository-local plugin, e.g. plugins/easy-mcp-bridge (Rust compiled to WASM). No custom Zellij build. Pin matching public zellij-tile SDK version and toolchain/target from upstream template/docs; commit Cargo.lock and reproducible build instructions; verify release hash and compatibility. Use available build tools; installation of missing Rust target/deps is separately approved. Keep plugin optional, default off and scoped to one approved session.
+
+Candidate public APIs: pane subscriptions/PaneRenderReport, PaneUpdate, run_action and ActionComplete with request correlation metadata, targeted input commands where verified, private-directed plugin pipes for external integration. Proof-of-concept must verify exact action types, pane targeting, bracketed paste semantics, permission names, output and correlation on 0.46.1; do not invent methods or assume ActionComplete for every raw write. Use existing Easy MCP coordinator and durable authority; plugin is transport executor/observer, not a second supervisor or independent queue owner. Bound per-pane command queues and ensure all cooperating input shares one fence/lock. Use a versioned narrow typed pipe schema, correlation IDs, no arbitrary action passthrough. Private-directed pipe routing is not authentication; assess local-user threat model and prevent bypass of current Easy MCP tool gates. If safe authorization cannot be established with supported APIs, restrict plugin to read-only observation or reject it.
+
+Request only necessary explicit permissions: ReadApplicationState/ReadPaneContents for observation; RunActionsAsUser or WriteToStdin only if required by proven targeted action. Verify any pipe permission required by actual SDK. No blanket FullHdAccess, RunCommands, InterceptInput, Reconfigure, clipboard, environment-variable read, network or web-server authority. Never suppress permission dialogs. No credentials in plugin configuration or pipe args/logs. Human manual input remains possible. ActionComplete is upstream action evidence only, not a guarantee of PTY consumption or agent acceptance. Benchmark against stream_dispatch; retain CLI as preferred if benefit is marginal. Plugin failure cannot cause a second paste/Enter.
+
+## 8. Implementation stages and workstreams
+
+| Phase | Deliverable | Exit condition |
+| --- | --- | --- |
+| A | Inventory, pinned binary/version diagnostics, baseline timing | Per-host evidence and reproducible failure taxonomy; no change to dispatch |
+| B | Disposable receiver and fault-injection benchmark | Reproduce delayed redraw and distinguish transport from application failures; baseline report |
+| C | Capability module and shadow observer | Both streams validated; reconnect, scope, epoch and stale-source tests; compare readiness with legacy |
+| D | Durable event-driven delivery coordinator | Exact composer, fenced per-pane serialization, once-only effects, typed phase receipts, crash/restart tests |
+| E | Client matrix and acceptance | Real fixture benchmark, installed agent disposable smoke, independent review, rollback drill |
+| F | Controlled live rollout | Human-approved canary, compare metrics, no lost/duplicated task, staged expansion |
+| G | Optional plugin feasibility | Only after measured justification; public API proof, security review, measurable improvement over F |
+
+Parallel work: one agent owns capability/inventory, observation and benchmark receiver; another owns delivery coordinator, state/recovery, task authority integration and tests. Independent reviewers cover adapter-specific composer proof and upgrade/rollback. Coordinate existing Plan 02/04/07/09/11/12 owners, shared paths and schema revisions. Develop in isolated worktrees, merge reviewed local checkpoints into current main without separate approval; do not overwrite unrelated changes or block on a single integration owner. Keep older plans' unresolved acceptance visible. Review actual source and tests after every checkpoint; do not stop after documentation or passing mocks when additional fixture-testable engineering is available. Suggested paths are not mandatory; follow existing modules/conventions and avoid duplicated state stores. Integrate additive acceptance IDs into the existing backlog after reviewing its schema/revision; do not silently relabel old criteria.
+
+## 9. Acceptance criteria (proposed measurable thresholds)
+
+These are engineering targets, not already measured performance or absolute guarantees. Record results per client, host, version, mode and load; no averages hiding a failing client. Use actual CLI and real upstream session in integration tests, not only mocked execFile.
+
+| ID | Criterion |
+| --- | --- |
+| p14-version | Pinned CLI path/hash/version and actual session-server identity/capability evidence; old/new mixed-version and unavailable-feature behavior tested; no implicit upgrade |
+| p14-observe | Initial snapshots, changed render and pane lifecycle events correctly scoped; bounded NDJSON parser, backpressure, reconnect, epoch invalidation; no unrelated panes or secrets exposed |
+| p14-own-paste | Exact current own draft verified across wrapped/narrow/wide Unicode and changing footers; every conflicting or ambiguous fixture stops without Enter |
+| p14-delivery | At least 1,000 safe deliveries per tested fixture configuration under normal/load profiles; zero duplicates, wrong targets, draft overwrites or unsafe submissions; at least 99.9% confirmed fixture acceptance on eligible healthy attempts, with all failures classified |
+| p14-latency | Initial target p95 <= 1 s and p99 <= 3 s from paste acceptance to Enter acceptance on healthy local eligible fixture attempts; compare to baseline, report host/load and exclusions; model acknowledgment separately; tune/review if not met rather than weaken safety |
+| p14-faults | Deterministic adversarial tests for every effect boundary, real process death/restart and revocation, no blind replay; durable receipt and usable recovery path for all injected uncertain attempts |
+| p14-native | Installed Codex, Antigravity, Pi, PiG and any enabled Claude/other client individually inventoried and disposable smoke-tested; target >= 20 benign eligible attempts per installed family/version initially, expand if failures; unavailable clients explicit unsupported/not tested; no claims of authenticated receipt absent supported native API |
+| p14-parallel | Seven or actual maximum approved concurrent workers; correct fencing, no target leakage or global head-of-line blocking, bounded queue/process/memory use; UI remains responsive |
+| p14-policy | Real MCP wire tests with disabled shell/tools, read-only, scope changes, revocation and expired supervisor lease; no authorization escalation through CLI/plugin |
+| p14-rollout | Reviewed full regression, upgrade and rollback drill, legacy mode intact, user-approved live canary with exact delivery and task evidence, then gradual expansion |
+| p14-plugin | Conditional only: public upstream API, narrow permission model, reproducible artifact, no bypass and a measured material benefit (proposed >=20% p95 improvement or verified removal of an otherwise unresolved transport defect); otherwise document decision to omit |
+
+For statistical context, zero failures in 1,000 independent trials does not establish a true zero failure rate (approximate 95% upper bound 0.3%). Expand campaigns when claiming tighter reliability. Safety failures are release blockers regardless of rates. Separate legitimate refusals from eligible delivery failures; publish both denominators. Do not perform thousands of paid model calls to reach fixture sample counts; use instrumented local receivers for volume and approved bounded real-client smoke tests.
+
+## 10. Operator diagnostics and completion
+
+Expose per-agent current transport, verified binary/session capability, last observation age/source, queue and lock owner, request ID, exact last phase, whether paste/Enter were attempted and accepted, acknowledgment source, uncertainty reason, and safe manual recovery status. Display e.g. "pasted; Enter not attempted: composer changed" rather than a generic message failure. Do not expose instruction text, secrets or unrelated terminal content. Add structured nonsecret metrics and a documented command/reference for checking versions without requesting unrestricted Shell through MCP. Health view must distinguish Easy MCP restart from Zellij server replacement.
+
+Close Plan 14 only when independently reviewed acceptance evidence is committed, current full regression passes, applicable live acceptance is explicitly recorded, known unsupported clients/limitations are documented and rollback has been demonstrated. A passing fixture, visible draft, process exit or idle prompt alone is insufficient. If deployment is not authorized, mark engineering complete only for proven criteria; live gate remains outstanding.
+
+## 11. Upstream references (checked 2026-12-03)
+
+- Releases and pinned artifacts: https://github.com/zellij-org/zellij/releases and https://github.com/zellij-org/zellij/releases/tag/v0.46.1
+- Installation and binary variants: https://zellij.dev/documentation/installation.html
+- Upgrade/IPC compatibility and socket namespaces: https://zellij.dev/documentation/faq.html
+- Programmatic control and CLI recipes: https://zellij.dev/documentation/programmatic-control.html and https://zellij.dev/documentation/cli-recipes.html
+- Content subscriptions: https://zellij.dev/documentation/zellij-subscribe.html
+- Lifecycle events (0.46.1): https://zellij.dev/documentation/zellij-events.html
+- Targeted actions: https://zellij.dev/documentation/cli-actions.html
+- Plugin SDK commands/events/permissions: https://zellij.dev/documentation/plugin-api-commands.html ; https://zellij.dev/documentation/plugin-api-events.html ; https://zellij.dev/documentation/plugin-api-permissions.html
+- Plugin pipes and compatibility: https://zellij.dev/documentation/plugin-pipes.html ; https://zellij.dev/documentation/plugin-upgrading.html
+
+Current installed versions, exact checksum asset name/content, actual server feature probes, latency distribution and plugin benefit have not yet been measured/verified locally. Resolve them in Phases A/B before implementation-dependent activation. Upstream documentation describes available mechanisms, not a guarantee of our agent-level delivery.

@@ -23,6 +23,7 @@ Turn Easy MCP into role-independent coordination infrastructure for active super
 | 11-portable-agent-coordination.md | Role-independent identities, task/event protocol, fenced supervision and reconciliation | 02, 04, 05, 07, 10 |
 | 12-active-supervision.md | Persistent objectives, decision/action cycle and replaceable supervisors | 10, 11; single-supervisor pilot may precede fencing |
 | 13-browser-agent-bridge.md | Bidirectional browser worker/supervisor adapter | 05, 11, 12 |
+| 14-zellij-native-agent-transport.md | Reliable terminal delivery using unmodified upstream Zellij; pinned version upgrade, event-driven observation, durable delivery, benchmarks and optional plugin | Existing Zellij/task transport; 02, 04, 07, 09, 10, 11, 12 |
 | supervisor-operating-contract.md | Portable repository instruction template | 10–13; explicit human authority |
 
 ## Existing architecture and constraints

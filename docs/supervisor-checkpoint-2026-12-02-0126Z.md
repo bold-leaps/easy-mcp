@@ -1,0 +1,7 @@
+# Supervisor checkpoint 01:26 UTC
+
+Recovered newer tasks from 0048Z checkpoint: Ken 501597b9-e862-49f9-b5c3-4dbb6f72c10d and Liv 6c4ec627-bd1b-49cd-8248-33eaf81b5caf both completed v2, no independent verification. Fresh safe prompts confirmed. Main 95928da8ebd42220a3ec278eb6c8a7de91c974aa ahead 173; da2fc51 browser worker MCP tools, 95928da receipt registry reconciliation, b9eaee4 fresh worker credentials. Liv reports 334 tests, not independently executed. Ken candidate hash not verified.
+
+Actual main adapter and test review: semanticGeneration still hashes attempts and agent readiness/order, eligible prior binding bypasses busy filter; receipt provenance checks only correlation and project, not target or authoritative result/review. Missing-task receipt regression exists but not mismatched-target coverage. Candidate fixes reported by Ken not yet independently reviewed/integrated. Acceptance withheld.
+
+New structured submissions confirmed: Ken 4dba76be-7278-45a6-9101-03736cb07d38 isolated adapter reconciliation, receipt/occupancy/identity, Plan02/06 evidence; Liv eb220cf5-a0f9-430a-91e1-814614b1c566 sole main integration owner, selective review, browser MCP authorization/replay, native/restoration/TUI and requirement matrix. Execution after submission not verified. Shell and Git commit gates remain disabled; no bypass, live activation, push, restart or permission/credential changes. Full Plans 01–13 acceptance outstanding.
