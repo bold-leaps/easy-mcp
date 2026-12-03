@@ -235,7 +235,7 @@ test('tampered approved artifact is refused before ref mutation', async () => {
   const recordsPath = path.join(storage, 'git-commit', 'records.json');
   const records = JSON.parse(fs.readFileSync(recordsPath, 'utf8'));
   const saved = records.find(item => item.id === preview.preview_id);
-  const artifact = path.join(saved.artifact_dir, saved.paths[0].artifact_name);
+  const artifact = path.join(storage, 'git-commit', 'approved', saved.artifact_id, saved.paths[0].artifact_name);
   fs.writeFileSync(artifact, 'tampered bytes\n');
   const result = await call(tools, 'git_commit', {
     preview_id: preview.preview_id, correlation_key: 'artifact-binding-1'
@@ -262,4 +262,64 @@ test('successful operation replays by scope after its preview expires', async ()
   assert.equal(replay.commit_hash, result.commit_hash);
   assert.equal(git(root, ['rev-list', '--count', 'HEAD']), '2');
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('preview artifacts serialize, bound capacity, and clean abandoned staging', async () => {
+  const isolatedStorage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-git-artifacts-'));
+  const previousStorage = process.env.EASY_MCP_AGENT_STORAGE_DIR;
+  process.env.EASY_MCP_AGENT_STORAGE_DIR = isolatedStorage;
+  const root = repo();
+  const s = state(root); const tools = toolsFor(s);
+  try {
+    const concurrent = await Promise.all(Array.from({ length: 8 }, (_, index) => call(
+      tools, 'git_commit_preview', {
+        repository: '.', paths: ['tracked.txt'], message: `concurrent ${index}`
+      }, s)));
+    assert.equal(new Set(concurrent.map(item => item.preview_id)).size, 8);
+    const artifactRoot = path.join(isolatedStorage, 'git-commit', 'approved');
+    fs.mkdirSync(path.join(artifactRoot, 'preview-deadbeefdeadbeefdeadbeef.staging'), { recursive: true });
+    for (let index = 0; index < 192; index += 1) {
+      const result = await call(tools, 'git_commit_preview', {
+        repository: '.', paths: ['tracked.txt'], message: `capacity ${index}`
+      }, s);
+      assert.ok(result.preview_id);
+    }
+    const refused = await call(tools, 'git_commit_preview', {
+      repository: '.', paths: ['tracked.txt'], message: 'capacity exhausted'
+    }, s);
+    assert.equal(refused.error_code, 'preview_artifact_capacity_exhausted');
+    assert.equal(fs.existsSync(path.join(artifactRoot, 'preview-deadbeefdeadbeefdeadbeef.staging')), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(isolatedStorage, { recursive: true, force: true });
+    if (previousStorage === undefined) delete process.env.EASY_MCP_AGENT_STORAGE_DIR;
+    else process.env.EASY_MCP_AGENT_STORAGE_DIR = previousStorage;
+  }
+});
+
+test('artifact parent symlink fails closed without foreign cleanup', async () => {
+  const isolatedStorage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-git-symlink-'));
+  const previousStorage = process.env.EASY_MCP_AGENT_STORAGE_DIR;
+  process.env.EASY_MCP_AGENT_STORAGE_DIR = isolatedStorage;
+  const root = repo();
+  const s = state(root); const tools = toolsFor(s);
+  try {
+    const gitStorage = path.join(isolatedStorage, 'git-commit');
+    fs.mkdirSync(gitStorage, { recursive: true });
+    const preserved = path.join(gitStorage, 'approved-real');
+    fs.mkdirSync(preserved);
+    const approved = path.join(gitStorage, 'approved');
+    fs.symlinkSync(preserved, approved, 'dir');
+    const result = await call(tools, 'git_commit_preview', {
+      repository: '.', paths: ['tracked.txt'], message: 'symlink boundary'
+    }, s);
+    assert.equal(result.error_code, 'preview_artifact_publish_failed');
+    assert.equal(fs.lstatSync(approved).isSymbolicLink(), true);
+    assert.equal(fs.readdirSync(preserved).length, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(isolatedStorage, { recursive: true, force: true });
+    if (previousStorage === undefined) delete process.env.EASY_MCP_AGENT_STORAGE_DIR;
+    else process.env.EASY_MCP_AGENT_STORAGE_DIR = previousStorage;
+  }
 });
