@@ -59,7 +59,6 @@ process.stdin.on('data', chunk => {
 `, { mode: 0o755 });
   const env = { ...process.env, EASY_MCP_AGENT_STORAGE_DIR: storage, EASY_MCP_PROJECT: project };
   const children = [];
-  let killed = false;
   try {
     await run('zellij', ['attach', '--create-background', session], { env });
     for (let i = 0; i < 2; i += 1) {
@@ -74,7 +73,7 @@ process.stdin.on('data', chunk => {
       .filter(pane => !pane.is_plugin && !pane.exited && /codex/.test(pane.pane_command || ''));
     assert.equal(panes.length, 2, JSON.stringify(panes));
     const agents = panes.map(pane => `tab:${pane.tab_id}/pane:${pane.id}`);
-    const runtimeEnv = { ...env, ZELLIJ: '1', ZELLIJ_SESSION_NAME: session };
+    const runtimeEnv = { ...env, ZELLIJ: '1', ZELLIJ_SESSION_NAME: session, EASY_MCP_ENABLE_SUPERVISOR_DISPATCH: '1', EASY_MCP_ENABLE_AGENT_TASK_REPORTING: '1' };
     const { createZellijController } = require('../lib/zellij');
     const probeController = createZellijController({ env: runtimeEnv, workspaceGeneration: () => 'disposable-generation' });
     assert.ok(agents.every(agent => probeController.authorizationTarget(agent, agents).continuity.process_lifetime), JSON.stringify(agents.map(agent => probeController.authorizationTarget(agent, agents))));
@@ -92,23 +91,45 @@ process.stdin.on('data', chunk => {
       throw new Error(`${error.message}; stdout=${firstOutput.slice(-1000)} stderr=${firstError.slice(-1000)} tasks=${taskDump}`);
     }
     const firstExit = new Promise(resolve => first.once('exit', resolve));
-    first.kill('SIGKILL'); killed = true;
+    first.kill('SIGKILL');
     await firstExit;
     const taskFiles = fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json');
     assert.ok(taskFiles.length >= 1);
     await waitFor(() => taskFiles.every(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).state === 'completed'), 30000, 'worker result acceptance');
+    for (const file of taskFiles) {
+      const result = JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8'));
+      assert.equal(result.result_contract_version, 2);
+      assert.equal(result.state, 'completed');
+      assert.deepEqual(result.artifacts, [`worker-${result.artifacts[0].match(/\d+/)?.[0]}.txt`]);
+      const artifact = path.resolve(project, result.artifacts[0]);
+      assert.equal(path.dirname(artifact), project);
+      assert.equal(fs.readFileSync(artifact, 'utf8'), 'safe disposable change\n');
+    }
     await run(process.execPath, ['-e', `const fs=require('fs'); const { verifyTask }=require('./lib/agent-tasks'); const root=process.env.EASY_MCP_AGENT_STORAGE_DIR+'/tasks'; for (const file of fs.readdirSync(root).filter(name=>name.endsWith('.json')&&name!=='registry.json')) { const task=JSON.parse(fs.readFileSync(root+'/'+file,'utf8')); verifyTask(task.task_id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'independent disposable review of the PTY-written result and project artifact', scope:'disposable-runtime', criteria_revision:1 }); }`], { cwd: process.cwd(), env: runtimeEnv });
     const replacement = await run(process.execPath, ['supervisor.js', 'once', '--dispatch', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[1]], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 });
     const result = JSON.parse(replacement.stdout);
     assert.ok(result.result.reconciliation_cycle.decisions.filter(decision => decision.state === 'submitted').length >= 1);
     await waitFor(() => fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json').length >= 2, 30000, 'continuation result files');
-    assert.ok(fs.readdirSync(project).filter(file => file.startsWith('worker-')).length >= 2);
-  } finally {
-    for (const child of children) child.kill('SIGTERM');
-    try { await run('zellij', ['kill-session', session], { env }); } catch {}
-    if (!killed) {
-      // The exact disposable session is the only external process this test owns.
+    const continuationFiles = fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json');
+    await waitFor(() => continuationFiles.every(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).state === 'completed'), 30000, 'continuation result acceptance');
+    for (const file of continuationFiles) {
+      const result = JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8'));
+      const artifact = path.resolve(project, result.artifacts[0]);
+      assert.equal(path.dirname(artifact), project);
+      assert.equal(fs.readFileSync(artifact, 'utf8'), 'safe disposable change\n');
     }
+    await run(process.execPath, ['-e', `const fs=require('fs'); const { verifyTask }=require('./lib/agent-tasks'); const root=process.env.EASY_MCP_AGENT_STORAGE_DIR+'/tasks'; for (const file of fs.readdirSync(root).filter(name=>name.endsWith('.json')&&name!=='registry.json')) { const task=JSON.parse(fs.readFileSync(root+'/'+file,'utf8')); verifyTask(task.task_id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'second independent review after replacement', scope:'disposable-runtime', criteria_revision:1 }); }`], { cwd: process.cwd(), env: runtimeEnv });
+    const noReplay = await run(process.execPath, ['supervisor.js', 'once', '--dispatch', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[1]], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 });
+    const noReplayResult = JSON.parse(noReplay.stdout);
+    assert.equal(noReplayResult.result.reconciliation_cycle.decisions.filter(decision => decision.state === 'submitted').length, 0);
+    assert.equal(fs.readdirSync(project).filter(file => file.startsWith('worker-')).length, 2);
+  } finally {
+    const exits = children.map(child => {
+      if (child.exitCode != null || child.signalCode != null) return Promise.resolve();
+      return new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM'); });
+    });
+    await Promise.all(exits);
+    try { await run('zellij', ['kill-session', session], { env }); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

@@ -32,6 +32,8 @@ Dispatch is an explicit human action. The agent list must be the exact set
 approved for this workspace:
 
 ```sh
+export EASY_MCP_ENABLE_SUPERVISOR_DISPATCH=1
+export EASY_MCP_ENABLE_AGENT_TASK_REPORTING=1
 node supervisor.js start --dispatch --interval-ms 5000 \
   --project /tmp/easy-mcp-supervisor-project \
   --installation-id disposable-install --scope disposable-runtime \
@@ -41,7 +43,8 @@ node supervisor.js start --dispatch --interval-ms 5000 \
 Use `once --dispatch` for one bounded cycle and `stop` to persist an operator
 stop. The server does not start this runtime unless
 `EASY_MCP_ENABLE_SUPERVISOR_RUNTIME=1`; dispatch additionally requires the
-existing pilot and task-reporting gates.
+existing pilot and task-reporting grants. `--dispatch` requests a cycle; it
+does not grant either capability or mutate effective policy.
 
 The installed Zellij 0.44.x CLI does not provide the newer event-stream
 surface, so this runtime uses complete pane snapshots plus the existing safe
