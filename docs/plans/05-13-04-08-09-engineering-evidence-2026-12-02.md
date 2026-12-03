@@ -58,6 +58,13 @@ proves the model-facing supervisor route rather than only testing the
 administrative HTTP handlers; it remains disposable evidence and does not
 authorize live browser activation.
 
+The actual background service-worker harness also covers restart reconciliation:
+when a worker restarts with an active or prepared manual-delivery lease, startup
+recovery runs before control snapshots or polling, marks the affected queue item
+paused and `uncertain`, records the recovery evidence, and removes the lease.
+This preserves the manual review boundary and prevents silent replay. The
+regression is deterministic and does not submit browser text.
+
 Git operation reconciliation now performs a bounded repeated observation of
 the branch ref, ordinary index, and durable prepared-index artifact. If those
 surfaces do not remain stable across the observation window, reconciliation

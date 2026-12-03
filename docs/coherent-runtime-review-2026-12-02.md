@@ -15,7 +15,7 @@ The production server-adapter replacement test exercises durable reconstruction 
 ## Validation
 
 - Git recovery and supervisor production suites: 64 tests passed sequentially in the combined run.
-- Full sequential regression suite: 373 tests passed sequentially.
+- Full sequential regression suite: 374 tests passed sequentially.
 - No live agents, credentials, Easy MCP processes, remote branches, or Liv worktrees were changed.
 
 ## Remaining limitations
