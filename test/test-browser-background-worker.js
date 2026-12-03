@@ -40,8 +40,8 @@ class FakeIndexedDB {
 function loadBackground({ storage, indexedDB }) {
   const listeners = {};
   const local = {
-    async get(key) { if (key === 'easyMcpWorkerAssignments') return { easyMcpWorkerAssignments: storage.assignments || [] }; if (key === 'easyMcpWorkerAssignmentHealth') return { easyMcpWorkerAssignmentHealth: storage.assignmentHealth || undefined }; if (key === 'easyMcpState') return { easyMcpState: storage.state || {} }; return {}; },
-    async set(value) { if (value.easyMcpWorkerAssignments) storage.assignments = value.easyMcpWorkerAssignments; if (value.easyMcpWorkerAssignmentHealth) storage.assignmentHealth = value.easyMcpWorkerAssignmentHealth; if (value.easyMcpState) storage.state = value.easyMcpState; }
+    async get(key) { if (key === 'easyMcpWorkerAssignments') return { easyMcpWorkerAssignments: storage.assignments || [] }; if (key === 'easyMcpWorkerAssignmentHealth') return { easyMcpWorkerAssignmentHealth: storage.assignmentHealth || undefined }; if (key === 'easyMcpWorkerUnavailableScopes') return { easyMcpWorkerUnavailableScopes: storage.unavailableScopes || {} }; if (key === 'easyMcpState') return { easyMcpState: storage.state || {} }; return {}; },
+    async set(value) { if (value.easyMcpWorkerAssignments) storage.assignments = value.easyMcpWorkerAssignments; if (value.easyMcpWorkerAssignmentHealth) storage.assignmentHealth = value.easyMcpWorkerAssignmentHealth; if (value.easyMcpWorkerUnavailableScopes) storage.unavailableScopes = value.easyMcpWorkerUnavailableScopes; if (value.easyMcpState) storage.state = value.easyMcpState; }
   };
   const api = {
     runtime: { id: 'fixture-extension', getURL: file => `chrome-extension://fixture-extension/${file}`, onMessage: { addListener(fn) { listeners.message = fn; } }, onInstalled: { addListener(fn) { listeners.installed = fn; } }, onStartup: { addListener(fn) { listeners.startup = fn; } } },
@@ -187,13 +187,16 @@ test('actual extension background persists worker credentials and assignments ac
     await harness.alarm({ name: 'easy-mcp-poll' });
     snapshot = await harness.invoke({ type: 'worker_snapshot', surface: 'control' });
     assert.equal(JSON.stringify(snapshot.result.assignments.map(item => item.assignment_id)), JSON.stringify(['assignment-background-1', 'assignment-background-2']));
+    const next = snapshot.result.assignments.find(item => item.assignment_id === 'assignment-background-2');
     const revoked = await request(portNumber, '/api/browser-worker/revoke', 'POST', { worker_id: 'background-worker' }, admin); assert.equal(revoked.status, 200);
+    const updateAfterRevocation = await harness.invoke({ type: 'worker_ack', surface: 'control', assignment_key: next.assignment_key, scope_key: next.scope_key, assignment_id: 'assignment-background-2', revision: 1, attempt_id: next.attempt_id, target: next.target });
+    assert.equal(updateAfterRevocation.ok, false); assert.match(updateAfterRevocation.error, /authorization|401|unavailable/i);
     await harness.alarm({ name: 'easy-mcp-poll' });
     snapshot = await harness.invoke({ type: 'worker_snapshot', surface: 'control' });
     assert.equal(snapshot.result.assignments.length, 2, 'durable local assignments remain visible after revocation');
-    const next = snapshot.result.assignments.find(item => item.assignment_id === 'assignment-background-2');
-    assert.equal(next.state, 'unavailable', 'authoritative revocation must disable local actions');
-    const rejected = await harness.invoke({ type: 'worker_ack', surface: 'control', assignment_key: next.assignment_key, scope_key: next.scope_key, assignment_id: 'assignment-background-2', revision: 1, attempt_id: next.attempt_id, target: next.target });
+    const refreshedNext = snapshot.result.assignments.find(item => item.assignment_id === 'assignment-background-2');
+    assert.equal(refreshedNext.state, 'unavailable', 'authoritative revocation must disable local actions');
+    const rejected = await harness.invoke({ type: 'worker_ack', surface: 'control', assignment_key: refreshedNext.assignment_key, scope_key: refreshedNext.scope_key, assignment_id: 'assignment-background-2', revision: 1, attempt_id: refreshedNext.attempt_id, target: refreshedNext.target });
     assert.equal(rejected.ok, false); assert.match(rejected.error, /unavailable|revok/i);
   } finally { await stop(server); fs.rmSync(project, { recursive: true, force: true }); fs.rmSync(storageDir, { recursive: true, force: true }); }
 });
