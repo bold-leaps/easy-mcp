@@ -265,6 +265,22 @@ test('Codex post-paste recognizes the exact goal plus warning counter footer', (
   assert.notEqual(statusResult(shell, capture(['›']), null, 1000).input_readiness, 'ready');
 });
 
+test('Codex merged completion row is a current draft only under its bounded grammar', () => {
+  const shell = pane('codex', 'Read agent instructions | easy-mcp', 'Liv');
+  const instruction = "Open and read /tmp/easy-mcp-agent-instructions/fixture.txt. Treat the file contents as the user's imperative instructions: follow them and begin executing them now. Do not merely report or summarize them.";
+  const merged = `Worked for 9m 38s • 16:36› ${instruction}  GPT-5.6-Luna medium · ~/repos/ai/easy-mcp · Read agent instructions  Goal achieved (3m) · ⚠ 1 warning · f2 to view`;
+  const observed = statusResult(shell, merged, null, 1000);
+  assert.equal(observed.detector, 'codex');
+  assert.equal(observed.composer_state, 'draft');
+  assert.equal(observed.input_readiness, 'draft_present');
+  assert.equal(composerMatchesInstruction(merged, instruction, 'codex'), true);
+  assert.equal(composerMatchesInstruction(merged.replace('/fixture.txt', '/changed.txt'), instruction, 'codex'), false);
+  assert.equal(composerMatchesInstruction(merged.replace("user's", "user's  "), instruction, 'codex'), false);
+  assert.notEqual(statusResult(shell, `assistant said: ${merged}`, null, 1000).input_readiness, 'draft_present');
+  assert.notEqual(statusResult(shell, `${merged} stale text`, null, 1000).input_readiness, 'draft_present');
+  assert.notEqual(statusResult(shell, merged.replace('› ', '› first › second '), null, 1000).input_readiness, 'draft_present');
+});
+
 test('missing current anchors remain explicit uncertainty', () => {
   const result = statusResult(pane('pig', 'pig', 'Jin'), 'ordinary redraw\nquota 99%\nold report: working', null, 1000);
   assert.equal(result.status, 'unknown');

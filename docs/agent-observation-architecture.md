@@ -44,6 +44,17 @@ model-selection menus and flattened completion footers remain distinct from
 ordinary prompts. Pi/PiG editor recognition is anchored to the active usage and
 project footer, including a zero-token fresh session.
 
+Codex post-paste verification uses the same adapter as ordinary observation. A
+known merged completion/composer row is accepted only when its bounded current
+completion prefix, single prompt marker, complete model/workspace footer, and
+optional goal footer all match. The instruction itself is compared exactly;
+whitespace stripping is not a delivery proof. After paste, the controller makes
+one targeted paste, then performs observe-only redraw settling with bounded
+backoff. A partial own redraw may settle, but a conflicting draft, target change,
+authority revocation, menu, active work, or unsupported layout stops before
+Enter. Paste acceptance and Enter acceptance remain transport evidence, not proof
+that the agent consumed the instruction.
+
 Native telemetry can later supply individual dimensions with its own source and
 freshness. It must not be a blanket override: stale or unsupported native
 fields fall back independently to terminal evidence, as described in Plans 04,

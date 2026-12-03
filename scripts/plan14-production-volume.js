@@ -146,6 +146,24 @@ async function main() {
     if (submitted !== count || receiver.pasted !== count || receiver.entered !== count || receiver.enter_count !== count || receiver.read !== count || !receiver.independent_enter_count || !exactReceipts) process.exitCode = 1;
   } finally {
     try { run(['kill-session', session], zellijCliEnv || env); } catch {}
+    // Zellij can lose the session registry while its server and PTY children
+    // are still alive (notably after concurrent startup failure). Reap only
+    // processes whose command line contains this campaign's private temp root
+    // or socket directory; never use a broad name-based kill.
+    try {
+      const listing = spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout || '';
+      const ownedPids = [];
+      for (const line of listing.split('\n')) {
+        const match = /^\s*(\d+)\s+(.*)$/.exec(line); if (!match) continue;
+        const pid = Number(match[1]); const command = match[2];
+        if (pid === process.pid || (!command.includes(root) && !command.includes(socketDir))) continue;
+        ownedPids.push(pid); try { process.kill(pid, 'SIGTERM'); } catch {}
+      }
+      // Do not leave an orphaned PTY/server when the session registry itself
+      // vanished. These PIDs are the exact private campaign set collected
+      // above, not a name or user-wide process match.
+      for (const pid of ownedPids) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    } catch {}
     if (child && child.exitCode == null) child.kill('SIGTERM');
     fs.rmSync(socketDir, { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });

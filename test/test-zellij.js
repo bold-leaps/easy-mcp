@@ -224,6 +224,40 @@ test('zellij: wrapped Codex draft after a delayed redraw submits exactly once wi
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
+test('zellij: flattened Codex post-paste redraw settles before the single Enter', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-flattened-post-paste-'));
+  const calls = [];
+  let screen = fs.readFileSync(path.join(__dirname, 'fixtures', 'codex-flattened-completion-footer.txt'), 'utf8').trimEnd();
+  let dumpCount = 0;
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'flattened-post-paste' }, tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"codex"'),
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('paste')) {
+        const instruction = args.at(-1);
+        screen = `› ${instruction.slice(0, 40)}`;
+      } else if (args.includes('dump-screen')) {
+        dumpCount += 1;
+        const pasteCall = calls.find(call => call.includes('paste'));
+        if (pasteCall && dumpCount >= 2) {
+          const instruction = pasteCall.at(-1);
+          screen = `Worked for 9m 38s • 16:36› ${instruction}  GPT-5.6-Luna medium · ~/repos/ai/easy-mcp · Read agent instructions  Goal achieved (3m) · ⚠ 1 warning · f2 to view`;
+        }
+      }
+      if (args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
+      return { stdout: args.includes('list-panes') || (!args.includes('action') && !args.includes('dump-screen')) ? paneJson : args.includes('dump-screen') ? screen : '', stderr: '' };
+    }
+  });
+  try {
+    const sent = await controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'flattened redraw must settle');
+    assert.equal(sent.delivery_state, 'submitted');
+    assert.equal(calls.filter(args => args.includes('paste')).length, 1);
+    assert.equal(calls.filter(args => args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13').length, 1);
+    assert.ok(dumpCount >= 2);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
 test('zellij: post-paste failure exposes phase and preserves unresolved instructions for bounded recovery', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pending-instruction-'));
   const calls = [];
