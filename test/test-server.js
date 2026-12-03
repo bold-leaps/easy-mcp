@@ -264,7 +264,7 @@ test('server: full HTTP server integration', async () => {
     });
     const nativeRegistration = await postJson('/agent/register', { pairingCode: 'blocked', agentId: 'tab:1/pane:1', projectRoot: path.resolve(__dirname, '..') }, { Authorization: `Bearer ${TEST_TOKEN}` });
     assert.strictEqual(nativeRegistration.status, 503);
-    assert.strictEqual(nativeRegistration.body.error, 'native_agent_interfaces_unavailable');
+    assert.strictEqual(nativeRegistration.body.error, 'agent_task_reporting_unavailable');
     const nativePairing = await postJson('/api/agent-pairing', { role: 'observer' }, { 'X-Easy-Mcp-Admin': TEST_ADMIN });
     assert.strictEqual(nativePairing.status, 503);
     assert.strictEqual(nativePairing.body.error, 'native_agent_interfaces_unavailable');

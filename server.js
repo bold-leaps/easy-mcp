@@ -284,7 +284,7 @@ const server = http.createServer(async (req, res) => {
   // paths; it is never accepted as a tool argument or returned in MCP data.
   if (browserWorkerPrincipal && !browserWorkerRoute && url.pathname !== '/mcp') return sendJson(res, 403, { error: 'browser_worker_endpoint_only' });
   let principal = browserPrincipal || browserWorkerPrincipal || coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
-  if (principal && ['agent', 'observer'].includes(principal.role) && state.nativeAgentInterfacesSupported !== true) principal = null;
+  if (principal && ['agent', 'observer'].includes(principal.role) && state.agentTaskReportingEnabled !== true) principal = null;
   if (principal?.role === 'agent' && principal.target) {
     try {
       if (!coordination.continuityMatches(principal, ZELLIJ.authorizationTarget(principal.agent_id, state.enabledAgents))) {
@@ -438,7 +438,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/agent/register' && req.method === 'POST') {
-      if (state.nativeAgentInterfacesSupported !== true) return sendJson(res, 503, { success: false, error: 'native_agent_interfaces_unavailable' });
+      if (state.agentTaskReportingEnabled !== true) return sendJson(res, 503, { success: false, error: 'agent_task_reporting_unavailable' });
       try {
         const body = JSON.parse(await readBody(req, 256 * 1024) || '{}');
         const result = coordination.registerWithPairing(body);
@@ -673,8 +673,20 @@ const server = http.createServer(async (req, res) => {
       } catch (err) { return sendJson(res, 400, { success: false, error: err.message }); }
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/agent-task-pairing') {
+      if (state.agentTaskReportingEnabled !== true) return sendJson(res, 503, { success: false, error: 'agent_task_reporting_unavailable' });
+      const body = JSON.parse(await readBody(req) || '{}');
+      if (!['agent', 'observer'].includes(body.role)) return sendJson(res, 400, { success: false, error: 'role must be agent or observer' });
+      if (body.role === 'agent' && !state.enabledAgents.includes(body.agent_id)) return sendJson(res, 400, { success: false, error: 'Agent must be enabled in the TUI before pairing' });
+      if (body.project_root && realpathOrAncestor(body.project_root) !== realpathOrAncestor(state.projectRoot)) return sendJson(res, 400, { success: false, error: 'Pairing project must be the active project' });
+      try {
+        const target = body.role === 'agent' ? ZELLIJ.authorizationTarget(body.agent_id, state.enabledAgents) : null;
+        return sendJson(res, 200, { success: true, ...coordination.createPairing({ role: body.role, agentId: body.agent_id, projectRoot: state.projectRoot, scopes: body.scopes, mode: 'task_reporting', clientFamily: body.client_family, target }) });
+      } catch (err) { return sendJson(res, 400, { success: false, error: err.message }); }
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/agent-revoke') {
-      if (state.nativeAgentInterfacesSupported !== true) return sendJson(res, 503, { success: false, error: 'native_agent_interfaces_unavailable' });
+      if (state.nativeAgentInterfacesSupported !== true && state.agentTaskReportingEnabled !== true) return sendJson(res, 503, { success: false, error: 'agent_task_reporting_unavailable' });
       const body = JSON.parse(await readBody(req) || '{}');
       return sendJson(res, 200, { success: true, ...coordination.revoke({ agentInstanceId: body.agent_instance_id, agentId: body.agent_id }) });
     }
