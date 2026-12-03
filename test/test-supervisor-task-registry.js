@@ -20,12 +20,16 @@ test('task registry adapter projects only provenance-bound terminal result and i
   try {
     const task = await createTask({ zellij, agentId, enabledAgents: [agentId], text: 'fixture', projectRoot: project, correlationKey: 'attempt-fixture' });
     fs.writeFileSync(task.result_path, JSON.stringify({ result_contract_version: 2, task_id: task.task_id, state: 'completed', summary: 'done', artifacts: [] }));
-    verifyTask(task.task_id, project, [agentId], zellij, { outcome: 'verified', evidence: 'independent fixture review', scope: 'acceptance-v1' });
+    verifyTask(task.task_id, project, [agentId], zellij, { outcome: 'verified', evidence: 'independent fixture review', scope: 'acceptance-v1', criteria_revision: 1 });
     const adapter = new SupervisorTaskRegistryAdapter({ projectRoot: project, enabledAgents: [agentId], zellij });
     const observed = adapter.read(task.task_id, { scope, work_item_id: 'work-1', attempt_id: task.correlation_key, criteria_revision: 1, acceptance_scope: 'acceptance-v1' });
     assert.equal(observed.result.state, 'completed'); assert.equal(observed.result.task_id, task.task_id); assert.equal(observed.result.attempt_id, task.correlation_key); assert.match(observed.result.digest, /^[0-9a-f]{64}$/); assert.equal(observed.review.outcome, 'accepted'); assert.equal(observed.review.result_digest, observed.result.digest); assert.equal(observed.review.scope.installation_id, scope.installation_id);
     assert.equal(adapter.read(task.task_id, { scope, work_item_id: 'work-1', attempt_id: 'wrong-attempt', criteria_revision: 1, acceptance_scope: 'acceptance-v1' }).result, null);
     assert.equal(adapter.read(task.task_id, { scope, work_item_id: 'work-1', attempt_id: task.correlation_key, criteria_revision: 1, acceptance_scope: 'wrong-scope' }).review, null);
     assert.equal(adapter.read(task.task_id, { scope, work_item_id: 'work-1', attempt_id: task.correlation_key, criteria_revision: 1, acceptance_scope: 'acceptance-v1', target_binding: { agent_id: 'tab:9/pane:9', session_id: 'session', agent_instance_id: 'wrong-instance' } }).result, null);
+    const strict = adapter.read(task.task_id, { scope, work_item_id: 'work-1', attempt_id: task.correlation_key, criteria_revision: 1, acceptance_scope: 'acceptance-v1', objective: 'fixture', strict_review_binding: true });
+    assert.equal(strict.result.state, 'completed'); assert.equal(strict.review.criteria_revision, 1);
+    assert.equal(adapter.read(task.task_id, { scope, work_item_id: 'work-1', attempt_id: task.correlation_key, criteria_revision: 2, acceptance_scope: 'acceptance-v1', objective: 'fixture', strict_review_binding: true }).review, null);
+    assert.equal(adapter.read(task.task_id, { scope, work_item_id: 'work-1', attempt_id: task.correlation_key, criteria_revision: 1, acceptance_scope: 'acceptance-v1', objective: 'different objective', strict_review_binding: true }).result, null);
   } finally { fs.rmSync(project, { recursive: true, force: true }); }
 });

@@ -11,7 +11,7 @@ process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
 const { createSupervisorServerAdapter, storageFor } = require('../lib/supervisor-server-adapter');
 const { createSupervisorPilot } = require('../lib/supervisor-pilot');
 const { SupervisorLedgerStore } = require('../lib/supervisor-ledger-store');
-const { ROOT: taskRoot } = require('../lib/agent-tasks');
+const { ROOT: taskRoot, verifyTask } = require('../lib/agent-tasks');
 const { isStrictIdleStart } = require('../lib/supervisor-idle');
 
 test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
@@ -374,6 +374,37 @@ test('production replacement reconstructs unresolved work, quarantines bad resul
     const blockedResult = await blocked.cycle();
     assert.equal(sendCount, 2, 'working/background target must be excluded before terminal delivery');
     assert.ok(blockedResult.state === 'blocked' || blockedResult.reconciliation_cycle?.decisions?.every(item => item.state !== 'submitted'));
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
+test('production replacement imports exact objective and criteria-bound review without replay', async () => {
+  const f = fixture(); const agent = 'tab:91/pane:92'; let sends = 0; let contract = '';
+  const target = { agent_id: agent, session_id: 'session-91', continuity: { process_lifetime: { pid: 910, start_time_ticks: 911 } } };
+  const zellij = {
+    available: true,
+    listPanes: () => [{ agentId: agent, tabId: 91, id: 92 }],
+    statusSnapshot: async () => ({ available: true, agents: [{ agent_id: agent, status: 'waiting_for_input', execution_state: 'waiting_for_input', input_readiness: 'ready', input_safety: 'safe_to_prompt', background_working: false, draft_present: false, interactive_menu_state: 'none', target_identity: agent }] }),
+    authorizationTarget: () => target,
+    sendMessage: async (_agentId, _enabled, text) => { sends += 1; contract = text; const taskId = /Task ID: ([0-9a-f-]{36})/.exec(text)?.[1]; return { request_id: `strict-request-${sends}`, target_signature: 'tab:91/pane:92', target, task_id: taskId, delivery_state: 'submitted', transport_state: 'submitted' }; }
+  };
+  try {
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, [{ id: 'strict-item', text: 'exact objective', acceptance_scope: 'strict-v1', criteria_revision: 7, priority: 1 }]);
+    f.state.enabledAgents = [agent]; f.state.agentTaskReportingEnabled = true; f.state.supervisorPilotEnabled = true;
+    const first = createSupervisorServerAdapter({ state: f.state, zellij });
+    const submitted = await first.cycle();
+    assert.equal(submitted.reconciliation_cycle.decisions[0].state, 'submitted'); assert.equal(sends, 1);
+    const taskId = /Task ID: ([0-9a-f-]{36})/.exec(contract)?.[1]; const resultPath = /atomically writing JSON to ([^\n]+\.json)/.exec(contract)?.[1];
+    assert.ok(taskId && resultPath);
+    fs.writeFileSync(resultPath, JSON.stringify({ result_contract_version: 2, task_id: taskId, state: 'completed', summary: 'done', artifacts: [] }));
+    verifyTask(taskId, f.projectRoot, [agent], zellij, { outcome: 'verified', evidence: 'independent exact review', scope: 'strict-v1', criteria_revision: 7 });
+    const replacement = createSupervisorServerAdapter({ state: f.state, zellij });
+    const resumed = await replacement.cycle();
+    assert.equal(sends, 1, 'terminal evidence must not replay the submitted task');
+    assert.equal(resumed.projected.length, 2);
+    const reconstructed = replacement.reconstruct();
+    assert.equal(reconstructed.ledger[0].result.state, 'completed');
+    assert.equal(reconstructed.ledger[0].review.criteria_revision, 7);
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
 
