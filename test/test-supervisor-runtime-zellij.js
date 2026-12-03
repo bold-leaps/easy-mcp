@@ -52,9 +52,11 @@ function writeResult(text) {
   const id = /Task ID: ([0-9a-f-]{36})/.exec(text)?.[1];
   const file = /atomically writing JSON to ([^\\n]+\\.json)/.exec(text)?.[1];
   if (!id || !file) return;
-  fs.writeFileSync(file + '.tmp-' + process.pid, JSON.stringify({ result_contract_version: 2, task_id: id, state: 'completed', summary: 'disposable PTY worker completed the instruction', artifacts: ['worker-' + process.pid + '.txt'] }));
+  const artifact = 'worker-' + id + '.txt';
+  // The concrete effect must exist before the result becomes observable.
+  fs.writeFileSync(process.env.EASY_MCP_PROJECT + '/' + artifact, 'safe disposable change for ' + id + '\\n');
+  fs.writeFileSync(file + '.tmp-' + process.pid, JSON.stringify({ result_contract_version: 2, task_id: id, state: 'completed', summary: 'disposable PTY worker completed the instruction', artifacts: [artifact] }));
   fs.renameSync(file + '.tmp-' + process.pid, file);
-  fs.writeFileSync(process.env.EASY_MCP_PROJECT + '/worker-' + process.pid + '.txt', 'safe disposable change\\n');
 }
 function prompt() { process.stdout.write('\\n› Ask Codex to do anything\\nGPT-5 medium\\n'); }
 prompt();
@@ -71,16 +73,24 @@ process.stdin.on('data', chunk => {
   const children = [];
   try {
     await run('zellij', ['attach', '--create-background', session], { env });
+    // Keep the disposable workers out of the session's initial shell pane;
+    // this also exercises binding on ordinary non-zero pane identifiers.
+    await run('zellij', ['--session', session, 'action', 'new-tab'], { env });
+    await run('zellij', ['--session', session, 'action', 'go-to-tab', '1'], { env });
+    // Keep the tab's initial shell from being reused as a floating worker
+    // pane; the dummy is disposable and makes both enrolled worker panes
+    // unambiguously child-created panes.
+    await run('zellij', ['--session', session, 'run', '--cwd', project, '--', 'sleep', '120'], { env });
     for (let i = 0; i < 2; i += 1) {
-      if (i === 1) await run('zellij', ['--session', session, 'action', 'new-tab'], { env });
-      await run('zellij', ['--session', session, 'action', 'go-to-tab', String(i)], { env });
-      const currentPanes = JSON.parse((await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env })).stdout);
-      const nextPaneId = Math.max(-1, ...currentPanes.filter(pane => !pane.is_plugin).map(pane => Number(pane.id)).filter(Number.isInteger)) + 1;
-      const child = spawn('zellij', ['--session', session, 'run', '--floating', '--width', '100%', '--height', '100%', '--close-on-exit', '--cwd', project, '--', 'env', `ZELLIJ_PANE_ID=${nextPaneId}`, `ZELLIJ_SESSION_NAME=${session}`, worker, `--worker-${i}`], { env, stdio: 'ignore' });
+      // Zellij 0.44 supplies the actual pane id and session name to the
+      // child environment. Do not guess or overwrite either identity field.
+      const child = spawn('zellij', ['--session', session, 'run', '--floating', '--width', '100%', '--height', '100%', '--close-on-exit', '--cwd', project, '--', worker, `--worker-${i}`], { env, stdio: 'ignore' });
       children.push(child);
       await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => code === 0 ? resolve() : reject(new Error(`zellij run exited ${code}`))); });
     }
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    // Let both real panes finish their initial redraw before the strict idle
+    // observation used by production delivery.
+    await new Promise(resolve => setTimeout(resolve, 3500));
     const panes = JSON.parse((await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env })).stdout)
       .filter(pane => !pane.is_plugin && !pane.exited && /codex/.test(pane.pane_command || ''));
     assert.equal(panes.length, 2, JSON.stringify(panes));
@@ -95,15 +105,16 @@ process.stdin.on('data', chunk => {
     try { await waitFor(() => firstOutput.includes('"state": "running"'), 20000, 'runtime start'); }
     catch (error) {
       const taskDump = fs.existsSync(path.join(storage, 'tasks')) ? fs.readdirSync(path.join(storage, 'tasks')).map(file => `${file}:${fs.readFileSync(path.join(storage, 'tasks', file), 'utf8').slice(-1200)}`).join(' | ') : '';
-      throw new Error(`${error.message}; stdout=${firstOutput.slice(-1000)} stderr=${firstError.slice(-1000)} tasks=${taskDump}`);
+      let paneDump = '';
+      try { paneDump = (await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env })).stdout.slice(-6000); } catch {}
+      throw new Error(`${error.message}; stdout=${firstOutput.slice(-1000)} stderr=${firstError.slice(-1000)} panes=${paneDump} tasks=${taskDump}`);
     }
     try { await waitFor(() => fs.existsSync(path.join(storage, 'tasks')) && fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json').length >= 2, 30000, 'initial DAG result files'); }
     catch (error) {
       const taskDump = fs.existsSync(path.join(storage, 'tasks')) ? fs.readdirSync(path.join(storage, 'tasks')).map(file => `${file}:${fs.readFileSync(path.join(storage, 'tasks', file), 'utf8').slice(-1200)}`).join(' | ') : '';
       throw new Error(`${error.message}; stdout=${firstOutput.slice(-1000)} stderr=${firstError.slice(-1000)} tasks=${taskDump}`);
     }
-    if (first.exitCode == null && first.signalCode == null) first.kill('SIGKILL');
-    await waitForExit(first);
+    assert.equal(first.exitCode, null, `supervisor exited before its first review gate: stdout=${firstOutput} stderr=${firstError}`);
     const taskFiles = fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json');
     assert.ok(taskFiles.length >= 2);
     await waitFor(() => taskFiles.every(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).state === 'completed'), 30000, 'worker result acceptance');
@@ -111,39 +122,60 @@ process.stdin.on('data', chunk => {
       const result = JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8'));
       assert.equal(result.result_contract_version, 2);
       assert.equal(result.state, 'completed');
-      assert.deepEqual(result.artifacts, [`worker-${result.artifacts[0].match(/\d+/)?.[0]}.txt`]);
+      assert.deepEqual(result.artifacts, [`worker-${result.task_id}.txt`]);
       const artifact = path.resolve(project, result.artifacts[0]);
       assert.equal(path.dirname(artifact), project);
-      assert.equal(fs.readFileSync(artifact, 'utf8'), 'safe disposable change\n');
+      assert.equal(fs.readFileSync(artifact, 'utf8'), `safe disposable change for ${result.task_id}\n`);
     }
-    await run(process.execPath, ['-e', `const fs=require('fs'); const { verifyTask }=require('./lib/agent-tasks'); const root=process.env.EASY_MCP_AGENT_STORAGE_DIR+'/tasks'; for (const file of fs.readdirSync(root).filter(name=>name.endsWith('.json')&&name!=='registry.json')) { const task=JSON.parse(fs.readFileSync(root+'/'+file,'utf8')); verifyTask(task.task_id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'independent disposable review of the PTY-written result and project artifact', scope:'dag-v1', criteria_revision:1 }); }`], { cwd: process.cwd(), env: runtimeEnv });
-    let replacement;
-    try { replacement = await run(process.execPath, ['supervisor.js', 'once', '--dispatch', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[0]], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 }); }
-    catch (error) {
-      let screens = '';
-      for (const pane of panes) { try { screens += ` pane:${pane.id}=` + (await run('zellij', ['--session', session, 'action', 'dump-screen', '--full', '--pane-id', `terminal_${pane.id}`], { env })).stdout.slice(-1200); } catch {} }
-      throw new Error(`${error.message}; screens=${screens}`);
+    const initialTaskIds = taskFiles.map(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).task_id);
+    await run(process.execPath, ['-e', `const { verifyTask }=require('./lib/agent-tasks'); for (const id of ${JSON.stringify(initialTaskIds)}) verifyTask(id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'independent disposable review of the PTY-written result and project artifact', scope:'dag-v1', criteria_revision:1 });`], { cwd: process.cwd(), env: runtimeEnv });
+    // The original supervisor must remain alive while the independent review
+    // unlocks the dependent objective and the next recurring tick dispatches it.
+    try {
+      await waitFor(() => {
+        if (first.exitCode != null || first.signalCode != null) throw new Error(`original supervisor exited before dependent continuation: code=${first.exitCode} signal=${first.signalCode} stdout=${firstOutput} stderr=${firstError}`);
+        return fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json').length >= 3;
+      }, 30000, 'dependent continuation result files');
+    } catch (error) {
+      let status = '';
+      try { status = (await run(process.execPath, ['supervisor.js', 'status', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents.join(',')], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 })).stdout; } catch {}
+      throw new Error(`${error.message}; runtime_status=${status}`);
     }
-    const result = JSON.parse(replacement.stdout);
-    const cycle = result.result?.reconciliation_cycle || result.reconciliation_cycle || result.first?.result?.reconciliation_cycle;
-    assert.ok(cycle, `replacement did not return a reconciliation cycle: stdout=${replacement.stdout} stderr=${replacement.stderr}`);
-    assert.ok(cycle.decisions.filter(decision => decision.state === 'submitted').length >= 1);
-    await waitFor(() => fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json').length >= 3, 30000, 'dependent continuation result files');
     const continuationFiles = fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json');
     await waitFor(() => continuationFiles.every(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).state === 'completed'), 30000, 'continuation result acceptance');
     for (const file of continuationFiles) {
       const result = JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8'));
       const artifact = path.resolve(project, result.artifacts[0]);
       assert.equal(path.dirname(artifact), project);
-      assert.equal(fs.readFileSync(artifact, 'utf8'), 'safe disposable change\n');
+      assert.equal(fs.readFileSync(artifact, 'utf8'), `safe disposable change for ${result.task_id}\n`);
     }
-    await run(process.execPath, ['-e', `const fs=require('fs'); const { verifyTask }=require('./lib/agent-tasks'); const root=process.env.EASY_MCP_AGENT_STORAGE_DIR+'/tasks'; for (const file of fs.readdirSync(root).filter(name=>name.endsWith('.json')&&name!=='registry.json')) { const task=JSON.parse(fs.readFileSync(root+'/'+file,'utf8')); verifyTask(task.task_id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'second independent review after replacement', scope:'dag-v1', criteria_revision:1 }); }`], { cwd: process.cwd(), env: runtimeEnv });
+    const allTaskIds = continuationFiles.map(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).task_id);
+    await run(process.execPath, ['-e', `const { verifyTask }=require('./lib/agent-tasks'); for (const id of ${JSON.stringify(allTaskIds)}) verifyTask(id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'second independent review after replacement', scope:'dag-v1', criteria_revision:1 });`], { cwd: process.cwd(), env: runtimeEnv });
+    assert.equal(first.exitCode, null, 'original supervisor did not remain alive through dependent continuation');
+    first.kill('SIGKILL');
+    await waitForExit(first);
+
+    // Replacement after actual process death must take over the durable lease
+    // without replaying any already-submitted effect.
+    const replacement = await run(process.execPath, ['supervisor.js', 'once', '--dispatch', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[0]], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 });
+    const replacementResult = JSON.parse(replacement.stdout);
+    const replacementCycle = replacementResult.result?.reconciliation_cycle || replacementResult.reconciliation_cycle || replacementResult.first?.result?.reconciliation_cycle;
+    assert.ok(replacementCycle, `replacement did not return a reconciliation cycle: stdout=${replacement.stdout} stderr=${replacement.stderr}`);
+    assert.equal(replacementCycle.decisions.filter(decision => decision.state === 'submitted').length, 0);
     const noReplay = await run(process.execPath, ['supervisor.js', 'once', '--dispatch', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[0]], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 });
     const noReplayResult = JSON.parse(noReplay.stdout);
     const noReplayCycle = noReplayResult.result?.reconciliation_cycle || noReplayResult.reconciliation_cycle || noReplayResult.first?.result?.reconciliation_cycle;
     assert.ok(noReplayCycle, `no-replay did not return a reconciliation cycle: stdout=${noReplay.stdout} stderr=${noReplay.stderr}`);
     assert.equal(noReplayCycle.decisions.filter(decision => decision.state === 'submitted').length, 0);
-    assert.equal(fs.readdirSync(project).filter(file => file.startsWith('worker-')).length, 2);
+    assert.equal(fs.readdirSync(project).filter(file => file.startsWith('worker-')).length, 3);
+    // A distinct operator process fences a fresh long-running supervisor; its
+    // next production tick tears down the timer and lets the process exit.
+    const keeper = spawn(process.execPath, ['supervisor.js', 'start', '--dispatch', '--interval-ms', '500', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[0]], { cwd: process.cwd(), env: runtimeEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    let keeperOutput = ''; keeper.stdout.on('data', chunk => { keeperOutput += chunk; });
+    await waitFor(() => keeperOutput.includes('"state": "running"'), 20000, 'stop-test runtime start');
+    const stop = await run(process.execPath, ['supervisor.js', 'stop', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime'], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 1024 * 1024 });
+    assert.equal(JSON.parse(stop.stdout).state, 'stopped');
+    await waitForExit(keeper);
     await run('git', ['init', '--initial-branch=main', project], { env });
     await run('git', ['-C', project, 'config', 'user.name', 'Easy MCP Disposable'], { env });
     await run('git', ['-C', project, 'config', 'user.email', 'easy-mcp-disposable@example.invalid'], { env });

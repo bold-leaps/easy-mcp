@@ -5,13 +5,29 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync } = require('node:child_process');
 
 const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-supervisor-task-registry-'));
 process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
-const { createTask, verifyTask } = require('../lib/agent-tasks');
+const { createTask, getTask, verifyTask } = require('../lib/agent-tasks');
 const { SupervisorTaskRegistryAdapter } = require('../lib/supervisor-task-registry');
 
 test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
+
+test('registry refresh preserves a review written by another process', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-registry-merge-project-')); const agentId = 'tab:2/pane:2';
+  const zellij = { listPanes: () => [{ agentId, tabId: 2, id: 2 }], sendMessage: async () => ({ request_id: 'request-merge', target_signature: agentId, delivery_state: 'submitted', transport_state: 'submitted' }) };
+  try {
+    const task = await createTask({ zellij, agentId, enabledAgents: [agentId], text: 'merge fixture', projectRoot: project, correlationKey: 'attempt-merge' });
+    fs.writeFileSync(task.result_path, JSON.stringify({ result_contract_version: 2, task_id: task.task_id, state: 'completed', summary: 'done', artifacts: [] }));
+    execFileSync(process.execPath, ['-e', `require('./lib/agent-tasks').verifyTask(${JSON.stringify(task.task_id)}, ${JSON.stringify(project)}, null, null, { outcome: 'verified', evidence: 'review from independent process', scope: 'merge-v1', criteria_revision: 1 });`], { cwd: path.resolve(__dirname, '..'), env: { ...process.env, EASY_MCP_AGENT_STORAGE_DIR: storage } });
+    // This process has a stale in-memory terminal task and will reconcile its
+    // result while persisting; the other process's review must survive.
+    getTask(task.task_id, project, [agentId], zellij);
+    const observed = new SupervisorTaskRegistryAdapter({ projectRoot: project, enabledAgents: [agentId], zellij }).read(task.task_id, { work_item_id: 'work-merge', attempt_id: task.correlation_key, criteria_revision: 1, acceptance_scope: 'merge-v1' });
+    assert.equal(observed.review.outcome, 'accepted');
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
 
 test('task registry adapter projects only provenance-bound terminal result and independent review', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-registry-project-')); const agentId = 'tab:1/pane:1';
