@@ -638,12 +638,12 @@ const server = http.createServer(async (req, res) => {
         codexModelPromptPolicy: state.codexModelPromptPolicy,
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),
-        agentOnboarding: { policy: state.agentOnboardingPolicy, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, registrations: state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] }
+        agentOnboarding: { policy: state.agentOnboardingPolicy, task_reporting_supported: state.agentTaskReportingEnabled === true, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, registrations: state.agentTaskReportingEnabled === true || state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] }
       });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/agent-onboarding') {
-      return sendJson(res, 200, { policy: state.agentOnboardingPolicy, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, default: 'terminal_only', manual_configuration: state.nativeAgentInterfacesSupported === true ? 'Pairing is explicit and scoped. Easy MCP does not install packages or edit persistent client configuration automatically.' : 'Native pairing, registration, credentials, reporting, and observer feeds are unavailable pending authorization continuity review.', registrations: state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] });
+      return sendJson(res, 200, { policy: state.agentOnboardingPolicy, task_reporting_supported: state.agentTaskReportingEnabled === true, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, default: 'terminal_only', manual_configuration: state.agentTaskReportingEnabled === true ? 'Task-role pairing is explicit and scoped; native goal/telemetry control remains unavailable. Easy MCP does not install packages or edit persistent client configuration automatically.' : state.nativeAgentInterfacesSupported === true ? 'Pairing is explicit and scoped. Easy MCP does not install packages or edit persistent client configuration automatically.' : 'Task-role and native pairing, registration, credentials, reporting, and observer feeds are unavailable until explicitly enabled.', registrations: state.agentTaskReportingEnabled === true || state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/browser-observer/provision') {
@@ -792,7 +792,7 @@ const server = http.createServer(async (req, res) => {
         codexModelPromptPolicy: state.codexModelPromptPolicy,
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),
-        agentOnboarding: { policy: state.agentOnboardingPolicy, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, registrations: state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] },
+        agentOnboarding: { policy: state.agentOnboardingPolicy, task_reporting_supported: state.agentTaskReportingEnabled === true, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, registrations: state.agentTaskReportingEnabled === true || state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] },
         tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) && !(tool.requiresGitCommit && state.gitCommitSupported === false) && !(tool.requiresAgentTaskReporting && state.agentTaskReportingEnabled === false), unavailable_reason: tool.requiresGitCommit && state.gitCommitSupported === false ? 'git_commit_transaction_unavailable' : tool.requiresAgentTaskReporting && state.agentTaskReportingEnabled === false ? 'agent_task_reporting_unavailable' : null }))
       });
     }

@@ -20,6 +20,7 @@ approved pane IDs:
 ```sh
 export EASY_MCP_ENABLE_SUPERVISOR_DISPATCH=1
 export EASY_MCP_ENABLE_AGENT_TASK_REPORTING=1
+export EASY_MCP_AGENT_STORAGE_DIR=/tmp/easy-mcp-disposable-state
 node supervisor.js start --dispatch --interval-ms 5000 \
   --project /path/to/project --installation-id local-install \
   --scope local-supervisor --agents tab:0/pane:4,tab:1/pane:5
@@ -29,6 +30,21 @@ Use `status` or `reconstruct` for read-only inspection. The installed Zellij
 binding is accepted only when each pane has a matching `ZELLIJ_PANE_ID` and
 session identity in its process environment; ambiguous existing panes remain
 unavailable.
+
+For a normal MCP server process, task-role reporting is an explicit startup
+capability, separate from native client control:
+
+```sh
+EASY_MCP_ENABLE_AGENT_TASK_REPORTING=1 \
+EASY_MCP_AGENT_STORAGE_DIR=/tmp/easy-mcp-disposable-state \
+node server.js --no-tunnel --project /path/to/project --port 9494
+```
+
+The local-admin dashboard provisions an observer or explicitly enrolled agent
+through `POST /api/agent-task-pairing`; the returned one-use code is exchanged
+at `POST /agent/register`. The resulting credential is used only as the MCP
+Bearer credential for its role. Native `/api/agent-pairing`, native telemetry,
+and native goal/control commands remain unavailable in this release.
 
 ## Stop and recovery
 
@@ -62,12 +78,13 @@ controller remains the safe fallback for ordinary read-only observation.
   candidate.
 - A retained unresolved instruction eventually receives an explicit durable
   expiry tombstone before its file is reclaimed; it is never blindly resent.
-- The sequential suite's headless TUI lane is currently unavailable in the
-  installed environment because `@xterm/headless` is not present
-  (`MODULE_NOT_FOUND` from `test/test-tui-headless.js`). No installation or
-  live configuration change was performed; the remaining TUI/browser lanes
-  pass, and this dependency must be supplied before claiming headless-TUI
-  coverage.
+- The headless TUI lane is validated with the existing shared dependency; when
+  a worktree does not contain dependencies, use `NODE_PATH` pointing at the
+  already-installed workspace `node_modules`. No installation is implied.
+- Git preview and read-only status are supported. Git mutation remains hidden
+  because an external writer can begin after the final recovery observation;
+  the exact supported boundary and reproducible recovery evidence are recorded
+  in `docs/k7-transport-boundary-review-2026-12-03.md` and the Git tests.
 
 ## Acceptance commands
 
@@ -96,8 +113,8 @@ stop. It does not modify the user's existing session.
 | --- | --- | --- |
 | Start, recurring cycles, once, stop, dead-owner takeover | `test/test-supervisor-runtime-control.js`, production and installed-Zellij acceptance | Supported with durable control revision and PID/start-time fencing |
 | Stop/revocation during pending paste/Enter | runtime fence is passed through reconciliation to the delivery authorization callback and checked before terminal effects | Supported; late effects are refused and the cycle is not published over the stop fence |
-| Authenticated worker own-task reporting | `test/test-agent-coordination.js`, task-authority and MCP role tests | Agent credentials report only their bound task/project/instance; supervisor verification remains separate |
-| Safe Git preview/commit and recovery | `test/test-git-commit.js`, disposable wire path in installed-Zellij acceptance | Supported only after exact approved-byte and transaction-recovery checks |
+| Authenticated worker own-task reporting | `test/test-server-task-reporting.js`, `test/test-agent-coordination.js`, task-authority and MCP role tests | Explicit `EASY_MCP_ENABLE_AGENT_TASK_REPORTING=1` startup gate; credentials report only their bound task/project/instance; supervisor verification remains separate |
+| Safe Git preview/status and recovery | `test/test-git-commit.js`, `test/test-server.js` capability refusal | Preview/status are supported; commit mutation remains unavailable because post-observation external-writer serialization is not provable |
 | Installed Zellij 0.44 pane binding | installed-Zellij acceptance and pane-scoped process-environment tests | Supported for explicitly enrolled panes; arbitrary ambiguous existing panes remain unavailable |
 | Headless TUI | `scripts/run-bounded-tests.js` and `test/test-tui-headless.js` pass with `@xterm/headless` | Supported for deterministic headless acceptance; no live terminal claim |
 | Live activation, client installation, push, restart, permission changes | intentionally not performed | Requires separate human approval and is outside this candidate |
