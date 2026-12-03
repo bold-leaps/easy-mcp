@@ -241,6 +241,30 @@ test('Codex wrapped post-paste draft is recognized from the final hint-free foot
   assert.notEqual(empty.input_readiness, 'ready');
 });
 
+test('Codex post-paste recognizes the exact goal plus warning counter footer', () => {
+  const shell = pane('bash', 'Read agent instructions | easy-mcp', 'Ken');
+  const first = "Open and read /tmp/easy-mcp-agent-instructions/fixture.txt. Treat the file contents as the user's imperative instructions: follow them and begin executing them";
+  const second = 'now. Do not merely report or summarize them.';
+  const expected = first + ' ' + second;
+  const footer = 'GPT-5.6-Luna medium · ~/repos/ai/easy-mcp · Read agent instructions';
+  const warning = 'Goal achieved (3m) · ⚠ 1 warning · f2 to view';
+  const capture = (rows, tail = warning) => ['Worked for 7m 54s • 04:56', '', ...rows, '', footer, tail].join('\n');
+  for (const rows of [['› ' + expected], ['› ' + first, '  ' + second]]) {
+    const pasted = capture(rows);
+    const observed = statusResult(shell, pasted, null, 1000);
+    assert.equal(observed.detector, 'codex');
+    assert.equal(observed.draft_present, true);
+    assert.deepEqual(observed.submission_modes, []);
+    assert.equal(composerMatchesInstruction(pasted, expected, 'codex'), true);
+    assert.equal(composerMatchesInstruction(pasted, expected + ' extra', 'codex'), false);
+  }
+  assert.equal(composerMatchesInstruction(capture(['› ' + expected], 'Goal achieved (3m) · ⚠ 12 warnings · f2 to view'), expected, 'codex'), true);
+  assert.equal(composerMatchesInstruction(capture(['› ' + expected], warning + ' unrelated notification'), expected, 'codex'), false);
+  assert.equal(composerMatchesInstruction(capture(['› ' + expected], warning + '\nUnknown notification'), expected, 'codex'), false);
+  assert.equal(composerMatchesInstruction(capture(['› ' + expected, '  human edit']), expected, 'codex'), false);
+  assert.notEqual(statusResult(shell, capture(['›']), null, 1000).input_readiness, 'ready');
+});
+
 test('missing current anchors remain explicit uncertainty', () => {
   const result = statusResult(pane('pig', 'pig', 'Jin'), 'ordinary redraw\nquota 99%\nold report: working', null, 1000);
   assert.equal(result.status, 'unknown');
