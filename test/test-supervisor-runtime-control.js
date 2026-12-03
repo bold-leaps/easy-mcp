@@ -107,8 +107,25 @@ test('owner liveness distinguishes missing lifetime evidence from a dead owner',
   const { ownerLiveness } = require('../lib/supervisor-runtime');
   assert.equal(ownerLiveness({ owner_pid: process.pid }), 'unknown');
   assert.equal(ownerLiveness({ owner_pid: 999999, owner_start_time_ticks: 1 }), 'dead');
-  assert.equal(ownerLiveness({ owner_pid: 42, owner_start_time_ticks: 1 }, () => ({ unavailable: 'unknown' })), 'unknown');
-  assert.equal(ownerLiveness({ owner_pid: 42, owner_start_time_ticks: 1 }, () => ({ unavailable: 'dead' })), 'dead');
+});
+
+test('unreadable process metadata is unknown rather than dead', () => {
+  const runtimeModule = require('../lib/supervisor-runtime');
+  const originalRead = fs.readFileSync;
+  const statPath = `/proc/${process.pid}/stat`;
+  fs.readFileSync = function mockedRead(file, ...args) {
+    if (file === statPath) {
+      const error = new Error('permission denied');
+      error.code = 'EACCES';
+      throw error;
+    }
+    return originalRead.call(this, file, ...args);
+  };
+  try {
+    assert.equal(runtimeModule.ownerLiveness({ owner_pid: process.pid, owner_start_time_ticks: 1 }), 'unknown');
+  } finally {
+    fs.readFileSync = originalRead;
+  }
 });
 
 test('once lifecycle leaves durable state for evidence-based replacement', async () => {
@@ -121,6 +138,8 @@ test('once lifecycle leaves durable state for evidence-based replacement', async
   assert.equal(f.runtime.running, false);
   const control = readControl(f.scope);
   assert.equal(control.state, 'stopped');
+  assert.equal(control.stopped_by, f.runtime.ownerId);
+  assert.equal(result.control.state, 'stopped');
 });
 
 test('start does not arm a recurring timer after the first tick stops the runtime', async () => {
