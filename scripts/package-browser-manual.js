@@ -126,4 +126,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { APPROVED_SOURCE_SHA, assertSafeTree, zipStored, parseArgs };
+module.exports = { APPROVED_SOURCE_SHA, assertApprovedTree, assertSafeTree, zipStored, parseArgs };

@@ -1,7 +1,7 @@
 # Browser extension operational acceptance (mock/manual milestone)
 
-This checklist is for the first human-installed extension. It validates the
-manual-copy workflow only. Do not enter live credentials in a test profile,
+This checklist is for the 0.1.3 human-installed extension. It validates the
+manual-copy and explicitly scoped worker-review workflow only. Do not enter live credentials in a test profile,
 submit a real ChatGPT prompt, enable content scripts, or press Send through the
 extension.
 
@@ -58,6 +58,18 @@ temporary add-on is removed when Firefox closes; load it again after rebuilding.
 Use a disposable Windows browser profile or a separate test account for this
 milestone. Do not install into a user's normal profile and do not provide live
 observer credentials while validating the package.
+
+The worker panel displays server, workspace, worker, assignment target and
+revision before each acknowledgement/result action. Actions carry the exact
+composite scope and are rejected if another server reuses the same worker or
+assignment IDs. “Forget this worker scope” removes its background credential
+and marks retained assignments unavailable; it does not silently rebind them.
+
+Compatibility: enable the server's browser completion feed for observer mode;
+enable the browser worker bridge separately for worker mode. Loopback HTTP is
+supported only for disposable local tests, while deployed use requires the
+approved HTTPS observer origin. Automatic browser Send, page scraping and
+native client controls are not part of this release.
 
 ## Reproducible local checks
 

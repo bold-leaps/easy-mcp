@@ -1,8 +1,8 @@
 # Browser notification onboarding
 
-This extension is a manual review surface for one explicitly provisioned
-completion feed. It does not read page content, use cookies, insert prompts, or
-press Send.
+This 0.1.3 extension is a manual review surface for one explicitly provisioned
+completion feed and separately scoped worker assignments. It does not read page
+content, use cookies, insert prompts, or press Send.
 
 ## Provision the server
 
@@ -48,3 +48,11 @@ node integrations/browser/build.js
 Do not load the extension into a personal browser profile for this mock-only
 milestone. A future browser harness must use a disposable profile and a
 synthetic localhost page.
+
+Worker credentials are configured separately from observer credentials and are
+bound to the exact server origin, server/workspace, worker, assignment target,
+conversation, and revision. Older ambiguous worker records are quarantined;
+they do not authorize actions. Use the visible exact-scope action in Control
+Center to acknowledge or report a result, and use “Forget this worker scope”
+when its credential is revoked. A stale revision, navigation, target change,
+or revoked credential is rejected and remains visible for manual recovery.
