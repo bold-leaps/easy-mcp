@@ -72,6 +72,7 @@ const { handleNativeTelemetry } = require('./lib/native-telemetry-http');
 const { createGoalController } = require('./lib/native-goals');
 const browserWorker = require('./lib/browser-worker-inbox');
 const { storageRoot } = require('./lib/persistent-store');
+const { SupervisorRuntime } = require('./lib/supervisor-runtime');
 
 let VERSION = '2.3.1';
 try {
@@ -79,6 +80,7 @@ try {
 } catch {}
 
 const ZELLIJ = createZellijController({ workspaceGeneration: () => state.workspaceGeneration });
+let supervisorRuntime = null;
 const nativeTelemetry = new NativeTelemetryServer({ file: path.join(storageRoot(), 'native-telemetry', 'registry.json') });
 state.nativeGoalController = createGoalController({ enabled: false });
 state.workspaceGeneration = null;
@@ -938,6 +940,7 @@ let shuttingDown = false;
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  try { supervisorRuntime?.stop(); } catch {}
   logEvent('info', 'server_stopping', { reason: 'signal' });
   cleanupMeta();
   try { require('./lib/tunnel').stopTunnel(state); } catch {}
@@ -970,6 +973,10 @@ server.listen(PORT, '127.0.0.1', () => {
   } catch {}
   console.log(`Easy MCP server on http://127.0.0.1:${PORT} — project: ${state.projectRoot}`);
   logEvent('info', 'server_started', { port: PORT, version: VERSION });
+  if (state.supervisorRuntimeEnabled === true) {
+    supervisorRuntime = new SupervisorRuntime({ state, zellij: ZELLIJ, intervalMs: Number(process.env.EASY_MCP_SUPERVISOR_INTERVAL_MS || 5000) });
+    supervisorRuntime.start({ dispatch: state.supervisorPilotEnabled === true }).catch(error => logEvent('error', 'supervisor_runtime_start_failed', { error_type: error?.name || 'Error' }));
+  }
   startTunnel(state.tunnelMode, PORT, TOKEN, state).catch(err => { state.tunnelError = err.message; });
   if (state.skipJail) console.log('WARNING: --dangerously-skip-jail is ON. The AI can access the whole machine.');
 });
