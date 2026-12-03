@@ -60,3 +60,22 @@ test('foreign owner cannot dispatch or overwrite the control record', async () =
   assert.equal(readControl(f.scope).owner_id, 'other-supervisor');
   assert.ok(fs.existsSync(controlFile(f.scope)));
 });
+
+test('replacement takes over only after the recorded owner lifetime is dead', async () => {
+  const f = fixture();
+  writeControl(f.scope, { state: 'running', owner_id: 'dead-supervisor', owner_pid: 999999, owner_start_time_ticks: 1 });
+  f.runtime.adapter = { poll: async () => ({ cursor: 1 }), cycle: async () => ({ state: 'actionable' }), status: async () => ({ state: 'status_only' }) };
+  const result = await f.runtime.start({ dispatch: true, once: true });
+  assert.notEqual(result.reason, 'runtime_owner_active');
+  assert.equal(readControl(f.scope).takeover_of, 'dead-supervisor');
+});
+
+test('a distinct operator stop fences a live runtime without claiming its owner', async () => {
+  const f = fixture();
+  f.runtime.adapter = { poll: async () => ({ cursor: 1 }), cycle: async () => ({ state: 'actionable' }), status: async () => ({ state: 'status_only' }) };
+  await f.runtime.start({ dispatch: true, once: true });
+  const foreign = new SupervisorRuntime({ state: f.state, zellij: {} });
+  const stopped = foreign.stop();
+  assert.equal(stopped.state, 'stopped');
+  assert.equal(readControl(f.scope).state, 'stopped');
+});

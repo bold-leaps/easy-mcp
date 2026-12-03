@@ -49,9 +49,21 @@ does not grant either capability or mutate effective policy.
 The installed Zellij 0.44.x CLI does not provide the newer event-stream
 surface, so this runtime uses complete pane snapshots plus the existing safe
 paste/Enter transaction. On versions that omit `pane_pid`, the adapter may
-bootstrap a process lifetime from a unique observed command/cwd and then binds
-authorization to PID/start-time; it never uses mutable title, model, or cwd as
-the durable identity.
+bootstrap a process lifetime only when the complete reported command and cwd
+map to exactly one live process. Duplicate command/cwd workers remain
+unsupported and unavailable; the adapter never chooses the first match and
+never uses mutable title, model, or cwd as the durable identity. Once found,
+authorization binds to PID/start-time plus session/pane identity.
+
+A replacement may take over a runtime only when the recorded owner PID and
+start-time are absent or dead. A distinct explicit `stop` advances the control
+revision and fences an in-flight owner; it does not claim that owner’s lease.
+
+Safe Git is a separate effective grant. The runnable acceptance enables it only
+inside a disposable repository with `git_commit_preview` followed by
+`git_commit`; normal installations keep the capability hidden unless the
+transaction recovery proof and human Git permission are both present. The
+workflow never pushes or executes arbitrary shell commands.
 
 The disposable process-level acceptance test is opt-in because it creates and
 kills a private Zellij session:

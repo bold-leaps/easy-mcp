@@ -29,9 +29,15 @@ test('operator runtime dispatches through real Zellij PTYs and survives replacem
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-zellij-runtime-'));
   const storage = path.join(root, 'storage');
   const project = path.join(root, 'project');
+  const manifest = path.join(root, 'manifest.json');
   const session = `easy-mcp-accept-${process.pid}-${Date.now()}`;
   const worker = path.join(root, 'codex');
   fs.mkdirSync(project);
+  fs.writeFileSync(manifest, JSON.stringify({ schema_version: 1, criteria_revision: 1, purpose: 'Versioned acceptance objectives only; this manifest is not a grant, completion record or dispatch authorization.', items: [
+    { id: 'work-a', objective: 'Create worker A artifact', depends_on: [], acceptance_scope: 'dag-v1', criteria_revision: 1, priority: 10 },
+    { id: 'work-c', objective: 'Create independent worker C artifact', depends_on: [], acceptance_scope: 'dag-v1', criteria_revision: 1, priority: 9 },
+    { id: 'work-b', objective: 'Create dependent worker B artifact after A review', depends_on: ['work-a'], acceptance_scope: 'dag-v1', criteria_revision: 1, priority: 8 }
+  ] }));
   fs.writeFileSync(worker, `#!/usr/bin/env node
 const fs = require('fs');
 let buffer = ''; let draft = '';
@@ -77,24 +83,24 @@ process.stdin.on('data', chunk => {
     const { createZellijController } = require('../lib/zellij');
     const probeController = createZellijController({ env: runtimeEnv, workspaceGeneration: () => 'disposable-generation' });
     assert.ok(agents.every(agent => probeController.authorizationTarget(agent, agents).continuity.process_lifetime), JSON.stringify(agents.map(agent => probeController.authorizationTarget(agent, agents))));
-    await run(process.execPath, ['supervisor.js', 'init', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--manifest', path.join(process.cwd(), 'docs/plans/acceptance-backlog-v1.json')], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 1024 * 1024 });
-    const first = spawn(process.execPath, ['supervisor.js', 'start', '--dispatch', '--interval-ms', '500', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[0]], { cwd: process.cwd(), env: runtimeEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    await run(process.execPath, ['supervisor.js', 'init', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--manifest', manifest], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 1024 * 1024 });
+    const first = spawn(process.execPath, ['supervisor.js', 'start', '--dispatch', '--interval-ms', '500', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents.join(',')], { cwd: process.cwd(), env: runtimeEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     let firstOutput = ''; let firstError = ''; first.stdout.on('data', chunk => { firstOutput += chunk; }); first.stderr.on('data', chunk => { firstError += chunk; });
     try { await waitFor(() => firstOutput.includes('"state": "running"'), 20000, 'runtime start'); }
     catch (error) {
       const taskDump = fs.existsSync(path.join(storage, 'tasks')) ? fs.readdirSync(path.join(storage, 'tasks')).map(file => `${file}:${fs.readFileSync(path.join(storage, 'tasks', file), 'utf8').slice(-1200)}`).join(' | ') : '';
       throw new Error(`${error.message}; stdout=${firstOutput.slice(-1000)} stderr=${firstError.slice(-1000)} tasks=${taskDump}`);
     }
-    try { await waitFor(() => fs.existsSync(path.join(storage, 'tasks')) && fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json').length >= 1, 20000, 'task result files'); }
+    try { await waitFor(() => fs.existsSync(path.join(storage, 'tasks')) && fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json').length >= 2, 30000, 'initial DAG result files'); }
     catch (error) {
       const taskDump = fs.existsSync(path.join(storage, 'tasks')) ? fs.readdirSync(path.join(storage, 'tasks')).map(file => `${file}:${fs.readFileSync(path.join(storage, 'tasks', file), 'utf8').slice(-1200)}`).join(' | ') : '';
       throw new Error(`${error.message}; stdout=${firstOutput.slice(-1000)} stderr=${firstError.slice(-1000)} tasks=${taskDump}`);
     }
-    const firstExit = new Promise(resolve => first.once('exit', resolve));
-    first.kill('SIGKILL');
+    const firstExit = first.exitCode != null || first.signalCode != null ? Promise.resolve() : new Promise(resolve => first.once('exit', resolve));
+    if (first.exitCode == null && first.signalCode == null) first.kill('SIGKILL');
     await firstExit;
     const taskFiles = fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json');
-    assert.ok(taskFiles.length >= 1);
+    assert.ok(taskFiles.length >= 2);
     await waitFor(() => taskFiles.every(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).state === 'completed'), 30000, 'worker result acceptance');
     for (const file of taskFiles) {
       const result = JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8'));
@@ -105,11 +111,17 @@ process.stdin.on('data', chunk => {
       assert.equal(path.dirname(artifact), project);
       assert.equal(fs.readFileSync(artifact, 'utf8'), 'safe disposable change\n');
     }
-    await run(process.execPath, ['-e', `const fs=require('fs'); const { verifyTask }=require('./lib/agent-tasks'); const root=process.env.EASY_MCP_AGENT_STORAGE_DIR+'/tasks'; for (const file of fs.readdirSync(root).filter(name=>name.endsWith('.json')&&name!=='registry.json')) { const task=JSON.parse(fs.readFileSync(root+'/'+file,'utf8')); verifyTask(task.task_id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'independent disposable review of the PTY-written result and project artifact', scope:'disposable-runtime', criteria_revision:1 }); }`], { cwd: process.cwd(), env: runtimeEnv });
-    const replacement = await run(process.execPath, ['supervisor.js', 'once', '--dispatch', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[1]], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 });
+    await run(process.execPath, ['-e', `const fs=require('fs'); const { verifyTask }=require('./lib/agent-tasks'); const root=process.env.EASY_MCP_AGENT_STORAGE_DIR+'/tasks'; for (const file of fs.readdirSync(root).filter(name=>name.endsWith('.json')&&name!=='registry.json')) { const task=JSON.parse(fs.readFileSync(root+'/'+file,'utf8')); verifyTask(task.task_id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'independent disposable review of the PTY-written result and project artifact', scope:'dag-v1', criteria_revision:1 }); }`], { cwd: process.cwd(), env: runtimeEnv });
+    let replacement;
+    try { replacement = await run(process.execPath, ['supervisor.js', 'once', '--dispatch', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[0]], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 }); }
+    catch (error) {
+      let screens = '';
+      for (const pane of panes) { try { screens += ` pane:${pane.id}=` + (await run('zellij', ['--session', session, 'action', 'dump-screen', '--full', '--pane-id', `terminal_${pane.id}`], { env })).stdout.slice(-1200); } catch {} }
+      throw new Error(`${error.message}; screens=${screens}`);
+    }
     const result = JSON.parse(replacement.stdout);
     assert.ok(result.result.reconciliation_cycle.decisions.filter(decision => decision.state === 'submitted').length >= 1);
-    await waitFor(() => fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json').length >= 2, 30000, 'continuation result files');
+    await waitFor(() => fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json').length >= 3, 30000, 'dependent continuation result files');
     const continuationFiles = fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json');
     await waitFor(() => continuationFiles.every(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).state === 'completed'), 30000, 'continuation result acceptance');
     for (const file of continuationFiles) {
@@ -118,11 +130,21 @@ process.stdin.on('data', chunk => {
       assert.equal(path.dirname(artifact), project);
       assert.equal(fs.readFileSync(artifact, 'utf8'), 'safe disposable change\n');
     }
-    await run(process.execPath, ['-e', `const fs=require('fs'); const { verifyTask }=require('./lib/agent-tasks'); const root=process.env.EASY_MCP_AGENT_STORAGE_DIR+'/tasks'; for (const file of fs.readdirSync(root).filter(name=>name.endsWith('.json')&&name!=='registry.json')) { const task=JSON.parse(fs.readFileSync(root+'/'+file,'utf8')); verifyTask(task.task_id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'second independent review after replacement', scope:'disposable-runtime', criteria_revision:1 }); }`], { cwd: process.cwd(), env: runtimeEnv });
-    const noReplay = await run(process.execPath, ['supervisor.js', 'once', '--dispatch', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[1]], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 });
+    await run(process.execPath, ['-e', `const fs=require('fs'); const { verifyTask }=require('./lib/agent-tasks'); const root=process.env.EASY_MCP_AGENT_STORAGE_DIR+'/tasks'; for (const file of fs.readdirSync(root).filter(name=>name.endsWith('.json')&&name!=='registry.json')) { const task=JSON.parse(fs.readFileSync(root+'/'+file,'utf8')); verifyTask(task.task_id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'second independent review after replacement', scope:'dag-v1', criteria_revision:1 }); }`], { cwd: process.cwd(), env: runtimeEnv });
+    const noReplay = await run(process.execPath, ['supervisor.js', 'once', '--dispatch', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[0]], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 });
     const noReplayResult = JSON.parse(noReplay.stdout);
     assert.equal(noReplayResult.result.reconciliation_cycle.decisions.filter(decision => decision.state === 'submitted').length, 0);
     assert.equal(fs.readdirSync(project).filter(file => file.startsWith('worker-')).length, 2);
+    await run('git', ['init', '--initial-branch=main', project], { env });
+    await run('git', ['-C', project, 'config', 'user.name', 'Easy MCP Disposable'], { env });
+    await run('git', ['-C', project, 'config', 'user.email', 'easy-mcp-disposable@example.invalid'], { env });
+    await run('git', ['-C', project, 'add', '--', '.'], { env });
+    await run('git', ['-C', project, 'commit', '-qm', 'initial disposable state'], { env });
+    fs.writeFileSync(path.join(project, 'reviewed.txt'), 'reviewed safe change\n');
+    const gitWire = await run(process.execPath, ['-e', `const { createTools }=require('./lib/tools'); const { handleRpc }=require('./lib/mcp'); const state={ projectRoot:process.env.EASY_MCP_PROJECT, enabledAgents:[], disabledTools:[], readOnly:false, disableShell:true, skipJail:false, gitCommitEnabled:true, gitCommitSupported:true, agentTaskReportingEnabled:true }; const tools=createTools(state,()=>{},null); (async()=>{ const call=async(name,arguments_)=>{ const r=await handleRpc({jsonrpc:'2.0',id:name,method:'tools/call',params:{name,arguments:arguments_}},{tools,state,role:'supervisor'}); if(r.result?.isError) throw new Error(r.result.content?.[0]?.text||name); return JSON.parse(r.result.content[0].text); }; const preview=await call('git_commit_preview',{repository:'.',paths:['reviewed.txt'],message:'disposable reviewed authority'}); const committed=await call('git_commit',{preview_id:preview.preview_id,correlation_key:'disposable-git-1'}); process.stdout.write(JSON.stringify({preview,committed})); })().catch(error=>{ console.error(error.stack); process.exitCode=1; });`], { cwd: process.cwd(), env: { ...runtimeEnv, EASY_MCP_PROJECT: project }, maxBuffer: 2 * 1024 * 1024 });
+    const gitResult = JSON.parse(gitWire.stdout);
+    assert.equal(gitResult.committed.state, 'committed');
+    assert.equal((await run('git', ['-C', project, 'show', '--format=%s', '--no-patch', 'HEAD'], { env })).stdout.trim(), 'disposable reviewed authority');
   } finally {
     const exits = children.map(child => {
       if (child.exitCode != null || child.signalCode != null) return Promise.resolve();
