@@ -29,6 +29,18 @@ incomplete inventory. `test/test-restoration-lifecycle.js` covers revocation
 and A-to-B-to-A workspace lifecycle behavior. The pure restoration tests retain
 the exact-identity, scope, freshness, and incomplete-inventory cases.
 
+`docs/restoration-identity-contract-2026-12-03.md` records the follow-up
+corrections and the read-only report contract: the workspace generation is now
+always derived from this installation and workspace path (a migrated or copied
+record cannot authorize another server), deselection and forget and opt-out are
+distinct durable actions, non-restorable remembered selections report their real
+reason instead of staying observation-pending, and a verified pane replacement
+revokes the onboarding credential bound to the previous instance. Evidence is
+in `test/test-restoration-installation-scope.js`,
+`test/test-restoration-preference-retention.js`,
+`test/test-restoration-zellij-restart.js` (installed Zellij, opt-in) and
+`test/test-onboarding-identity-lifecycle.js`.
+
 ## Boundaries
 
 The TUI and MCP APIs continue to expose the existing remembered preference for
