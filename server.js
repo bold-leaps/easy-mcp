@@ -102,9 +102,9 @@ if (ZELLIJ.available) ZELLIJ.listPanes(true);
 const currentWorkspace = () => workspaceId(state.projectRoot);
 function workspaceRecord(workspace = currentWorkspace()) {
   const record = state.rememberedAgentWorkspaces[workspace];
-  if (Array.isArray(record)) return { version: 1, policy: 'on', grants: record, revoked: false, revision: 0 };
-  if (!record || typeof record !== 'object') return { version: 2, policy: 'off', grants: [], revoked: false, revision: 0 };
-  return { version: Number.isSafeInteger(record.version) ? record.version : 1, policy: record.policy === 'on' ? 'on' : 'off', grants: Array.isArray(record.grants) ? record.grants : [], revoked: record.revoked === true, revision: Number.isSafeInteger(record.revision) && record.revision >= 0 ? record.revision : 0 };
+  if (Array.isArray(record)) return { version: 1, policy: 'on', grants: record, pending: [], revoked: false, revision: 0 };
+  if (!record || typeof record !== 'object') return { version: 2, policy: 'off', grants: [], pending: [], revoked: false, revision: 0 };
+  return { version: Number.isSafeInteger(record.version) ? record.version : 1, policy: record.policy === 'on' ? 'on' : 'off', grants: Array.isArray(record.grants) ? record.grants : [], pending: Array.isArray(record.pending) ? record.pending : [], revoked: record.revoked === true, revision: Number.isSafeInteger(record.revision) && record.revision >= 0 ? record.revision : 0 };
 }
 function durableWorkspaceRecord(workspace = currentWorkspace()) {
   const config = loadConfig();
@@ -122,12 +122,16 @@ function mixedWorkspaceGeneration(record) {
   const generations = Array.isArray(record?.grants) ? record.grants.map(item => item?.workspace_generation).filter(value => value != null) : [];
   return new Set(generations).size > 1;
 }
+function restorableRememberedGrant(grant, workspace) {
+  return grant && grant.workspace === String(workspace) && typeof grant.workspace_generation === 'string' && grant.workspace_generation && typeof grant.session_id === 'string' && grant.session_id && typeof grant.pane_identity === 'string' && grant.pane_identity && Number.isSafeInteger(grant.process_pid) && grant.process_pid > 0 && Number.isSafeInteger(grant.process_start_time_ticks) && grant.process_start_time_ticks > 0 && grant.continuity?.process_lifetime && Number.isSafeInteger(grant.continuity.process_lifetime.pid) && Number.isSafeInteger(grant.continuity.process_lifetime.start_time_ticks);
+}
 function restoreWorkspace(record, workspace, rememberedOptIn = state.rememberedEnablementSessionOptIn === true) {
   const eligible = rememberedOptIn === true && record?.policy === 'on' && record.revoked !== true;
   const result = eligible && !mixedWorkspaceGeneration(record)
     ? ZELLIJ.restoreRememberedAgents(record.grants, workspace)
     : { enabledAgents: [], restored: 0, skipped: mixedWorkspaceGeneration(record) ? 'mixed_workspace_generation' : record?.revoked === true ? 'remembered_enablement_revoked' : record?.policy !== 'on' ? 'workspace_policy_disabled' : 'remembered_enablement_disabled', details: Array.isArray(record?.grants) ? record.grants.map(item => ({ agent_id: item?.agent_id || null, state: mixedWorkspaceGeneration(record) ? 'unsupported_identity' : record?.revoked === true ? 'revoked' : 'policy_disabled' })) : [] };
-  return { ...result, enabledAgents: Array.isArray(result.enabledAgents) ? result.enabledAgents : [], workspace_id: workspace, installation_id: state.installationId, revision: record.revision, observed_at: new Date().toISOString() };
+  const pendingDetails = (record.pending || []).map(item => ({ agent_id: item?.agent_id || null, state: eligible ? 'observation_pending' : record.revoked === true ? 'revoked' : 'policy_disabled', reason: item?.reason || 'identity_not_restorable' }));
+  return { ...result, details: [...(Array.isArray(result.details) ? result.details : []), ...pendingDetails], enabledAgents: Array.isArray(result.enabledAgents) ? result.enabledAgents : [], workspace_id: workspace, installation_id: state.installationId, revision: record.revision, observed_at: new Date().toISOString() };
 }
 function activateProject(project) {
   for (const agentId of state.enabledAgents) coordination.revoke({ agentId });
@@ -146,6 +150,8 @@ function activateProject(project) {
   state.enabledAgents = state.enablementRestore.enabledAgents;
   state.rememberedAuthorizedAgents = [...state.enabledAgents];
   state.ephemeralAuthorizedAgents = [];
+  state.ephemeralAuthorizationGrants = [];
+  state.sessionAuthorization = null;
 }
 const initialWorkspace = currentWorkspace();
 const currentBrowserWorkerWorkspace = () => browserFeed.workspaceId(state.projectRoot);
@@ -158,6 +164,8 @@ if (state.rememberEnabledAgents) {
   state.enabledAgents = state.enablementRestore.enabledAgents;
   state.rememberedAuthorizedAgents = [...state.enabledAgents];
   state.ephemeralAuthorizedAgents = [];
+  state.ephemeralAuthorizationGrants = [];
+  state.sessionAuthorization = null;
 } else {
   state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace, false);
 }
@@ -180,16 +188,23 @@ function reconcileRememberedWorkspace() {
     return;
   }
   const ephemeral = new Set(state.ephemeralAuthorizedAgents || []);
+  const sessionReport = state.ephemeralAuthorizationGrants?.length && ZELLIJ.available
+    ? ZELLIJ.verifySessionAuthorizations(state.ephemeralAuthorizationGrants)
+    : { complete: true, retained: [...ephemeral], details: [] };
+  const sessionIds = sessionReport.complete ? new Set(sessionReport.retained) : ephemeral;
+  state.sessionAuthorization = { ...sessionReport, observed_at: new Date().toISOString() };
   if (!durableOptIn) {
     state.rememberedAuthorizedAgents = [];
-    state.enabledAgents = [...ephemeral].filter(agentId => state.enabledAgents.includes(agentId));
+    const authorizationRevoked = record.revoked === true;
+    state.enabledAgents = authorizationRevoked ? [] : [...sessionIds];
     if (rememberedRecordExists || record.revoked === true) state.rememberedEnablementSessionOptIn = false;
+    if (authorizationRevoked) { state.ephemeralAuthorizedAgents = []; state.ephemeralAuthorizationGrants = []; state.sessionAuthorization = { complete: true, retained: [], details: (state.sessionAuthorization?.details || []).map(item => ({ ...item, state: 'revoked', reason: 'external_durable_revocation' })), observed_at: new Date().toISOString() }; }
     state.enablementRestore = restoreWorkspace(record, workspace, false);
     return;
   }
   if (!ZELLIJ.available) {
     state.rememberedAuthorizedAgents = [];
-    state.enabledAgents = [...ephemeral].filter(agentId => state.enabledAgents.includes(agentId));
+    state.enabledAgents = [...sessionIds];
     state.enablementRestore = {
       policy: 'on',
       enabledAgents: [],
@@ -219,9 +234,9 @@ function reconcileRememberedWorkspace() {
   // may refer to a revoked or replaced identity.
   const restored = pending ? [] : report.enabledAgents;
   state.rememberedAuthorizedAgents = restored;
-  state.enabledAgents = [...new Set([...ephemeral, ...restored])];
+  state.enabledAgents = [...new Set([...sessionIds, ...restored])];
   // Keep the source sets bounded to the live authorization set.
-  state.ephemeralAuthorizedAgents = [...ephemeral].filter(agentId => state.enabledAgents.includes(agentId));
+  state.ephemeralAuthorizedAgents = [...sessionIds].filter(agentId => state.enabledAgents.includes(agentId));
 }
 const rememberedReconciliationTimer = setInterval(reconcileRememberedWorkspace, 5000);
 rememberedReconciliationTimer.unref?.();
@@ -633,6 +648,8 @@ const server = http.createServer(async (req, res) => {
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
+        sessionOnlyAgents: state.sessionAuthorization?.details?.filter(item => item.state === 'session_only').map(item => item.agent_id) || [],
+        sessionAuthorization: state.sessionAuthorization,
         rememberEnabledAgents: state.rememberEnabledAgents,
         rememberedEnablementSessionOptIn: state.rememberedEnablementSessionOptIn === true,
         installationId: state.installationId,
@@ -734,30 +751,32 @@ const server = http.createServer(async (req, res) => {
       if (Array.isArray(body.enabledAgents)) {
         nextEnabled = body.enabledAgents.length ? ZELLIJ.validEnabledAgents(body.enabledAgents, { fresh: true }) : [];
       }
+      const sessionGrants = selectionChanged ? ZELLIJ.rememberedAgentGrants(nextEnabled, workspace) : (state.ephemeralAuthorizationGrants || []);
       const nextPolicy = rememberChanged ? body.rememberEnabledAgents : (record.policy === 'on' && !record.revoked);
       let nextGrants = record.grants;
+      let nextPending = record.pending;
       if (selectionChanged && nextPolicy) {
         const fresh = new Map(ZELLIJ.rememberedAgentGrants(nextEnabled, workspace).map(grant => [grant.agent_id, grant]));
         // Do not block the local TUI settings request on a synchronous Zellij
         // inventory. Fresh target validation happens before each delivery;
         // this mutation only reconciles the asynchronously maintained list.
-        const liveIds = new Set(ZELLIJ.listPanes(false).map(pane => pane.agentId));
         const desired = new Map();
-        for (const grant of record.grants) {
-          if (!liveIds.has(grant?.agent_id) || nextEnabled.includes(grant?.agent_id)) desired.set(grant.agent_id, grant);
-        }
-        for (const agentId of nextEnabled) if (fresh.has(agentId)) desired.set(agentId, fresh.get(agentId));
+        for (const grant of record.grants) if (nextEnabled.includes(grant?.agent_id)) desired.set(grant.agent_id, grant);
+        for (const agentId of nextEnabled) if (fresh.has(agentId) && restorableRememberedGrant(fresh.get(agentId), workspace)) desired.set(agentId, fresh.get(agentId));
         nextGrants = [...desired.values()];
+        nextPending = [...fresh.values()].filter(grant => !restorableRememberedGrant(grant, workspace));
       } else if (rememberChanged && nextPolicy) {
-        const fresh = ZELLIJ.rememberedAgentGrants(nextEnabled, workspace);
+        const observed = ZELLIJ.rememberedAgentGrants(nextEnabled, workspace);
+        const fresh = observed.filter(grant => restorableRememberedGrant(grant, workspace));
         const desired = new Map(record.grants.map(grant => [grant.agent_id, grant]));
         for (const grant of fresh) desired.set(grant.agent_id, grant);
         nextGrants = [...desired.values()];
+        nextPending = observed.filter(grant => !restorableRememberedGrant(grant, workspace));
       }
-      if (forgetRequested) nextGrants = [];
+      if (forgetRequested) { nextGrants = []; nextPending = []; }
       const persistenceAction = selectionChanged || rememberChanged || forgetRequested;
       if (persistenceAction) {
-        const nextRecord = { version: 2, policy: nextPolicy ? 'on' : 'off', grants: nextPolicy ? nextGrants : [], revoked: rememberChanged && body.rememberEnabledAgents === false, revision: record.revision + 1 };
+        const nextRecord = { version: 2, policy: nextPolicy ? 'on' : 'off', grants: nextPolicy ? nextGrants : [], pending: nextPolicy ? nextPending : [], revoked: rememberChanged && body.rememberEnabledAgents === false, revision: record.revision + 1 };
         const persisted = saveWorkspaceRecord(workspace, record.revision, nextRecord);
         if (!persisted.ok) return sendJson(res, persisted.error === 'REMEMBERED_AGENT_REVISION_CONFLICT' ? 409 : 500, { success: false, error: persisted.error, revision: persisted.revision });
         state.rememberedAgentWorkspaces = persisted.config.rememberedAgentWorkspaces;
@@ -767,9 +786,11 @@ const server = http.createServer(async (req, res) => {
         state.enablementRestore = restoreWorkspace(nextRecord, workspace, state.rememberedEnablementSessionOptIn);
       }
       state.enabledAgents = nextEnabled;
+      state.ephemeralAuthorizationGrants = sessionGrants;
+      state.sessionAuthorization = { complete: true, retained: [...nextEnabled], details: sessionGrants.map(grant => ({ agent_id: grant.agent_id, state: restorableRememberedGrant(grant, workspace) ? 'session_verified' : 'session_only', reason: restorableRememberedGrant(grant, workspace) ? 'current_identity_matches' : 'identity_not_restorable' })), observed_at: new Date().toISOString() };
       if (nextPolicy) {
-        state.rememberedAuthorizedAgents = [...nextEnabled];
-        state.ephemeralAuthorizedAgents = [];
+        state.rememberedAuthorizedAgents = state.enablementRestore.enabledAgents.filter(agentId => nextEnabled.includes(agentId));
+        state.ephemeralAuthorizedAgents = [...nextEnabled];
       } else {
         state.rememberedAuthorizedAgents = [];
         state.ephemeralAuthorizedAgents = [...nextEnabled];
@@ -788,6 +809,8 @@ const server = http.createServer(async (req, res) => {
         skipJail: state.skipJail,
         disabledTools: state.disabledTools,
         enabledAgents: state.enabledAgents,
+        sessionOnlyAgents: state.sessionAuthorization?.details?.filter(item => item.state === 'session_only').map(item => item.agent_id) || [],
+        sessionAuthorization: state.sessionAuthorization,
         rememberEnabledAgents: state.rememberEnabledAgents,
         installationId: state.installationId,
         workspaceId: currentWorkspace(),
