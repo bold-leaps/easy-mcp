@@ -15,8 +15,6 @@ function configure() {
   state.supervisorInstallationId = value('--installation-id', state.installationId);
   state.supervisorScope = value('--scope', `local:${path.basename(state.projectRoot)}`);
   state.enabledAgents = String(value('--agents', '')).split(',').map(item => item.trim()).filter(Boolean);
-  state.supervisorPilotEnabled = args.includes('--dispatch');
-  state.agentTaskReportingEnabled = args.includes('--dispatch');
 }
 async function main() {
   configure();
