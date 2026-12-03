@@ -11,6 +11,15 @@ const retryState = new Map();
 const pendingControlTargets = new Map();
 const PENDING_TARGET_TTL_MS = 5 * 60 * 1000;
 let coordinationFlight = Promise.resolve(); let pollFlight = null;
+// A service-worker restart can occur after a draft was prepared or while a
+// composer write was in flight. Recover those leases before exposing any
+// snapshot or polling for new work. The recovery is intentionally
+// fail-closed: an unavailable durable store must not make an ambiguous
+// delivery look queued and eligible for replay.
+const recoveryFlight = coordinator.recoverAfterRestart().catch(() => { throw new Error('browser_delivery_recovery_unavailable'); });
+async function ensureRecovered() {
+  return recoveryFlight;
+}
 function serializeBindingWork(work) { const result = coordinationFlight.then(work); coordinationFlight = result.catch(() => {}); return result; }
 const credentialStore = {
   open() { return new Promise((resolve, reject) => { if (!globalThis.indexedDB) return reject(new Error('Background credential storage unavailable')); const request = indexedDB.open('easy-mcp-background', 2); request.onupgradeneeded = () => { const db = request.result; if (!db.objectStoreNames.contains('credentials')) db.createObjectStore('credentials', { keyPath: 'binding_id' }); if (!db.objectStoreNames.contains('worker_credentials')) db.createObjectStore('worker_credentials', { keyPath: 'worker_id' }); }; request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); },
@@ -123,6 +132,7 @@ function requireQueueMutationRevision(message) {
   if (!Number.isInteger(message.revision) || message.revision < 1) throw new Error('Explicit queue item revision is required');
 }
 async function handleMessage(message, sender) {
+  await ensureRecovered();
   const page = senderPage(sender); if (!message || typeof message.type !== 'string' || !page) throw new Error('Invalid extension message sender');
   if (message.surface && message.surface !== page) throw new Error('Caller scope assertion does not match sender page');
   if (message.type === 'popup_snapshot') { if (page !== 'popup' || !Number.isInteger(message.tabId)) throw new Error('Popup tab is required'); return currentSnapshot(message.tabId); }
@@ -167,6 +177,7 @@ async function updateWorkerAssignment(message) {
 }
 let workerPollFlight = null;
 async function pollWorkerAssignments() {
+  await ensureRecovered();
   if (workerPollFlight) return workerPollFlight;
   workerPollFlight = workerCredentialStore.all().then(async records => {
     for (const credential of records) {
@@ -210,6 +221,7 @@ function revokeBinding(bindingId, bindingRevision) { if (typeof bindingId !== 's
 async function updateBadge() { const snapshot = await coordinator.snapshot(); const count = snapshot.queue.filter(item => !['cancelled', 'failed', 'handled', 'archived'].includes(item.delivery_state)).length; const badge = browserApi.action || browserApi.browserAction; if (badge?.setBadgeText) await badge.setBadgeText({ text: count ? String(Math.min(99, count)) : '' }); if (badge?.setBadgeBackgroundColor) await badge.setBadgeBackgroundColor({ color: '#b3261e' }); return count; }
 async function notifyCompletion() { if (!browserApi.notifications?.create) return; await browserApi.notifications.create(`easy-mcp-${Date.now()}`, { type: 'basic', iconUrl: browserApi.runtime.getURL('icon.png'), title: 'Easy MCP completion available', message: 'A completion notification is ready. Open Easy MCP to review or copy it.' }).catch(() => {}); }
 async function pollBindings() {
+  await ensureRecovered();
   if (pollFlight) return pollFlight; pollFlight = serializeBindingWork(async () => {
   const [bindingSnapshot, credentialRecords] = await Promise.all([coordinator.snapshot(), credentialStore.all()]); const credentials = Object.fromEntries(credentialRecords.map(record => [record.binding_id, record]));
   for (const binding of bindingSnapshot.bindings) {

@@ -62,6 +62,31 @@ function request(portNumber, route, method, body, admin) { return fetch(`http://
 async function start(env) { const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env, stdio: ['ignore', 'pipe', 'pipe'] }); await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('server start timeout')), 5000); child.stdout.on('data', data => { if (String(data).includes(`Easy MCP server on http://127.0.0.1:${env.EASY_MCP_PORT}`)) { clearTimeout(timer); resolve(); } }); child.once('error', reject); }); return child; }
 async function stop(child) { if (!child || child.exitCode != null) return; child.kill('SIGTERM'); await new Promise(resolve => { const timer = setTimeout(resolve, 3000); child.once('exit', () => { clearTimeout(timer); resolve(); }); }); }
 
+test('service-worker restart recovers an ambiguous manual delivery before exposing snapshots', async () => {
+  const binding = {
+    binding_id: 'binding-recovery', server_id: 'server-recovery', workspace_id: 'workspace-recovery',
+    subscription_id: 'subscription-recovery', server_key: 'server-recovery@https://mcp.example.test',
+    workspace_key: 'server-recovery/workspace-recovery', conversation_key: 'normal:https://chatgpt.com:conversation:recovery',
+    target: { profile: 'normal', window_id: 'window-1', tab_id: 'tab-7', origin: 'https://chatgpt.com', conversation_id: 'recovery', document_id: 'document-recovery' }, revision: 1
+  };
+  const browserStorage = {
+    state: {
+      version: 1, bindings: [binding], events: {}, tombstones: {}, cursorByBinding: {}, healthByBinding: {}, gapByBinding: {}, settings: {},
+      queue: [{ queue_id: 'queue-recovery', event_ids: [], task_id: null, origin: 'user', message_text: 'manual recovery', binding_id: binding.binding_id, source_server_key: binding.server_key, workspace_key: binding.workspace_key, conversation_key: binding.conversation_key, target: binding.target, delivery_state: 'preparing', paused: false, revision: 2, attempt_id: 'attempt-recovery', order_key: 0, user_edited: false }],
+      leases: { [binding.conversation_key]: { lease_id: 'attempt-recovery', attempt_id: 'attempt-recovery', conversation_key: binding.conversation_key, binding_id: binding.binding_id, target: binding.target, queue_ids: ['queue-recovery'], revisions: [1], texts: ['manual recovery'], status: 'active', created_at: new Date().toISOString() } },
+      attempts: { 'attempt-recovery': { attempt_id: 'attempt-recovery', binding_id: binding.binding_id, conversation_key: binding.conversation_key, queue_ids: ['queue-recovery'], state: 'preparing', started_at: new Date().toISOString() } }, history: []
+    }
+  };
+  const harness = loadBackground({ storage: browserStorage, indexedDB: new FakeIndexedDB() });
+  const snapshot = await harness.invoke({ type: 'control_snapshot', surface: 'control' });
+  assert.equal(snapshot.ok, true);
+  assert.equal(snapshot.result.queue[0].delivery_state, 'uncertain');
+  assert.equal(snapshot.result.queue[0].paused, true);
+  assert.equal(snapshot.result.leases[binding.conversation_key], undefined);
+  assert.equal(snapshot.result.history.at(-1).outcome, 'uncertain');
+  assert.equal(snapshot.result.history.at(-1).reason, 'restart recovery');
+});
+
 test('actual extension background persists worker credentials and assignments across reload and server restart', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-background-project-'));
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-background-storage-'));
