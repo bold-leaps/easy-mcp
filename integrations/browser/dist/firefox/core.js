@@ -109,6 +109,15 @@ async function fetchCompletionPage({ origin, token, afterCursor = 0, limit = 50,
 }
 function allowedWorkerOrigin(value) { return allowedObserverOrigin(value); }
 function safeWorkerId(value) { return typeof value === 'string' && /^[A-Za-z0-9._:-]{1,200}$/.test(value) ? value : null; }
+function workerScopeKey({ origin, serverId, workspaceId, workerId }) {
+  const safeOrigin = allowedWorkerOrigin(origin); const server = safeId(serverId); const workspace = safeId(workspaceId); const worker = safeWorkerId(workerId);
+  return safeOrigin && server && workspace && worker ? `${safeOrigin}|${server}|${workspace}|${worker}` : null;
+}
+function workerAssignmentKey(value, context = {}) {
+  const scopeKey = value?.scope_key || workerScopeKey({ origin: context.origin, serverId: value?.scope?.server_id || context.serverId, workspaceId: value?.scope?.workspace_id || context.workspaceId, workerId: value?.worker_id || context.workerId });
+  const assignment = safeId(value?.assignment_id); const binding = safeId(value?.target?.binding_id); const conversation = typeof value?.target?.conversation_key === 'string' && value.target.conversation_key.length <= 400 ? value.target.conversation_key : null;
+  return scopeKey && assignment && binding && conversation ? `${scopeKey}|${binding}|${conversation}|${assignment}` : null;
+}
 function validateWorkerTarget(value) { return value && typeof value === 'object' && !Array.isArray(value) && safeId(value.binding_id) && typeof value.conversation_key === 'string' && value.conversation_key.length > 0 && value.conversation_key.length <= 400 ? { binding_id: value.binding_id, conversation_key: value.conversation_key } : null; }
 function validateWorkerAssignment(value, expected = {}) {
   if (!value || value.protocol_version !== WORKER_PROTOCOL_VERSION || value.kind !== 'task_assignment') return null;
@@ -119,9 +128,13 @@ function validateWorkerAssignment(value, expected = {}) {
   const target = validateWorkerTarget(value.target);
   if (!target || (expected.binding_id && target.binding_id !== expected.binding_id) || (expected.conversation_key && target.conversation_key !== expected.conversation_key)) return null;
   if ((expected.server_id && scope.server_id !== expected.server_id) || (expected.workspace_id && scope.workspace_id !== expected.workspace_id) || (expected.worker_id && workerId !== expected.worker_id)) return null;
+  const scopeKey = workerScopeKey({ origin: expected.origin, serverId: scope.server_id, workspaceId: scope.workspace_id, workerId });
+  if (!scopeKey) return null;
   if (!Number.isSafeInteger(value.revision) || value.revision < 1 || !['queued', 'acknowledged', 'completed', 'failed', 'cancelled'].includes(value.state)) return null;
   if (!value.payload || typeof value.payload !== 'object' || Array.isArray(value.payload) || utf8Bytes(JSON.stringify(value.payload)) > MAX_MESSAGE_BYTES) return null;
-  return { protocol_version: WORKER_PROTOCOL_VERSION, kind: 'task_assignment', assignment_id: assignmentId, task_id: taskId, attempt_id: attemptId, worker_id: workerId, scope: { server_id: scope.server_id, workspace_id: scope.workspace_id, project_root: scope.project_root }, target, role_intent: 'worker', revision: value.revision, state: value.state, payload: value.payload };
+  const normalized = { protocol_version: WORKER_PROTOCOL_VERSION, kind: 'task_assignment', assignment_id: assignmentId, task_id: taskId, attempt_id: attemptId, worker_id: workerId, scope: { server_id: scope.server_id, workspace_id: scope.workspace_id, project_root: scope.project_root }, target, role_intent: 'worker', revision: value.revision, state: value.state, payload: value.payload, scope_key: scopeKey };
+  normalized.assignment_key = workerAssignmentKey(normalized);
+  return normalized.assignment_key ? normalized : null;
 }
 async function workerRequest({ origin, token, path, method = 'GET', body = null, fetchImpl = globalThis.fetch, timeoutMs = 10000 }) {
   const safeOrigin = allowedWorkerOrigin(origin);
@@ -139,17 +152,18 @@ async function workerRequest({ origin, token, path, method = 'GET', body = null,
 async function fetchWorkerInbox({ origin, token, serverId, workspaceId, workerId, fetchImpl = globalThis.fetch, timeoutMs = 10000 }) {
   const body = await workerRequest({ origin, token, path: '/browser/worker/inbox', fetchImpl, timeoutMs });
   if (body.protocol_version !== WORKER_PROTOCOL_VERSION || !Array.isArray(body.assignments) || body.assignments.length > 256) throw new Error('Worker inbox schema rejected');
-  const assignments = body.assignments.map(value => validateWorkerAssignment(value, { server_id: serverId, workspace_id: workspaceId, worker_id: workerId }));
+  const assignments = body.assignments.map(value => validateWorkerAssignment(value, { origin, server_id: serverId, workspace_id: workspaceId, worker_id: workerId }));
   if (assignments.some(value => !value)) throw new Error('Worker assignment schema rejected');
   return assignments;
 }
-async function updateWorkerAssignment({ origin, token, assignmentId, revision, attemptId, target, kind, outcome = null, summary = null, result = null, fetchImpl = globalThis.fetch, timeoutMs = 10000 }) {
+async function updateWorkerAssignment({ origin, token, serverId, workspaceId, workerId, assignmentId, revision, attemptId, target, kind, outcome = null, summary = null, result = null, fetchImpl = globalThis.fetch, timeoutMs = 10000 }) {
   if (!safeId(assignmentId) || !Number.isSafeInteger(revision) || revision < 1 || !['ack', 'result'].includes(kind)) throw new Error('Invalid worker assignment update');
   if (!safeId(attemptId) || !validateWorkerTarget(target)) throw new Error('Invalid worker assignment binding');
+  if (!safeId(serverId) || !safeId(workspaceId) || !safeWorkerId(workerId)) throw new Error('Explicit worker scope is required');
   if (kind === 'result' && !['completed', 'failed', 'cancelled'].includes(outcome)) throw new Error('Invalid worker assignment outcome');
   if (summary != null && (typeof summary !== 'string' || utf8Bytes(summary) > 2000)) throw new Error('Invalid worker assignment summary');
   if (result != null && (!result || typeof result !== 'object' || Array.isArray(result) || utf8Bytes(JSON.stringify(result)) > MAX_MESSAGE_BYTES)) throw new Error('Invalid worker result payload');
-  return workerRequest({ origin, token, path: `/browser/worker/${kind}`, method: 'POST', body: { assignment_id: assignmentId, revision, attempt_id: attemptId, target, outcome, summary, result }, fetchImpl, timeoutMs });
+  return workerRequest({ origin, token, path: `/browser/worker/${kind}`, method: 'POST', body: { assignment_id: assignmentId, revision, attempt_id: attemptId, target, scope: { server_id: serverId, workspace_id: workspaceId, worker_id: workerId }, outcome, summary, result }, fetchImpl, timeoutMs });
 }
 function validateEvent(event) {
   if (!event || event.protocol_version !== CONTRACT_VERSION) return null;
@@ -382,6 +396,6 @@ function normalizeState(value) {
     queue: Array.isArray(state.queue) ? state.queue : [], bindings: Array.isArray(state.bindings) ? state.bindings : [] };
 }
 
-const api = { CONTRACT_VERSION, WORKER_PROTOCOL_VERSION, MAX_QUEUE_ITEMS, MAX_MESSAGE_BYTES, MAX_BATCH_ITEMS, MAX_BATCH_BYTES, MemoryStore, CompletionCoordinator, validateEvent, validateFeed, conversationKey, parseChatConversationUrl, serverKey, allowedObserverOrigin, allowedWorkerOrigin, safeId, safeWorkerId, fetchCompletionPage, validateWorkerAssignment, fetchWorkerInbox, updateWorkerAssignment, fixedNotification, boundedText, normalizeState };
+const api = { CONTRACT_VERSION, WORKER_PROTOCOL_VERSION, MAX_QUEUE_ITEMS, MAX_MESSAGE_BYTES, MAX_BATCH_ITEMS, MAX_BATCH_BYTES, MemoryStore, CompletionCoordinator, validateEvent, validateFeed, conversationKey, parseChatConversationUrl, serverKey, allowedObserverOrigin, allowedWorkerOrigin, safeId, safeWorkerId, workerScopeKey, workerAssignmentKey, fetchCompletionPage, validateWorkerAssignment, fetchWorkerInbox, updateWorkerAssignment, fixedNotification, boundedText, normalizeState };
 if (typeof module !== 'undefined') module.exports = api;
 if (typeof globalThis !== 'undefined') globalThis.EasyMcpBrowserCore = api;

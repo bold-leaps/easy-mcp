@@ -22,23 +22,24 @@ async function ensureRecovered() {
 }
 function serializeBindingWork(work) { const result = coordinationFlight.then(work); coordinationFlight = result.catch(() => {}); return result; }
 const credentialStore = {
-  open() { return new Promise((resolve, reject) => { if (!globalThis.indexedDB) return reject(new Error('Background credential storage unavailable')); const request = indexedDB.open('easy-mcp-background', 2); request.onupgradeneeded = () => { const db = request.result; if (!db.objectStoreNames.contains('credentials')) db.createObjectStore('credentials', { keyPath: 'binding_id' }); if (!db.objectStoreNames.contains('worker_credentials')) db.createObjectStore('worker_credentials', { keyPath: 'worker_id' }); }; request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); },
+  open() { return new Promise((resolve, reject) => { if (!globalThis.indexedDB) return reject(new Error('Background credential storage unavailable')); const request = indexedDB.open('easy-mcp-background', 3); request.onupgradeneeded = () => { const db = request.result; if (!db.objectStoreNames.contains('credentials')) db.createObjectStore('credentials', { keyPath: 'binding_id' }); if (!db.objectStoreNames.contains('worker_credentials')) db.createObjectStore('worker_credentials', { keyPath: 'worker_id' }); if (!db.objectStoreNames.contains('worker_credentials_scoped')) db.createObjectStore('worker_credentials_scoped', { keyPath: 'scope_key' }); if (!db.objectStoreNames.contains('worker_credentials_quarantine')) { const quarantine = db.createObjectStore('worker_credentials_quarantine', { keyPath: 'quarantine_id', autoIncrement: true }); if (db.objectStoreNames.contains('worker_credentials')) { const legacyRequest = request.transaction.objectStore('worker_credentials').getAll(); legacyRequest.onsuccess = () => (legacyRequest.result || []).forEach(record => quarantine.put({ record, reason: 'legacy_worker_id_key_is_ambiguous', quarantined_at: new Date().toISOString() })); } } }; request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); },
   async get(bindingId) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readonly'); const request = tx.objectStore('credentials').get(bindingId); request.onsuccess = () => resolve(request.result || null); request.onerror = () => reject(request.error); }); },
   async put(record) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readwrite'); tx.objectStore('credentials').put(record); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); },
   async all() { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readonly'); const request = tx.objectStore('credentials').getAll(); request.onsuccess = () => resolve(request.result || []); request.onerror = () => reject(request.error); }); },
   async remove(bindingId) { const db = await this.open(); return new Promise((resolve, reject) => { const tx = db.transaction('credentials', 'readwrite'); tx.objectStore('credentials').delete(bindingId); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); }
 };
 const workerCredentialStore = {
-  async get(workerId) { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials', 'readonly'); const request = tx.objectStore('worker_credentials').get(workerId); request.onsuccess = () => resolve(request.result || null); request.onerror = () => reject(request.error); }); },
-  async all() { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials', 'readonly'); const request = tx.objectStore('worker_credentials').getAll(); request.onsuccess = () => resolve(request.result || []); request.onerror = () => reject(request.error); }); },
-  async put(record) { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials', 'readwrite'); tx.objectStore('worker_credentials').put(record); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); },
-  async remove(workerId) { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials', 'readwrite'); tx.objectStore('worker_credentials').delete(workerId); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); }
+  async get(scopeKey) { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials_scoped', 'readonly'); const request = tx.objectStore('worker_credentials_scoped').get(scopeKey); request.onsuccess = () => resolve(request.result || null); request.onerror = () => reject(request.error); }); },
+  async all() { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials_scoped', 'readonly'); const request = tx.objectStore('worker_credentials_scoped').getAll(); request.onsuccess = () => resolve(request.result || []); request.onerror = () => reject(request.error); }); },
+  async put(record) { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials_scoped', 'readwrite'); tx.objectStore('worker_credentials_scoped').put(record); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); },
+  async remove(scopeKey) { const db = await credentialStore.open(); return new Promise((resolve, reject) => { const tx = db.transaction('worker_credentials_scoped', 'readwrite'); tx.objectStore('worker_credentials_scoped').delete(scopeKey); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); }
 };
 const workerAssignments = {
   async read() { const value = await browserApi.storage.local.get('easyMcpWorkerAssignments'); return Array.isArray(value.easyMcpWorkerAssignments) ? value.easyMcpWorkerAssignments : []; },
   async write(assignments) { await browserApi.storage.local.set({ easyMcpWorkerAssignments: assignments.slice(-256) }); return assignments; },
-  async merge(assignments) { const current = await this.read(); const merged = new Map(current.map(item => [item.assignment_id, item])); for (const item of assignments) merged.set(item.assignment_id, item); return this.write([...merged.values()]); },
-  async update(assignmentId, updater) { const current = await this.read(); const next = current.map(item => item.assignment_id === assignmentId ? updater(item) : item); return this.write(next); }
+  async merge(assignments) { const current = await this.read(); const merged = new Map(current.filter(item => item?.assignment_key).map(item => [item.assignment_key, item])); for (const item of assignments) { const prior = merged.get(item.assignment_key); if (!prior || item.revision > prior.revision || (item.revision === prior.revision && ['queued', 'acknowledged', 'running', 'completed', 'failed', 'cancelled'].includes(item.state) && prior.state === 'unavailable')) merged.set(item.assignment_key, item); } return this.write([...merged.values()]); },
+  async update(assignmentKey, expectedRevision, updater) { const current = await this.read(); let updated = false; const next = current.map(item => { if (item.assignment_key !== assignmentKey || item.revision !== expectedRevision) return item; updated = true; return updater(item); }); if (!updated) throw new Error('Local worker assignment revision is stale'); return this.write(next); },
+  async markUnavailable(scopeKey) { const current = await this.read(); return this.write(current.map(item => item.scope_key === scopeKey ? { ...item, state: 'unavailable', unavailable_reason: 'worker credential forgotten or revoked' } : item)); }
 };
 
 function profileForTab(tab) { return tab?.incognito ? 'incognito' : 'normal'; }
@@ -143,6 +144,7 @@ async function handleMessage(message, sender) {
   if (message.type === 'worker_snapshot') { if (page !== 'control') throw new Error('Worker snapshot is control-center only'); return { assignments: await workerAssignments.read() }; }
   if (message.type === 'configure_worker') { if (page !== 'control') throw new Error('Worker configuration is control-center only'); return configureWorker(message); }
   if (message.type === 'worker_ack' || message.type === 'worker_result') { if (page !== 'control') throw new Error('Worker updates are control-center only'); return updateWorkerAssignment(message); }
+  if (message.type === 'forget_worker') { if (page !== 'control') throw new Error('Worker credential management is control-center only'); return forgetWorker(message); }
   if (message.type === 'acknowledge_source_target') { if (page !== 'control') throw new Error('Target acknowledgement is control-center only'); await clearPendingControlTarget(sender.tab?.id, message.generation); return { acknowledged: true, generation: message.generation || null }; }
   const popupScope = page === 'popup';
   if (message.type === 'queue_edit') { requireQueueMutationRevision(message); const binding = await requireBindingRevision(message, popupScope); return coordinator.edit(message.queueId, message.text, message.revision, binding.binding_id, binding.revision); }
@@ -163,17 +165,26 @@ async function configureWorker(message) {
   const origin = core.allowedWorkerOrigin(message.origin);
   if (!origin || !core.safeWorkerId || !core.safeWorkerId(message.worker_id) || typeof message.token !== 'string' || !message.token || !core.safeId || !core.safeId(message.server_id) || !core.safeId(message.workspace_id)) throw new Error('Explicit worker scope and credential are required');
   const assignments = await core.fetchWorkerInbox({ origin, token: message.token, serverId: message.server_id, workspaceId: message.workspace_id, workerId: message.worker_id });
-  await workerCredentialStore.put({ worker_id: message.worker_id, origin, token: message.token, server_id: message.server_id, workspace_id: message.workspace_id });
+  const scopeKey = core.workerScopeKey({ origin, serverId: message.server_id, workspaceId: message.workspace_id, workerId: message.worker_id });
+  await workerCredentialStore.put({ scope_key: scopeKey, worker_id: message.worker_id, origin, token: message.token, server_id: message.server_id, workspace_id: message.workspace_id });
   await workerAssignments.merge(assignments);
-  return { configured: true, worker_id: message.worker_id, server_id: message.server_id, workspace_id: message.workspace_id, assignments: assignments.length };
+  return { configured: true, scope_key: scopeKey, worker_id: message.worker_id, server_id: message.server_id, workspace_id: message.workspace_id, assignments: assignments.length };
 }
 async function updateWorkerAssignment(message) {
-  const assignments = await workerAssignments.read(); const assignment = assignments.find(item => item.assignment_id === message.assignment_id);
-  if (!assignment || assignment.role_intent !== 'worker') throw new Error('Worker assignment not found');
-  const credential = await workerCredentialStore.get(assignment.worker_id); if (!credential || credential.server_id !== assignment.scope.server_id || credential.workspace_id !== assignment.scope.workspace_id) throw new Error('Worker credential scope is unavailable');
-  const result = await core.updateWorkerAssignment({ origin: credential.origin, token: credential.token, assignmentId: assignment.assignment_id, revision: message.revision, attemptId: assignment.attempt_id, target: assignment.target, kind: message.type === 'worker_ack' ? 'ack' : 'result', outcome: message.outcome, summary: message.summary, result: message.result });
-  await workerAssignments.update(assignment.assignment_id, item => ({ ...item, revision: result.revision, state: result.state, acknowledgement: result.acknowledgement || item.acknowledgement || null, result: result.result || item.result || null }));
-  return result;
+  return serializeBindingWork(async () => {
+    const assignments = await workerAssignments.read(); const assignment = assignments.find(item => item.assignment_key === message.assignment_key && item.scope_key === message.scope_key && item.assignment_id === message.assignment_id);
+    if (!assignment || assignment.role_intent !== 'worker') throw new Error('Worker assignment not found in the selected scope');
+    if (assignment.state === 'unavailable') throw new Error('Worker assignment is unavailable after credential revocation or forget');
+    if (message.revision !== assignment.revision || message.attempt_id !== assignment.attempt_id || JSON.stringify(message.target) !== JSON.stringify(assignment.target)) throw new Error('Worker assignment revision, attempt, or target is stale');
+    const credential = await workerCredentialStore.get(assignment.scope_key); if (!credential || credential.server_id !== assignment.scope.server_id || credential.workspace_id !== assignment.scope.workspace_id || credential.worker_id !== assignment.worker_id) throw new Error('Worker credential scope is unavailable');
+    const result = await core.updateWorkerAssignment({ origin: credential.origin, token: credential.token, serverId: credential.server_id, workspaceId: credential.workspace_id, workerId: credential.worker_id, assignmentId: assignment.assignment_id, revision: message.revision, attemptId: assignment.attempt_id, target: assignment.target, kind: message.type === 'worker_ack' ? 'ack' : 'result', outcome: message.outcome, summary: message.summary, result: message.result });
+    await workerAssignments.update(assignment.assignment_key, assignment.revision, item => ({ ...item, revision: result.revision, state: result.state, acknowledgement: result.acknowledgement || item.acknowledgement || null, result: result.result || item.result || null }));
+    return result;
+  });
+}
+async function forgetWorker(message) {
+  if (typeof message.scope_key !== 'string' || !message.scope_key) throw new Error('Exact worker scope is required');
+  return serializeBindingWork(async () => { await workerCredentialStore.remove(message.scope_key); await workerAssignments.markUnavailable(message.scope_key); return { forgotten: true, scope_key: message.scope_key }; });
 }
 let workerPollFlight = null;
 async function pollWorkerAssignments() {
