@@ -6,13 +6,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const TEST_STORAGE = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-storage-test-'));
 process.env.EASY_MCP_AGENT_STORAGE_DIR = TEST_STORAGE;
 test.after(() => fs.rmSync(TEST_STORAGE, { recursive: true, force: true }));
 
-const { createZellijController, parsePanes, stripAnsi, statusResult, permitsUnknownReadiness } = require('../lib/zellij');
+const { createZellijController, normalizePane, parsePanes, stripAnsi, statusResult, permitsUnknownReadiness } = require('../lib/zellij');
 const { createTools, toolList } = require('../lib/tools');
 const { handleRpc } = require('../lib/mcp');
 const { ROOT: TASK_ROOT, getTask } = require('../lib/agent-tasks');
@@ -33,6 +33,32 @@ test('zellij: parses terminal panes and disambiguates duplicate tab names', () =
   assert.strictEqual(panes[0].tabName, 'Work');
   assert.strictEqual(panes[1].tabName, 'Work');
   assert.strictEqual(stripAnsi('\u001b[31mred\u001b[0m'), 'red');
+});
+
+test('zellij: pane-scoped environment binding separates duplicate command and cwd workers', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pane-binding-'));
+  const worker = path.join(root, 'codex-worker.js');
+  fs.writeFileSync(worker, 'setInterval(() => {}, 1000);\n');
+  const session = `binding-test-${process.pid}-${Date.now()}`;
+  const children = [4, 5].map(paneId => spawn(process.execPath, [worker], {
+    cwd: root,
+    env: { ...process.env, ZELLIJ: '0', ZELLIJ_SESSION_NAME: session, ZELLIJ_PANE_ID: String(paneId) },
+    stdio: 'ignore'
+  }));
+  try {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const command = `${process.execPath} ${worker}`;
+    const first = normalizePane({ id: 4, tab_id: 1, pane_command: command, pane_cwd: root, tab_name: 'Binding', is_selectable: true }, { sessionName: session });
+    const second = normalizePane({ id: 5, tab_id: 1, pane_command: command, pane_cwd: root, tab_name: 'Binding', is_selectable: true }, { sessionName: session });
+    const unbound = normalizePane({ id: 6, tab_id: 1, pane_command: command, pane_cwd: root, tab_name: 'Binding', is_selectable: true }, { sessionName: session });
+    assert.ok(first.processIdentity);
+    assert.ok(second.processIdentity);
+    assert.notEqual(first.processIdentity.pid, second.processIdentity.pid);
+    assert.equal(unbound.processIdentity, null);
+  } finally {
+    for (const child of children) child.kill('SIGTERM');
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('zellij: display snapshot remains immediate during delayed pane capture', async () => {
@@ -231,6 +257,35 @@ test('zellij: post-paste failure exposes phase and preserves unresolved instruct
     controller.getDeliveryStatus(requestId);
     assert.equal(fs.existsSync(file), false);
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
+test('zellij: expired unresolved instructions leave a durable tombstone before cleanup', () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-instruction-retention-'));
+  const file = path.join(tempRoot, `instruction-${Date.now() - 3 * 24 * 60 * 60 * 1000}-1-deadbeef.txt`);
+  const requestId = crypto.randomUUID();
+  fs.writeFileSync(file, 'ambiguous instruction', { mode: 0o600 });
+  const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+  fs.utimesSync(file, old, old);
+  deliveryStore.upsert({
+    request_id: requestId,
+    agent_id: 'tab:1/pane:1',
+    path: file,
+    transport_state: 'uncertain',
+    delivery_state: 'unknown',
+    target: { session_id: 'retention-test' },
+    evidence: [{ state: 'paste_accepted' }]
+  });
+  try {
+    createZellijController({ env: {}, tempRoot });
+    const record = deliveryStore.get(requestId);
+    assert.equal(fs.existsSync(file), false);
+    assert.equal(record.transport_state, 'expired');
+    assert.equal(record.instruction_reference.state, 'expired');
+    assert.equal(record.instruction_reference.reason, 'instruction_retention_limit');
+    assert.ok(record.instruction_reference.expired_at);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 });
 
 test('zellij: agent MCP tools are conditional and target enabled agents', async () => {

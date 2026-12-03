@@ -24,6 +24,10 @@ function waitFor(check, timeout = 30000, label = 'condition') {
     poll();
   });
 }
+function waitForExit(child) {
+  if (child.exitCode != null || child.signalCode != null) return Promise.resolve();
+  return new Promise(resolve => child.once('exit', resolve));
+}
 
 test('operator runtime dispatches through real Zellij PTYs and survives replacement', { skip: process.env.EASY_MCP_RUN_ZELLIJ_ACCEPTANCE !== '1' }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-zellij-runtime-'));
@@ -70,7 +74,9 @@ process.stdin.on('data', chunk => {
     for (let i = 0; i < 2; i += 1) {
       if (i === 1) await run('zellij', ['--session', session, 'action', 'new-tab'], { env });
       await run('zellij', ['--session', session, 'action', 'go-to-tab', String(i)], { env });
-      const child = spawn('zellij', ['--session', session, 'run', '--floating', '--width', '100%', '--height', '100%', '--close-on-exit', '--cwd', project, '--', worker, `--worker-${i}`], { env, stdio: 'ignore' });
+      const currentPanes = JSON.parse((await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env })).stdout);
+      const nextPaneId = Math.max(-1, ...currentPanes.filter(pane => !pane.is_plugin).map(pane => Number(pane.id)).filter(Number.isInteger)) + 1;
+      const child = spawn('zellij', ['--session', session, 'run', '--floating', '--width', '100%', '--height', '100%', '--close-on-exit', '--cwd', project, '--', 'env', `ZELLIJ_PANE_ID=${nextPaneId}`, `ZELLIJ_SESSION_NAME=${session}`, worker, `--worker-${i}`], { env, stdio: 'ignore' });
       children.push(child);
       await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => code === 0 ? resolve() : reject(new Error(`zellij run exited ${code}`))); });
     }
@@ -96,9 +102,8 @@ process.stdin.on('data', chunk => {
       const taskDump = fs.existsSync(path.join(storage, 'tasks')) ? fs.readdirSync(path.join(storage, 'tasks')).map(file => `${file}:${fs.readFileSync(path.join(storage, 'tasks', file), 'utf8').slice(-1200)}`).join(' | ') : '';
       throw new Error(`${error.message}; stdout=${firstOutput.slice(-1000)} stderr=${firstError.slice(-1000)} tasks=${taskDump}`);
     }
-    const firstExit = first.exitCode != null || first.signalCode != null ? Promise.resolve() : new Promise(resolve => first.once('exit', resolve));
     if (first.exitCode == null && first.signalCode == null) first.kill('SIGKILL');
-    await firstExit;
+    await waitForExit(first);
     const taskFiles = fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json');
     assert.ok(taskFiles.length >= 2);
     await waitFor(() => taskFiles.every(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).state === 'completed'), 30000, 'worker result acceptance');
@@ -120,7 +125,9 @@ process.stdin.on('data', chunk => {
       throw new Error(`${error.message}; screens=${screens}`);
     }
     const result = JSON.parse(replacement.stdout);
-    assert.ok(result.result.reconciliation_cycle.decisions.filter(decision => decision.state === 'submitted').length >= 1);
+    const cycle = result.result?.reconciliation_cycle || result.reconciliation_cycle || result.first?.result?.reconciliation_cycle;
+    assert.ok(cycle, `replacement did not return a reconciliation cycle: stdout=${replacement.stdout} stderr=${replacement.stderr}`);
+    assert.ok(cycle.decisions.filter(decision => decision.state === 'submitted').length >= 1);
     await waitFor(() => fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json').length >= 3, 30000, 'dependent continuation result files');
     const continuationFiles = fs.readdirSync(path.join(storage, 'tasks')).filter(file => file.endsWith('.json') && file !== 'registry.json');
     await waitFor(() => continuationFiles.every(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).state === 'completed'), 30000, 'continuation result acceptance');
@@ -133,7 +140,9 @@ process.stdin.on('data', chunk => {
     await run(process.execPath, ['-e', `const fs=require('fs'); const { verifyTask }=require('./lib/agent-tasks'); const root=process.env.EASY_MCP_AGENT_STORAGE_DIR+'/tasks'; for (const file of fs.readdirSync(root).filter(name=>name.endsWith('.json')&&name!=='registry.json')) { const task=JSON.parse(fs.readFileSync(root+'/'+file,'utf8')); verifyTask(task.task_id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'second independent review after replacement', scope:'dag-v1', criteria_revision:1 }); }`], { cwd: process.cwd(), env: runtimeEnv });
     const noReplay = await run(process.execPath, ['supervisor.js', 'once', '--dispatch', '--project', project, '--installation-id', 'disposable-install', '--scope', 'disposable-runtime', '--agents', agents[0]], { cwd: process.cwd(), env: runtimeEnv, maxBuffer: 2 * 1024 * 1024 });
     const noReplayResult = JSON.parse(noReplay.stdout);
-    assert.equal(noReplayResult.result.reconciliation_cycle.decisions.filter(decision => decision.state === 'submitted').length, 0);
+    const noReplayCycle = noReplayResult.result?.reconciliation_cycle || noReplayResult.reconciliation_cycle || noReplayResult.first?.result?.reconciliation_cycle;
+    assert.ok(noReplayCycle, `no-replay did not return a reconciliation cycle: stdout=${noReplay.stdout} stderr=${noReplay.stderr}`);
+    assert.equal(noReplayCycle.decisions.filter(decision => decision.state === 'submitted').length, 0);
     assert.equal(fs.readdirSync(project).filter(file => file.startsWith('worker-')).length, 2);
     await run('git', ['init', '--initial-branch=main', project], { env });
     await run('git', ['-C', project, 'config', 'user.name', 'Easy MCP Disposable'], { env });
