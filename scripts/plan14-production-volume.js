@@ -43,10 +43,8 @@ async function main() {
   const socketDir = `/tmp/emcp-pv-${process.pid}-${Date.now().toString(36)}`;
   const storage = path.join(root, 'storage');
   const project = path.join(root, 'project');
-  // The separate supervisor acceptance covers concurrent pane targeting. Keep
-  // the statistical delivery campaign on one isolated full-width pane so
-  // terminal redraw contention is not mislabeled as a healthy attempt.
-  const workers = 1;
+  const workers = Number(process.env.PLAN14_VOLUME_WORKERS || 1);
+  if (!Number.isInteger(workers) || workers < 1 || workers > 4) throw new Error('PLAN14_VOLUME_WORKERS must be 1..4');
   const receipts = Array.from({ length: workers }, (_, index) => path.join(root, `receipt-${index}.json`));
   const session = `easy-mcp-plan14-production-${process.pid}-${Date.now()}`;
   fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
@@ -69,6 +67,7 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, 750));
     const controller = createZellijController({ env, workspaceGeneration: () => 'plan14-production-generation' });
     const latencies = [];
+    const perRequest = [];
     let submitted = 0;
     let refused = 0;
     const failures = [];
@@ -92,6 +91,7 @@ async function main() {
           const enter = evidence.find(item => item.state === 'enter_accepted')?.observed_at;
           if (paste && enter) latencies.push(Date.parse(enter) - Date.parse(paste));
           else latencies.push(Date.now() - started);
+          perRequest.push({ worker: workerIndex, index: i, request_id: requestId, instruction_path: result.path, delivery_state: result.delivery_state, evidence });
           submitted += 1;
         } catch (error) {
           refused += 1;
@@ -106,10 +106,13 @@ async function main() {
     const sorted = latencies.filter(Number.isFinite).sort((a, b) => a - b);
     const percentile = p => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : null;
     const records = await Promise.all(receipts.map(receipt => waitFor(() => fs.existsSync(receipt) && JSON.parse(fs.readFileSync(receipt, 'utf8')), 20000)));
-    const receiver = { pasted: records.reduce((sum, item) => sum + item.pasted, 0), entered: records.reduce((sum, item) => sum + item.entered, 0), read: records.reduce((sum, item) => sum + item.read, 0), workers: records };
-    const output = { count, eligible: count, submitted, refused, receiver, failures, latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: sorted.at(-1) || null, samples: sorted.length } };
+    const received = records.flatMap(item => item.received || []);
+    const expected = perRequest.map(item => item.instruction_path);
+    const exactReceipts = expected.length === received.length && new Set(expected).size === expected.length && expected.every(item => received.includes(item)) && new Set(received).size === received.length;
+    const receiver = { pasted: records.reduce((sum, item) => sum + item.pasted, 0), entered: records.reduce((sum, item) => sum + item.entered, 0), read: records.reduce((sum, item) => sum + item.read, 0), exact_receipts: exactReceipts, received_instruction_paths: received, workers: records };
+    const output = { count, workers, eligible: count, submitted, refused, per_request: perRequest, receiver, failures, latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: sorted.at(-1) || null, samples: sorted.length } };
     process.stdout.write(JSON.stringify(output) + '\n');
-    if (submitted !== count || receiver.pasted !== count || receiver.entered !== count || receiver.read !== count) process.exitCode = 1;
+    if (submitted !== count || receiver.pasted !== count || receiver.entered !== count || receiver.read !== count || !exactReceipts) process.exitCode = 1;
   } finally {
     try { run(['kill-session', session], zellijCliEnv || env); } catch {}
     if (child && child.exitCode == null) child.kill('SIGTERM');

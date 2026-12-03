@@ -8,6 +8,7 @@ let draft = '';
 let pasted = 0;
 let entered = 0;
 let read = 0;
+const received = [];
 function prompt() {
   // Keep the disposable fixture's visible viewport bounded to the current
   // interface. Real Codex redraws the composer in place; allowing synthetic
@@ -16,7 +17,7 @@ function prompt() {
   process.stdout.write('\x1b[2J\x1b[H› Ask Codex to do anything\nGPT-5 medium · /tmp · ? for shortcuts\n');
 }
 function record() {
-  fs.writeFileSync(receiptPath, JSON.stringify({ pasted, entered, read }) + '\n', { mode: 0o600 });
+  fs.writeFileSync(receiptPath, JSON.stringify({ pasted, entered, read, received }) + '\n', { mode: 0o600 });
 }
 function instructionPath(text) {
   return /Open and read (\/tmp\/easy-mcp-agent-instructions\/instruction-[^\s]+\.txt)/.exec(text)?.[1] || null;
@@ -25,7 +26,7 @@ function submit(text) {
   entered += 1;
   const file = instructionPath(text);
   if (file) {
-    try { fs.readFileSync(file, 'utf8'); read += 1; } catch {}
+    try { fs.readFileSync(file, 'utf8'); read += 1; received.push(file); } catch {}
   }
   buffer = '';
   draft = '';

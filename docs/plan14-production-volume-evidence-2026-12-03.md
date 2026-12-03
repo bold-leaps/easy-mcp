@@ -34,5 +34,11 @@ Result:
 
 The campaign is intentionally single-pane for statistical delivery measurement;
 concurrent pane targeting is covered separately by the installed-Zellij
-supervisor acceptance test. The campaign uses a disposable socket, session,
-project, and storage root and removes them on completion.
+supervisor acceptance test. The harness also supports controlled concurrent
+panes with `PLAN14_VOLUME_WORKERS=2`; a 10-trial two-pane run completed with
+10/10 submitted, 10/10 pasted, entered, and read, and `exact_receipts: true`.
+Each accepted request now retains its request ID, instruction reference, and
+transport evidence, and the final wait compares the complete set of expected
+instruction references with the receiver's set before the run can pass.
+The campaign uses a disposable socket, session, project, and storage root and
+removes them on completion.
