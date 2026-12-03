@@ -1,0 +1,61 @@
+'use strict';
+
+const fs = require('node:fs');
+const receiptPath = process.argv[2];
+if (!receiptPath) throw new Error('receipt path required');
+let buffer = '';
+let draft = '';
+let pasted = 0;
+let entered = 0;
+let read = 0;
+function prompt() {
+  // Keep the disposable fixture's visible viewport bounded to the current
+  // interface. Real Codex redraws the composer in place; allowing synthetic
+  // transcript rows to accumulate would test scrollback classification rather
+  // than the production delivery path.
+  process.stdout.write('\x1b[2J\x1b[H› Ask Codex to do anything\nGPT-5 medium · /tmp · ? for shortcuts\n');
+}
+function record() {
+  fs.writeFileSync(receiptPath, JSON.stringify({ pasted, entered, read }) + '\n', { mode: 0o600 });
+}
+function instructionPath(text) {
+  return /Open and read (\/tmp\/easy-mcp-agent-instructions\/instruction-[^\s]+\.txt)/.exec(text)?.[1] || null;
+}
+function submit(text) {
+  entered += 1;
+  const file = instructionPath(text);
+  if (file) {
+    try { fs.readFileSync(file, 'utf8'); read += 1; } catch {}
+  }
+  buffer = '';
+  draft = '';
+  record();
+  prompt();
+}
+process.stdin.setRawMode?.(true);
+process.stdin.resume();
+process.stdin.on('data', chunk => {
+  const wasEmpty = buffer.length === 0;
+  const text = chunk.toString('utf8').replace(/\x1b\[200~/g, '').replace(/\x1b\[201~/g, '');
+  buffer += text;
+  if (!buffer.includes('\r') && !buffer.includes('\n')) {
+    if (wasEmpty) pasted += 1;
+    draft = buffer;
+    process.stdout.write(`\r\x1b[2K› ${draft}\nGPT-5 medium · /tmp · ? for shortcuts\n`);
+    record();
+    return;
+  }
+  const submitted = buffer.replace(/[\r\n]+$/, '');
+  if (wasEmpty) {
+    pasted += 1;
+    draft = submitted;
+    process.stdout.write(`\r\x1b[2K› ${draft}\nGPT-5 medium · /tmp · ? for shortcuts\n`);
+    record();
+    buffer = '';
+    setTimeout(() => submit(submitted), 500);
+  } else {
+    submit(submitted);
+  }
+});
+prompt();
+
