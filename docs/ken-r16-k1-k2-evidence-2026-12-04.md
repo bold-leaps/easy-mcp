@@ -18,3 +18,9 @@ Integrated lease-boundary validation:
 - Re-run at integrated HEAD `488ea2d`: `EASY_MCP_RUN_ZELLIJ_ACCEPTANCE=1 node --test test/test-supervisor-runtime-zellij.js` — 1/1 passed, exit 0, approximately 83 seconds. It verified the dependent continuation, replacement takeover, no replay, and exactly three worker artifacts.
 
 This is incremental restart evidence. It does not claim `RESTART READY`: Agy's final TUI controls and the strict 1000-attempt Plan 14 gate remain open. Jin's pending-Enter matrix is separate and green. No push, install, production restart, permission change or live-pane mutation was performed.
+
+Additional current-main evidence: Hugo lock-cleanup commit `89bf548` passed
+9/9 persistent-store lock tests and preserves `c59a52e` inode ownership
+checks; Jin/Agy TUI source/test merge `a5f52f3` passed the two live-process
+acceptance tests 2/2. The optional `test/test-tui-headless.js` lane timed out
+on help-overlay rendering and is not treated as a restart gate.
