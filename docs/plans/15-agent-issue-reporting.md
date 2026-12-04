@@ -139,8 +139,16 @@ P15-B — gh adapter and tracker capability (depends A): explicit tracker node i
   without claiming exhaustive search.
 - [ ] P15-B5: implement typed create/comment/reopen mutations with read-back
   verification and durable effect receipts.
+  - [x] B5a: fixed typed create, comment, and reopen mutations use bounded
+    GraphQL variables and no shell interpolation.
+  - [x] B5b: every typed effect verifies the discovered native issue type and
+    exact repository identity on read-back before recording a receipt.
 - [ ] P15-B6: implement safe label setup, role/read-only/disabled gates,
   mutation failure reconciliation, and authorized disposable tracker proof.
+  - [x] B6a: label mutation uses verified label IDs and verifies requested
+    label names on exact-issue read-back.
+  - [ ] B6b: role, configuration, disabled-tracker, and safe label setup gates.
+  - [ ] B6c: authorized disposable tracker proof and external acceptance.
 
 P15-B1–B4 are verified only against the hermetic fake `gh` fixture; no real
 tracker capability or external mutation is claimed. P15-B5–B6 remain blocked
@@ -159,8 +167,15 @@ later durable/authorization packages.
   binding.
 - [ ] P15-C5: process-death/restart reconciliation against real remote
   effects and independent direct-writer coordination.
+  - [x] C5a: lost mutation responses become uncertain and reconcile through
+    candidate read-only search without replaying the mutation.
+  - [ ] C5b: process-death/restart and independent direct-writer proof.
 - [ ] P15-C6: integration with the reporting service, role/configuration
   gates, and approved tracker receipts.
+  - [x] C6a: local typed effects use durable operation intent, reservation,
+    receipt, and verified-readback transitions.
+  - [ ] C6b: reporting-service integration, role/configuration gates, and
+    approved tracker receipts.
 
 P15-C1–C4 are local pure/store evidence only; no remote effect is represented
 as successful. P15-C5–C6 remain unchecked until the P15-B mutation adapter and
