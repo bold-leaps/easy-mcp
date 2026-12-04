@@ -100,3 +100,16 @@ green, and `test-pending-enter-corrections.js` included in the
 sequential CI set. Do not weaken the 20s deterministic delay or the
 live-pane crCount/paste assertions.
 
+## Integrated-main rerun — 2026-12-04
+
+On actual main `90fdbef` (after the reviewed S3b and Alice A2 deltas), the
+exact command
+`EASY_MCP_RUN_PENDING_ENTER_ACCEPTANCE=1 node test/test-pending-enter-zellij-acceptance.js`
+exited **1** after **27.48s** at Case A. The ordinary server returned
+`observation deadline exceeded` while confirming the delayed composer, before
+the matrix's expected pending receipt was established. No successful Enter or
+matrix completion is claimed. J1 therefore remains unchecked. The revised
+numeric-suffix writes, rendered-length receipt and missing-other-pane receipt
+handling were preserved; the remaining gate is coordination of the 20-second
+delayed worker with Hugo's current observation deadline.
+
