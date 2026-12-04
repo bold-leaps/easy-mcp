@@ -17,7 +17,7 @@ Supervisor serializes main integration. Workers use exclusive branches, preserve
 - [ ] R16-K2 (Ken): publish independently reviewed evidence of incremental restart readiness or exact unmet criterion; distinguish strict 1000-attempt Plan 14 gate. No production restart.
 
 ## Supervisor
-- [ ] R16-S1: integrate reviewed Bob durable Git preview/retention increment; keep Git mutation gate disabled and verify focused regression on main.
+- [x] R16-S1: integrate reviewed Bob durable Git preview/retention increment; keep Git mutation gate disabled and verify focused regression on main. Bob reviewed df3363c/6c14a98 with 14/14 passing; coordinator independently reran the focused Git suite on the exact pending main merge (see commit evidence).
 - [ ] R16-S2: integrate reviewed Alice restoration increment independently of unfinished TUI controls; validate focused disposable HTTP and authorization regression.
 - [ ] R16-S3: integrate reviewed terminal observation increments and durable independent review evidence; reconcile conflicts, verify focused suites, no acceptance of failing live-path tests.
 - [ ] R16-S4: run integrated main regression and applicable disposable acceptance, verify catalog and durable state compatibility; notify owner RESTART READY only on evidence.
