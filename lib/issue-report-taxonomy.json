@@ -128,5 +128,25 @@
     "observer_event_feed": {"id": "browser.bridge", "component": "browser", "op_label_slug": "bridge"},
     "submit_issue_report": {"id": "reporting.submit", "component": "reporting", "op_label_slug": "submit-report"},
     "issue_report_status": {"id": "reporting.status", "component": "reporting", "op_label_slug": "report-status"}
+  },
+  "internal_operations": {
+    "recovery.context": {"component": "recovery", "op_label_slug": "context"},
+    "recovery.compact": {"component": "recovery", "op_label_slug": "compact"},
+    "recovery.handover": {"component": "recovery", "op_label_slug": "handover"},
+    "recovery.bootstrap": {"component": "recovery", "op_label_slug": "bootstrap"},
+    "native.model_prompts": {"component": "native", "op_label_slug": "model-prompts"},
+    "restoration.workspace_grant": {"component": "restoration", "op_label_slug": "workspace-grant"},
+    "restoration.remember": {"component": "restoration", "op_label_slug": "remember"},
+    "restoration.rebind": {"component": "restoration", "op_label_slug": "rebind"},
+    "restoration.disable": {"component": "restoration", "op_label_slug": "disable"},
+    "tui.rendering": {"component": "tui", "op_label_slug": "rendering"},
+    "tui.previews": {"component": "tui", "op_label_slug": "previews"},
+    "tui.refresh": {"component": "tui", "op_label_slug": "refresh"},
+    "tui.controls": {"component": "tui", "op_label_slug": "controls"},
+    "reporting.taxonomy": {"component": "reporting", "op_label_slug": "taxonomy"},
+    "reporting.github": {"component": "reporting", "op_label_slug": "github"},
+    "reporting.discovery": {"component": "reporting", "op_label_slug": "discovery"},
+    "reporting.dedup": {"component": "reporting", "op_label_slug": "dedup"},
+    "reporting.receipt": {"component": "reporting", "op_label_slug": "receipt"}
   }
 }

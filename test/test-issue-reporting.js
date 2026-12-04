@@ -49,6 +49,7 @@ test('taxonomy maps every current and reporting tool exactly once', () => {
   const result = validateTaxonomy(ALL_TOOL_NAMES);
   assert.equal(result.tool_count, ALL_TOOL_NAMES.length);
   assert.ok(result.operation_count >= ALL_TOOL_NAMES.length - 10);
+  assert.ok(result.internal_operation_count >= 18);
   assert.equal(new Set(ALL_TOOL_NAMES).size, ALL_TOOL_NAMES.length);
 });
 
@@ -90,11 +91,18 @@ test('normalization rejects non-ASCII, invalid, and oversized identities', () =>
   assert.throws(() => normalizeProblemKey('a'.repeat(81)), { code: 'INVALID_PROBLEM_KEY' });
 });
 
+test('normalization checks ASCII before case folding and ignores inherited aliases', () => {
+  assert.throws(() => normalizeProblemKey('İ'), { code: 'INVALID_ASCII' });
+  assert.equal(normalizeProblemKey('constructor'), 'constructor');
+  assert.throws(() => require('../lib/issue-reporting').operationForTool('toString'), { code: 'UNKNOWN_OPERATION' });
+});
+
 test('native type mapping refuses ambiguous or unavailable mappings', () => {
   assert.deepEqual(resolveNativeType('bug', ['Bug']).name, 'Bug');
   assert.equal(resolveNativeType('enhancement', ['Bug']).status, 'unavailable');
   assert.equal(resolveNativeType('enhancement', ['Feature', 'Enhancement']).status, 'conflict');
   assert.equal(resolveNativeType('enhancement', ['Feature'], { enhancement: 'Feature' }).name, 'Feature');
+  assert.equal(resolveNativeType('bug', ['Bug'], {}).status, 'needs_review');
 });
 
 test('markers are deterministic and cannot terminate their comment', () => {
@@ -176,4 +184,42 @@ test('pull requests and foreign candidates cannot become matches', () => {
     candidates: [{ fingerprint: canonicalReport(value).fingerprint, repository_verified: true, native_type: 'Bug', pull_request: true }]
   });
   assert.equal(result.action, 'create');
+});
+
+test('labels are navigation only and conflicting identity metadata refuses mutation', () => {
+  const value = report();
+  const fingerprint = canonicalReport(value).fingerprint;
+  const label = canonicalReport(value).labels[3];
+  const labelOnly = decideDuplicate({
+    report: value, native_type: 'Bug', search_complete: true,
+    candidates: [{ labels: [label], repository_verified: true, native_type: 'Bug', state: 'open' }]
+  });
+  assert.equal(labelOnly.reason, 'FINGERPRINT_METADATA_CONFLICT');
+  const conflicting = decideDuplicate({
+    report: value, native_type: 'Bug', search_complete: true,
+    candidates: [{ labels: [label], fingerprint: 'f'.repeat(64), repository_verified: true, native_type: 'Bug', state: 'open' }]
+  });
+  assert.equal(conflicting.reason, 'FINGERPRINT_METADATA_CONFLICT');
+  const markerConflict = decideDuplicate({
+    report: value, native_type: 'Bug', search_complete: true,
+    candidates: [{ fingerprint, markers: [`<!-- easy-mcp-report:v1;fingerprint=${'e'.repeat(64)} -->`], repository_verified: true, native_type: 'Bug', state: 'open' }]
+  });
+  assert.equal(markerConflict.reason, 'FINGERPRINT_METADATA_CONFLICT');
+});
+
+test('exact and legacy matches, incomplete search, and unknown state never mutate', () => {
+  const value = report();
+  const fingerprint = canonicalReport(value).fingerprint;
+  const exact = { fingerprint, repository_verified: true, native_type: 'Bug', state: 'open' };
+  const legacy = { legacy_equivalent: true, repository_verified: true, native_type: 'Bug', state: 'open' };
+  assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [exact, legacy] }).reason, 'AMBIGUOUS_MATCH');
+  assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: false, candidates: [exact] }).reason, 'INCOMPLETE_SEARCH');
+  assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [{ ...exact, state: 'unknown' }] }).reason, 'UNKNOWN_ISSUE_STATE');
+});
+
+test('supplied canonical metadata is recomputed rather than trusted', () => {
+  const value = report();
+  assert.throws(() => canonicalReport({ ...value, canonical_tuple: ['easy-mcp-issue-v1', 'bug', 'git', 'git.diff', value.problem_key] }), { code: 'CANONICAL_METADATA_CONFLICT' });
+  assert.throws(() => markerForReport({ ...value, canonical_tuple: ['easy-mcp-issue-v1', 'bug', 'git', 'git.diff', value.problem_key] }), { code: 'CANONICAL_METADATA_CONFLICT' });
+  assert.throws(() => canonicalReport({ ...value, fingerprint: '0'.repeat(64) }), { code: 'CANONICAL_METADATA_CONFLICT' });
 });
