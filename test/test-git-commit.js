@@ -94,7 +94,13 @@ test('permission, read-only, role, staged, and unsupported-config gates fail clo
   s = state(root, { readOnly: true }); tools = toolsFor(s);
   await assert.rejects(() => callTool(tools, 'git_commit', { preview_id: 'missing' }, s), /read-only/);
   s = state(root, { role: 'agent' }); tools = toolsFor(s);
-  await assert.rejects(() => callTool(tools, 'git_commit', { preview_id: 'missing' }, s), /Supervisor role/);
+  // The authenticated call role is the authority; shared state can neither
+  // grant nor revoke it. An agent is refused, and a supervisor call with
+  // agent-shaped shared state still reaches the tool's own preview gate.
+  await assert.rejects(() => callTool(tools, 'git_commit', { preview_id: 'missing' }, s, 'agent'),
+    /not available to role/);
+  assert.equal(JSON.parse(await callTool(tools, 'git_commit', { preview_id: 'missing' }, s, 'supervisor')).error_code,
+    'preview_not_found');
   s = state(root); tools = toolsFor(s);
   git(root, ['add', '--', 'tracked.txt']);
   assert.equal((await call(tools, 'git_commit_preview', { repository: '.', paths: ['tracked.txt'], message: 'staged' }, s)).error_code, 'preexisting_staged_changes');
