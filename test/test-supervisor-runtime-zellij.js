@@ -58,7 +58,7 @@ function writeResult(text) {
   fs.writeFileSync(file + '.tmp-' + process.pid, JSON.stringify({ result_contract_version: 2, task_id: id, state: 'completed', summary: 'disposable PTY worker completed the instruction', artifacts: [artifact] }));
   fs.renameSync(file + '.tmp-' + process.pid, file);
 }
-function prompt() { process.stdout.write('\\n› Ask Codex to do anything\\nGPT-5 medium\\n'); }
+function prompt() { process.stdout.write('\\x1b[2J\\x1b[H\\n› Ask Codex to do anything\\nGPT-5 medium\\n'); }
 prompt();
 process.stdin.on('data', chunk => {
   const text = chunk.toString();
@@ -100,9 +100,13 @@ process.stdin.on('data', chunk => {
     // different times on the installed Zellij. Settle both enrolled panes
     // before the supervisor takes its strict-idle snapshot.
     await new Promise(resolve => setTimeout(resolve, 7000));
-    const panes = JSON.parse((await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env: cliEnv })).stdout)
-      .filter(pane => !pane.is_plugin && !pane.exited && /codex/.test(pane.pane_command || ''));
-    assert.equal(panes.length, 2, JSON.stringify(panes));
+    const panes = await waitFor(async () => {
+      try {
+        const candidates = JSON.parse((await run('zellij', ['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], { env: cliEnv })).stdout)
+          .filter(pane => !pane.is_plugin && !pane.exited && /codex/.test(pane.pane_command || ''));
+        return candidates.length === 2 ? candidates : null;
+      } catch { return null; }
+    }, 30000, 'two disposable worker panes');
     const agents = panes.map(pane => `tab:${pane.tab_id}/pane:${pane.id}`);
     const runtimeEnv = { ...env, ZELLIJ: '1', ZELLIJ_SESSION_NAME: session, EASY_MCP_ENABLE_SUPERVISOR_DISPATCH: '1', EASY_MCP_ENABLE_AGENT_TASK_REPORTING: '1' };
     const { createZellijController } = require('../lib/zellij');
