@@ -262,6 +262,19 @@ function waitFor(check, timeout = 15000, label = 'condition') {
   });
 }
 
+async function waitForAsync(check, timeout = 15000, label = 'condition') {
+  // Async controls poll the live control plane, so a rejected promise or a
+  // transient shape must not end the wait early.
+  const started = Date.now();
+  for (;;) {
+    let value = null;
+    try { value = await check(); } catch { value = null; }
+    if (value) return value;
+    if (Date.now() - started > timeout) throw new Error(`timed out waiting for ${label}`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
 function writeJson(file, value) {
   // Tests mutate a durable store the same way another process would, to prove
   // the server reconciles external writes instead of trusting its own cache.
@@ -307,6 +320,7 @@ module.exports = {
   stopServer,
   request,
   waitFor,
+  waitForAsync,
   readConfig,
   writeJson,
   processAlive,

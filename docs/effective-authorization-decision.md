@@ -35,9 +35,18 @@ always derived from this installation and workspace path (a migrated or copied
 record cannot authorize another server), deselection and forget and opt-out are
 distinct durable actions, non-restorable remembered selections report their real
 reason instead of staying observation-pending, and a verified pane replacement
-revokes the onboarding credential bound to the previous instance. Evidence is
-in `test/test-restoration-installation-scope.js`,
+revokes the onboarding credential bound to the previous instance. The follow-up
+pass adds the remaining Plan 07 cross-layer guarantees: remembered, currently
+present, currently authorized and session-authorized are separate reported
+layers with browser monitoring kept entirely outside them, every reported
+timestamp names the evidence behind that exact row rather than the report time,
+unusable inventory evidence fails closed per row without erasing a remembered
+selection, and a durable remembered write must present the exact installation,
+workspace and revision its control was rendered from. Evidence is in
+`test/test-restoration-installation-scope.js`,
 `test/test-restoration-preference-retention.js`,
+`test/test-restoration-inventory-integrity.js`,
+`test/test-restoration-cross-layer-http.js`,
 `test/test-restoration-zellij-restart.js` (installed Zellij, opt-in) and
 `test/test-onboarding-identity-lifecycle.js`.
 
