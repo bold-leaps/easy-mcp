@@ -64,6 +64,18 @@ test('reservations serialize one fingerprint and preserve stale recovery', () =>
   assert.equal(store.releaseReservation({ reservation_id: first.id, owner: 'writer-a' }, 3200).state, 'released');
 });
 
+test('reservations serialize the fingerprint across authorized principals', () => {
+  const store = createIssueReportStore();
+  const otherScope = { ...SCOPE, principal_id: 'agent:two' };
+  const first = store.acquireReservation({ scope: SCOPE, fingerprint: FINGERPRINT,
+    owner: 'writer-a', lease_ms: 1000 }, 3300);
+  assert.throws(() => store.acquireReservation({ scope: otherScope,
+    fingerprint: FINGERPRINT, owner: 'writer-b', lease_ms: 1000 }, 3400),
+  { code: 'RESERVATION_BUSY' });
+  assert.equal(store.releaseReservation({ reservation_id: first.id,
+    owner: 'writer-a' }, 3500).state, 'released');
+});
+
 test('effect intent, receipt, and verified readback are monotonic and exact', () => {
   const store = createIssueReportStore();
   const operation = store.createOperation({ scope: SCOPE, correlation_key: 'corr-2', payload_digest: FINGERPRINT, fingerprint: FINGERPRINT, authorization: AUTH }, 4000);
@@ -98,4 +110,22 @@ test('corrupt or mismatched receipts cannot be promoted', () => {
   store.transition({ operation_id: operation.id, state: 'receipt', authorization: AUTH, receipt: receipt() }, 7003);
   assert.throws(() => store.verifyReceipt({ operation_id: operation.id, authorization: AUTH, receipt: receipt('effect-000000000000000000000002') }, 7004), { code: 'RECEIPT_MISMATCH' });
   assert.ok(crypto.createHash('sha256').update(FINGERPRINT).digest('hex'));
+});
+
+test('report receipts are durable, bounded, and scope protected', () => {
+  const store = createIssueReportStore();
+  const report = store.createReport({ scope: SCOPE, report_kind: 'enhancement',
+    correlation_key: 'report-1',
+    payload_digest: FINGERPRINT, fingerprint: FINGERPRINT,
+    authorization: AUTH }, 8000);
+  assert.equal(report.report_kind, 'enhancement');
+  const receipt = { kind: 'comment', operation_id: 'report-' + 'a'.repeat(24),
+    issue_number: 42, state: 'verified' };
+  store.updateReport({ operation_id: report.id, state: 'searched',
+    authorization: AUTH }, 8001);
+  const verified = store.updateReport({ operation_id: report.id,
+    state: 'verified', authorization: AUTH, receipts: [receipt] }, 8002);
+  assert.deepEqual(verified.receipts, [receipt]);
+  assert.throws(() => store.getReport(report.id,
+    { ...SCOPE, principal_id: 'agent:other' }), { code: 'SCOPE_MISMATCH' });
 });

@@ -57,6 +57,7 @@ test('one report reservation spans comment and label effects', async () => {
     label_names: ['emcp:report:v1'] });
   const result = await service.report({ ...input(), validated_request: request });
   assert.equal(result.state, 'commented');
+  assert.match(result.receipt_timestamp, /^\d{4}-\d{2}-\d{2}T/);
   assert.deepEqual(result.native_issue_type, { id: 'IT_bug', name: 'Bug' });
   assert.deepEqual(result.verified_issue, { number: 7, url: null });
   assert.deepEqual(result.search_complete, { all_states: true,

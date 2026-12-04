@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIssueReportingRuntime } = require('../lib/issue-report-runtime');
 const { readReportingPolicy } = require('../lib/issue-report-policy');
+const { canonicalReport } = require('../lib/issue-reporting');
 
 const config = {
   reportingEnabled: true,
@@ -95,4 +96,24 @@ test('foreign or missing receipt errors are indistinguishable and status inputs 
   await assert.rejects(f.runtime.status({ operation_id }, f.context), { code: 'REPORT_STATUS_UNAVAILABLE', message: 'Report receipt is unavailable to this connection' });
   await assert.rejects(f.runtime.status({ operation_id, principal_id: 'foreign' }, f.context), { code: 'INVALID_REPORT_STATUS' });
   assert.equal(f.runtime.availability('observer', 'status').available, false);
+});
+
+test('verified submission projection retains its durable receipt timestamp', async () => {
+  const canonical = canonicalReport({ kind: request.kind,
+    component: request.component, operation: request.operation,
+    problem_key: request.problem_key });
+  const f = fixture({ createService: () => ({ report: async () => ({
+    operation_id: 'report-' + 'c'.repeat(24), state: 'created', kind: request.kind,
+    verified_issue: { number: 4,
+      url: 'https://github.example.test/fixture-owner/fixture-repo/issues/4' },
+    native_issue_type: { id: 'IT_Feature', name: 'Feature' },
+    canonical_labels: canonical.labels, verified_labels: canonical.labels,
+    fingerprint: canonical.fingerprint,
+    search_complete: { all_states: true, pagination_complete: true,
+      repository_verified: true, legacy_search_complete: true },
+    receipt_timestamp: '2026-12-04T20:00:00.000Z', receipts: []
+  }) }) });
+  const result = await f.runtime.submit(request, f.context);
+  assert.equal(result.state, 'created');
+  assert.equal(result.receipt_timestamp, '2026-12-04T20:00:00.000Z');
 });

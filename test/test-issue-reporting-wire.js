@@ -108,7 +108,7 @@ test('disposable server: configured tracker is not write proof; real authenticat
       const authority=captureReportingAuthority({getPolicy:loadIssueReportingPolicy,getPrincipal:()=>principal,
         getState:()=>({...state,workspace:workspaceId(state.projectRoot),workspaceActivation:'fixture-seed',enabledAgents:[process.argv[2]]}),mode:'status'});
       const store=createIssueReportStore();
-      const record=store.createReport({scope:authority.scope,correlation_key:'fixture-wire',payload_digest:'a'.repeat(64),fingerprint:'b'.repeat(64),authorization:authority.authorization()},Date.now());
+      const record=store.createReport({scope:authority.scope,report_kind:'enhancement',correlation_key:'fixture-wire',payload_digest:'a'.repeat(64),fingerprint:'b'.repeat(64),authorization:authority.authorization()},Date.now());
       store.updateReport({operation_id:record.id,state:'uncertain',reason:'EFFECT_UNCERTAIN',authorization:authority.authorization()},Date.now());
       process.stdout.write(record.id);
     `;
@@ -126,6 +126,7 @@ test('disposable server: configured tracker is not write proof; real authenticat
     const owned=await mcp(statusCall(id,4),agentToken);
     assert.equal(owned.isError,false);assert.equal(owned.structuredContent.operation_id,id);
     assert.equal(owned.structuredContent.state,'uncertain');
+    assert.equal(owned.structuredContent.kind,'enhancement');
     const foreign=await mcp(statusCall(id,5),master);
     const missing=await mcp(statusCall('report-'+'f'.repeat(24),5),master);
     assert.equal(foreign.isError,true);assert.deepEqual(foreign.content,missing.content);
