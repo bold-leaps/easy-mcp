@@ -776,8 +776,12 @@ test('zellij: flattened Codex completion footer recognizes only the exact traili
   assert.strictEqual(quotedQuota.input_readiness, 'unknown');
   assert.match(String(quotedQuota.codex_composer_reason), /completion|no_candidate/);
   const draft = statusResult(pane, flattened.replace('› Ask Codex to do anything', '› review the failing CI lane'), null, 1000);
-  assert.strictEqual(draft.input_readiness, 'unknown');
-  assert.strictEqual(draft.draft_present, false);
+  // The now-verified exact shortcut/warning footer identifies this as a
+  // user draft rather than unknown. It must remain ineligible for a paste.
+  assert.strictEqual(draft.input_readiness, 'draft_present');
+  assert.strictEqual(draft.draft_present, true);
+  assert.deepStrictEqual(draft.submission_modes, []);
+  assert.strictEqual(draft.accepts_input, false);
   const multipleMarkers = statusResult(pane, flattened.replace('Inventory Actions artifacts', 'Inventory › Actions artifacts'), null, 1000);
   assert.strictEqual(multipleMarkers.input_readiness, 'unknown');
   const staleCompletion = statusResult(pane, `${flattened}\nstale earlier output`, null, 1000);

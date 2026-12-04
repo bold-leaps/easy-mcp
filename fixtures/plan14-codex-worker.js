@@ -2,9 +2,11 @@
 
 const fs = require('node:fs');
 const crypto = require('node:crypto');
+const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const receiptPath = process.argv[2];
 const mode = process.argv[3] || 'normal';
+const instructionRoot = path.resolve(process.argv[4] || '/tmp/easy-mcp-agent-instructions');
 if (!receiptPath) throw new Error('receipt path required');
 const decoder = new StringDecoder('utf8');
 let buffer = '';
@@ -25,7 +27,8 @@ function record() {
   fs.writeFileSync(receiptPath, JSON.stringify({ pasted, entered, enter_count: enterCount, read, received, pane_id: process.env.ZELLIJ_PANE_ID || null, session_name: process.env.ZELLIJ_SESSION_NAME || null }) + '\n', { mode: 0o600 });
 }
 function instructionPath(text) {
-  return /Open and read (\/tmp\/easy-mcp-agent-instructions\/instruction-[^\s]+\.txt)/.exec(text)?.[1] || null;
+  const file = /Open and read (\/[^\s]+\/instruction-[^\s/]+\.txt)/.exec(text)?.[1];
+  return file && path.dirname(file) === instructionRoot ? file : null;
 }
 function submit(text) {
   entered += 1;
