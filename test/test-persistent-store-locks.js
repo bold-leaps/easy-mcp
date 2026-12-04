@@ -107,6 +107,32 @@ test('release refuses to unlink a replacement lock inode', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('lock initialization failure refuses to unlink a replacement inode', () => {
+  const root = tempRoot(); const file = path.join(root, 'state.json');
+  const lock = `${file}.lock`; const replacement = `${lock}.replacement`;
+  const originalWrite = fs.writeFileSync;
+  let replaced = false;
+  try {
+    fs.writeFileSync = function (target, ...args) {
+      if (typeof target === 'number' && !replaced) {
+        fs.renameSync(lock, replacement);
+        fs.writeFileSync(lock, JSON.stringify({ token: 'replacement' }), {
+          mode: 0o600
+        });
+        replaced = true;
+        throw new Error('injected lock initialization failure');
+      }
+      return originalWrite.call(this, target, ...args);
+    };
+    assert.throws(() => withLock(file, () => {}), /initialization failure/);
+    assert.equal(fs.existsSync(lock), true);
+    assert.equal(fs.existsSync(replacement), true);
+  } finally {
+    fs.writeFileSync = originalWrite;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('oversized stale-lock contents are bounded and fail closed', () => {
   const root = tempRoot(); const file = path.join(root, 'state.json'); const lock = `${file}.lock`;
   try {
