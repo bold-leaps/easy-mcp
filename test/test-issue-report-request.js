@@ -13,10 +13,13 @@ const valid={kind:'bug',component:'terminal',operation:'terminal.send_agent_mess
 const check=(patch={},tax=taxonomy)=>validateReportRequest({...valid,...patch},tax);
 
 test('canonical wire request preserves exact taxonomy and bounded optional fields',()=>{
-  const r=check({correlation_key:'test:one-2',reproduction:['Use a disposable pane.'],timing_ms:123});
+  const r=check({correlation_key:'test:one-2',reproduction:['Use a disposable pane.'],
+    context:'A bounded context.',steps:['Observe.', 'Reproduce.'],timing_ms:123});
   assert.equal(r.problem_key,'composer-wrap');
   assert.equal(check({problem_key:' Composer--Wrap '}).problem_key,'composer-wrap');
   assert.ok(Object.isFrozen(r.reproduction));
+  assert.deepEqual(r.steps, ['Observe.', 'Reproduce.']);
+  assert.equal(r.context, 'A bounded context.');
   assert.equal(r.recurrence,'new_observation');
   assert.equal(r.correlation_key,'test:one-2');
   assert.equal(r.timing_ms,123);
