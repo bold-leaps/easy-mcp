@@ -481,6 +481,22 @@ async function contextRecoverySnapshot(agentId = null) {
   return promise;
 }
 
+/**
+ * Build the bounded delivery-retention diagnostic block for operator surfaces.
+ *
+ * Counts, caps, pressure state and refusal reason codes only: never instruction
+ * text, storage paths, request identifiers or pane identity.
+ *
+ * @returns {object} Diagnostics, or an unavailable marker when the assembled
+ *   transport exposes no delivery journal.
+ */
+function deliveryRetentionDiagnostics() {
+  if (typeof ZELLIJ.retentionDiagnostics !== 'function') {
+    return { version: 1, present: false, pressure: 'transport_unavailable' };
+  }
+  return ZELLIJ.retentionDiagnostics();
+}
+
 const server = http.createServer((req, res) => {
   // Do not admit any new work between accepting a restart and shutting
   // down. In-flight handlers are counted to completion even if a client
@@ -799,7 +815,11 @@ async function handleHttpRequest(req, res) {
         sseSessions: sseSessions.size,
         uptimeSec: Math.floor((Date.now() - state.startedAt) / 1000),
         version: VERSION,
-        serverGeneration: `${process.pid}-${state.startedAt}`
+        serverGeneration: `${process.pid}-${state.startedAt}`,
+        // Bounded delivery-retention diagnostics: counts and reason codes so a
+        // stalled instruction-file sweep is visible without exposing any
+        // instruction text, path or request identifier.
+        delivery_retention: deliveryRetentionDiagnostics()
       });
     }
 
@@ -809,7 +829,13 @@ async function handleHttpRequest(req, res) {
       const status = await ZELLIJ.statusSnapshot(state.enabledAgents, agentId);
       const agents = await Promise.all(status.agents.map(async agent => reconcileNativeObservation(agent, await state.nativeTelemetryForAgent(agent.agent_id))));
       if (before !== authorizationScope()) return sendJson(res, 409, { error: 'Agent authorization changed during status observation' });
-      return sendJson(res, 200, { ...status, agents });
+      return sendJson(res, 200, {
+        ...status,
+        // The polled operator surface carries retention pressure too, so a
+        // stalled instruction sweep is visible without reading server logs.
+        delivery_retention: deliveryRetentionDiagnostics(),
+        agents
+      });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/native-goals/capabilities') {
