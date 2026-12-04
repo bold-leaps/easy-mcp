@@ -147,6 +147,25 @@ tracker capability or external mutation is claimed. P15-B5–B6 remain blocked
 on approved tracker identity, enabled issues, native type permissions, and the
 later durable/authorization packages.
 
+### P15-C local substeps
+
+- [x] P15-C1: bounded private journal with explicit terminal states,
+  retention, capacity refusal, and sanitized records.
+- [x] P15-C2: scope-bound correlation idempotency and changed-payload refusal.
+- [x] P15-C3: cross-process reservation serialization, owner checks, and
+  explicit stale-reservation recovery rather than silent takeover.
+- [x] P15-C4: monotonic effect-intent, receipt, verified-readback, uncertain,
+  and authorization-revocation transitions with exact scope/fingerprint
+  binding.
+- [ ] P15-C5: process-death/restart reconciliation against real remote
+  effects and independent direct-writer coordination.
+- [ ] P15-C6: integration with the reporting service, role/configuration
+  gates, and approved tracker receipts.
+
+P15-C1–C4 are local pure/store evidence only; no remote effect is represented
+as successful. P15-C5–C6 remain unchecked until the P15-B mutation adapter and
+the later service/integration packages are approved.
+
 P15-C — durable coordination/reconciliation (depends A/B): bounded journal, scoped correlation, cross-process reservation, exact effect intent and read-back, partial effects/restart recovery, no repeat ambiguous create/comment/reopen, immutable receipt evidence. Concurrent same/different report and independent direct-writer coordination tests, process death before/after remote mutation, lost response, stale lock, expired/corrupt receipt, quota/retention, authorization revocation between steps, no secret persistence. Distinguish external non-cooperating race from guarantees.
 
 P15-D — catalog and operator integration (parallel A, integrates B/C): authenticated write/status tools, actual capability schema and role policy, config default-off/opt-in, universal reporting footer on every command and error hint, safe reporter-self-failure path, onboarding/browser/TUI/help, direct workflow, no shell bypass. Test both MCP transports and discovery/invocation parity for every role and config, no extra privileges, all tools including new commands get footer, not recursive, existing structured output remains compatible. Test enhancement submitted by registered agent while Shell disabled with explicit reporting authority.

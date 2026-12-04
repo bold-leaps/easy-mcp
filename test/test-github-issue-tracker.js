@@ -13,7 +13,7 @@ const IDENTITY = {
   host: 'github.com',
   owner: 'bold-leaps',
   repository: 'easy-mcp',
-  repository_id: 'R_123'
+  repository_id: 'R_kgDOWBUbhg'
 };
 
 function fixture(outputs) {
@@ -34,11 +34,14 @@ function repositoryPayload(overrides = {}) {
   return {
     data: {
       repository: {
-        id: 'R_123',
+        id: 'R_kgDOWBUbhg',
         nameWithOwner: 'bold-leaps/easy-mcp',
         hasIssuesEnabled: true,
         viewerPermission: 'READ',
-        issueTypes: { nodes: [{ id: 'IT_bug', name: 'Bug' }, { id: 'IT_feature', name: 'Feature' }] },
+        issueTypes: {
+          nodes: [{ id: 'IT_bug', name: 'Bug' }, { id: 'IT_feature', name: 'Feature' }],
+          pageInfo: { hasNextPage: false }
+        },
         ...overrides
       }
     }
@@ -49,6 +52,8 @@ function page(nodes, hasNextPage = false, endCursor = null) {
   return {
     data: {
       repository: {
+        id: 'R_kgDOWBUbhg',
+        nameWithOwner: 'bold-leaps/easy-mcp',
         issues: { nodes, pageInfo: { hasNextPage, endCursor } }
       }
     }
@@ -83,8 +88,11 @@ test('probe refuses a repository redirect, disabled issues, and missing native t
   const disabled = fixture(['gh version 2.45.0\n', repositoryPayload({ hasIssuesEnabled: false })]);
   await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: disabled.execFile }).probe(), { code: 'ISSUES_DISABLED' });
 
-  const noTypes = fixture(['gh version 2.45.0\n', repositoryPayload({ issueTypes: { nodes: [] } })]);
+  const noTypes = fixture(['gh version 2.45.0\n', repositoryPayload({ issueTypes: { nodes: [], pageInfo: { hasNextPage: false } } })]);
   await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: noTypes.execFile }).probe(), { code: 'NATIVE_ISSUE_TYPE_UNAVAILABLE' });
+
+  const override = fixture([]);
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: override.execFile }).probe({ ...IDENTITY, owner: 'other' }), { code: 'TRACKER_IDENTITY_OVERRIDE' });
 });
 
 test('enumerates open and closed issues across pages and excludes pull requests', async () => {
@@ -93,33 +101,53 @@ test('enumerates open and closed issues across pages and excludes pull requests'
   const fake = fixture([
     page([{
       number: 10, url: 'https://github.com/bold-leaps/easy-mcp/issues/10',
-      title: 'Exact', body: markerForReport(report), state: 'OPEN',
-      issueType: { id: 'IT_bug', name: 'Bug' }, labels: { nodes: [] },
-      pullRequest: null, comments: { nodes: [] }
+      title: 'Exact', body: markerForReport(report), state: 'OPEN', stateReason: 'COMPLETED', locked: true,
+      repository: { id: 'R_kgDOWBUbhg', nameWithOwner: 'bold-leaps/easy-mcp' },
+      issueType: { id: 'IT_bug', name: 'Bug' },
+      labels: { nodes: [], pageInfo: { hasNextPage: false } },
+      comments: { nodes: [], pageInfo: { hasNextPage: false } }
     }, {
       number: 11, url: 'https://github.com/bold-leaps/easy-mcp/pull/11',
       title: 'PR', body: '', state: 'OPEN', issueType: { id: 'IT_bug', name: 'Bug' },
-      labels: { nodes: [] }, pullRequest: { url: 'https://github.com/pull/11' }, comments: { nodes: [] }
+      repository: { id: 'R_kgDOWBUbhg', nameWithOwner: 'bold-leaps/easy-mcp' },
+      labels: { nodes: [], pageInfo: { hasNextPage: false } },
+      comments: { nodes: [], pageInfo: { hasNextPage: false } }
     }], true, 'cursor-1'),
     page([{
       number: 12, url: 'https://github.com/bold-leaps/easy-mcp/issues/12',
       title: 'composer-wrap-unverified', body: 'terminal.send_agent_message', state: 'CLOSED',
-      issueType: { id: 'IT_bug', name: 'Bug' }, labels: { nodes: [] },
-      pullRequest: null, comments: { nodes: [] }
+      repository: { id: 'R_kgDOWBUbhg', nameWithOwner: 'bold-leaps/easy-mcp' },
+      issueType: { id: 'IT_bug', name: 'Bug' },
+      labels: { nodes: [], pageInfo: { hasNextPage: false } },
+      comments: { nodes: [], pageInfo: { hasNextPage: false } }
+    }, {
+      number: 13, url: 'https://github.com/bold-leaps/easy-mcp/issues/13',
+      title: 'Fingerprint collision', body: 'No canonical marker here.', state: 'OPEN',
+      repository: { id: 'R_kgDOWBUbhg', nameWithOwner: 'bold-leaps/easy-mcp' },
+      issueType: { id: 'IT_bug', name: 'Bug' },
+      labels: { nodes: [{ name: canonical.labels[3] }], pageInfo: { hasNextPage: false } },
+      comments: { nodes: [], pageInfo: { hasNextPage: false } }
     }])
   ]);
   const tracker = createGithubIssueTracker({ identity: IDENTITY, exec_file: fake.execFile });
   const result = await tracker.enumerateCandidates({ identity: IDENTITY, report });
-  assert.equal(result.candidates.length, 2);
+  assert.equal(result.candidates.length, 3);
   assert.equal(result.candidates[0].fingerprint, canonical.fingerprint);
-  assert.equal(result.candidates[1].legacy_equivalent, true);
-  assert.equal(result.excluded_pull_requests, 1);
+  assert.equal(result.candidates[0].state_reason, 'COMPLETED');
+  assert.equal(result.candidates[0].locked, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(result.candidates[0], 'body'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(result.candidates[0], 'comments'), false);
+  assert.equal(result.candidates[1].legacy_equivalent, false);
+  assert.equal(result.candidates[1].legacy_candidate, true);
+  assert.equal(result.candidates[2].identity_status, 'label_collision');
+  assert.equal(result.excluded_pull_requests, 0);
   assert.deepEqual(result.search_complete, {
     all_states: true, pagination_complete: true,
     repository_verified: true, legacy_search_complete: true
   });
   const issueCall = fake.calls[0];
   assert.ok(issueCall.args.some(arg => arg.includes('states:[OPEN,CLOSED]')));
+  assert.equal(issueCall.args.some(arg => arg.includes('pullRequest')), false);
   assert.equal(issueCall.options.shell, false);
 });
 
@@ -130,6 +158,38 @@ test('pagination cap is incomplete and cannot claim exhaustive legacy search', a
   assert.equal(result.complete, false);
   assert.equal(result.reason, 'PAGE_CAP');
   assert.equal(result.pages, 1);
+});
+
+test('refuses unverified issue nodes and incomplete nested pagination', async () => {
+  const missingRepository = fixture([page([{
+    number: 20, url: 'https://github.com/bold-leaps/easy-mcp/issues/20',
+    title: 'Missing proof', body: '', state: 'OPEN',
+    issueType: { id: 'IT_bug', name: 'Bug' },
+    labels: { nodes: [], pageInfo: { hasNextPage: false } },
+    comments: { nodes: [], pageInfo: { hasNextPage: false } }
+  }])]);
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: missingRepository.execFile }).enumerateIssues({ identity: IDENTITY }), { code: 'TRACKER_IDENTITY_MISMATCH' });
+
+  const nestedIncomplete = fixture([page([{
+    number: 21, url: 'https://github.com/bold-leaps/easy-mcp/issues/21',
+    title: 'Nested', body: '', state: 'OPEN',
+    repository: { id: 'R_kgDOWBUbhg', nameWithOwner: 'bold-leaps/easy-mcp' },
+    issueType: { id: 'IT_bug', name: 'Bug' },
+    labels: { nodes: [], pageInfo: { hasNextPage: true } },
+    comments: { nodes: [], pageInfo: { hasNextPage: false } }
+  }])]);
+  const nested = await createGithubIssueTracker({ identity: IDENTITY, exec_file: nestedIncomplete.execFile }).enumerateIssues({ identity: IDENTITY });
+  assert.equal(nested.complete, false);
+  assert.equal(nested.reason, 'NESTED_PAGINATION_INCOMPLETE');
+});
+
+test('refuses repeated or malformed page cursors and malformed JSON safely', async () => {
+  const repeated = fixture([page([], true, 'same'), page([], true, 'same')]);
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: repeated.execFile }).enumerateIssues({ identity: IDENTITY }), { code: 'MALFORMED_GH_RESPONSE' });
+  const malformedPage = fixture([{ data: { repository: { id: 'R_kgDOWBUbhg', nameWithOwner: 'bold-leaps/easy-mcp', issues: { nodes: [], pageInfo: {} } } } }]);
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: malformedPage.execFile }).enumerateIssues({ identity: IDENTITY }), { code: 'MALFORMED_GH_RESPONSE' });
+  const malformedJson = fixture(['gh version 2.45.0\n', 'not-json']);
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: malformedJson.execFile }).probe(), { code: 'MALFORMED_GH_RESPONSE' });
 });
 
 test('adapter maps bounded gh failures without exposing raw output', async () => {

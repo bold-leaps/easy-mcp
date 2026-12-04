@@ -135,11 +135,13 @@ test('evidence is allowlisted, bounded, and safely rendered', () => {
 
 test('same observation is idempotent on an exact open match', () => {
   const value = report();
-  const marker = observationMarker(value, { tool: 'send_agent_message', error_code: 'E_PENDING' });
+  const observationEvidence = { tool: 'send_agent_message', error_code: 'E_PENDING' };
+  const marker = observationMarker(value, observationEvidence);
   const result = decideDuplicate({
     report: value,
     native_type: 'Bug',
     observation_marker: marker,
+    observation_evidence: observationEvidence,
     search_complete: true,
     candidates: [{
       number: 12, url: 'https://example.invalid/12', repository_verified: true, native_type: 'Bug',
@@ -148,6 +150,14 @@ test('same observation is idempotent on an exact open match', () => {
     }]
   });
   assert.deepEqual(result, { action: 'existing', reason: 'OBSERVATION_ALREADY_RECORDED', candidate: { number: 12, url: 'https://example.invalid/12' } });
+  assert.equal(decideDuplicate({
+    report: value,
+    native_type: 'Bug',
+    observation_marker: marker.replace(/[0-9a-f]{64}/, '0'.repeat(64)),
+    observation_evidence: observationEvidence,
+    search_complete: true,
+    candidates: [{ fingerprint: canonicalReport(value).fingerprint, repository_verified: true, native_type: 'Bug', state: 'open' }]
+  }).reason, 'OBSERVATION_MARKER_UNVERIFIED');
 });
 
 test('open, closed, and maintainer-protected matches make pure decisions', () => {
@@ -165,6 +175,7 @@ test('incomplete search, ambiguity, legacy matches, and type conflicts fail clos
   assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: false, candidates: [] }).reason, 'INCOMPLETE_SEARCH');
   assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [{ fingerprint, repository_verified: true, native_type: 'Bug' }, { fingerprint, repository_verified: true, native_type: 'Bug' }] }).reason, 'AMBIGUOUS_MATCH');
   assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [{ legacy_equivalent: true, repository_verified: true, native_type: 'Bug', state: 'open' }] }).action, 'comment');
+  assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [{ identity_status: 'legacy_unverified', repository_verified: true, native_type: 'Bug', state: 'open' }] }).reason, 'UNVERIFIED_LEGACY_CANDIDATE');
   assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [{ fingerprint, repository_verified: true, native_type: 'Feature' }] }).reason, 'NATIVE_ISSUE_TYPE_CONFLICT');
   assert.equal(decideDuplicate({ report: value, search_complete: true, candidates: [] }).reason, 'NATIVE_ISSUE_TYPE_UNAVAILABLE');
 });
@@ -243,4 +254,15 @@ test('same fingerprint with a conflicting marker tuple refuses mutation', () => 
     }]
   });
   assert.equal(result.reason, 'FINGERPRINT_METADATA_CONFLICT');
+  assert.equal(decideDuplicate({
+    report: value,
+    native_type: 'Bug',
+    search_complete: true,
+    candidates: [{
+      body: '<!-- easy-mcp-report:v1;fingerprint=not-a-valid-marker -->',
+      repository_verified: true,
+      native_type: 'Bug',
+      state: 'open'
+    }]
+  }).reason, 'FINGERPRINT_METADATA_CONFLICT');
 });
