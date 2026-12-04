@@ -39,6 +39,26 @@ Provisioning is local-admin-only and no live credential or automatic browser pro
 
 ## Safety and limitations
 
+## Reporting a browser problem safely
+
+1. Reproduce the bounded UI symptom once and record the state shown by the
+   extension or dashboard, such as `replay_gap`, `manual_copy`,
+   `credential_mismatch`, or `reporting_unavailable`.
+2. If the connected MCP catalog exposes `submit_issue_report` for the
+   authenticated role and current safety settings, submit a `bug` or
+   `enhancement` with the browser operation, expected/observed behavior, and
+   minimal sanitized evidence. Otherwise notify the supervisor or follow
+   `docs/issue-reporting.md`; do not run `gh` or another shell command from a
+   browser pane.
+3. Keep observer tokens, conversation IDs, task text, raw page/terminal
+   output, private paths, credentials, and credential-bearing URLs out of the
+   report. Copying a notification is only a handoff for human review, not
+   delivery confirmation.
+
+The reporting command is not implied by the browser package and is not
+registered by this manual-copy milestone. Never claim tracker acceptance from
+the local browser fixture or from a copied draft.
+
 - Only a verified visible ChatGPT URL conversation ID is routable; new chats, unsupported routes, navigation changes, and non-ChatGPT pages are unbound.
 - Draft insertion automation is hard-disabled in the packaged build. The content adapter is retained only as a test-only fail-closed fixture; the usable workflow is badge/notification plus manual copy. It never reads conversation history, sends, presses Enter, or accesses cookies/session tokens.
 - Busy, non-empty, disabled, changed, or unknown composers fail closed.
