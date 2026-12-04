@@ -69,3 +69,7 @@ performed. Ken owns continuation-harness evidence; Jin owns pending-Enter
 acceptance. The full repository regression remains non-acceptance
 because the shared host's long browser/TUI run timed out and is not part of
 this bounded H1/H2 result.
+
+## Post-restart live identity regression (2026-12-04)
+- [ ] R16-A3a: support shell-launched foreground agent processes when Zellij 0.44.1 omits pane PID. Require actual current Zellij server ancestry, exact session/pane binding, controlling terminal and foreground process group, supported executable identity, unique candidate and fresh PID/start ticks. Reject stale same-name server processes, background/suspended jobs, unrelated helpers and ambiguous/missing evidence. Preserve direct worker discovery compatibility. Test disposable process snapshots and read-only current-host inventory.
+- [ ] R16-A3b: independent review and disposable real shell-launched restart/rebind acceptance. Never convert old unsupported preferences into grants without explicit human approval. Verify exact main and notify incremental restart readiness separately from native pairing activation.
