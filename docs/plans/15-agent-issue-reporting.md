@@ -124,6 +124,29 @@ P15-A — taxonomy and pure decision engine (can begin immediately in isolated b
 
 P15-B — gh adapter and tracker capability (depends A): explicit tracker node identity, installed gh probe, fixed command/GraphQL variables, paginated all-state and legacy search, typed create/comment/reopen and metadata read-back, safe label setup, role/read-only/disabled gates, sanitized diagnostics. Use fake gh executable fixture recording argv/stdin/host/queries and realistic paginated API responses; test malicious args, repo mismatch/redirect, PR exclusion, index lag, page cap, 403/404/429/timeout, unavailable type, missing label permission and partial mutation. Test actual installed gh against explicitly authorized disposable tracker only; otherwise record external acceptance blocker. Native Bug and Feature/Enhancement MUST be verified by actual issue type field, not by labels.
 
+### P15-B bounded substeps
+
+- [x] P15-B1: fixed shell-free `gh version` and GraphQL argv with bounded
+  output, timeout, sanitized errors, and no mutation verbs.
+- [x] P15-B2: validate the approved host/owner/repository/node-ID tuple and
+  verify the returned repository identity, issue enablement, and native issue
+  type IDs/names through read-only discovery.
+- [x] P15-B3: enumerate open and closed issues with fixed all-state GraphQL
+  pagination, bounded page/row/comment limits, repository verification, and
+  pull-request exclusion.
+- [x] P15-B4: derive exact and deterministic legacy candidates from the
+  checked-in P15-A signature/marker contract and report incomplete pagination
+  without claiming exhaustive search.
+- [ ] P15-B5: implement typed create/comment/reopen mutations with read-back
+  verification and durable effect receipts.
+- [ ] P15-B6: implement safe label setup, role/read-only/disabled gates,
+  mutation failure reconciliation, and authorized disposable tracker proof.
+
+P15-B1–B4 are verified only against the hermetic fake `gh` fixture; no real
+tracker capability or external mutation is claimed. P15-B5–B6 remain blocked
+on approved tracker identity, enabled issues, native type permissions, and the
+later durable/authorization packages.
+
 P15-C — durable coordination/reconciliation (depends A/B): bounded journal, scoped correlation, cross-process reservation, exact effect intent and read-back, partial effects/restart recovery, no repeat ambiguous create/comment/reopen, immutable receipt evidence. Concurrent same/different report and independent direct-writer coordination tests, process death before/after remote mutation, lost response, stale lock, expired/corrupt receipt, quota/retention, authorization revocation between steps, no secret persistence. Distinguish external non-cooperating race from guarantees.
 
 P15-D — catalog and operator integration (parallel A, integrates B/C): authenticated write/status tools, actual capability schema and role policy, config default-off/opt-in, universal reporting footer on every command and error hint, safe reporter-self-failure path, onboarding/browser/TUI/help, direct workflow, no shell bypass. Test both MCP transports and discovery/invocation parity for every role and config, no extra privileges, all tools including new commands get footer, not recursive, existing structured output remains compatible. Test enhancement submitted by registered agent while Shell disabled with explicit reporting authority.

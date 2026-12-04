@@ -95,6 +95,7 @@ test('normalization checks ASCII before case folding and ignores inherited alias
   assert.throws(() => normalizeProblemKey('İ'), { code: 'INVALID_ASCII' });
   assert.equal(normalizeProblemKey('constructor'), 'constructor');
   assert.throws(() => require('../lib/issue-reporting').operationForTool('toString'), { code: 'UNKNOWN_OPERATION' });
+  assert.throws(() => validateTaxonomy(['toString']), { code: 'INCOMPLETE_TAXONOMY' });
 });
 
 test('native type mapping refuses ambiguous or unavailable mappings', () => {
@@ -103,6 +104,7 @@ test('native type mapping refuses ambiguous or unavailable mappings', () => {
   assert.equal(resolveNativeType('enhancement', ['Feature', 'Enhancement']).status, 'conflict');
   assert.equal(resolveNativeType('enhancement', ['Feature'], { enhancement: 'Feature' }).name, 'Feature');
   assert.equal(resolveNativeType('bug', ['Bug'], {}).status, 'needs_review');
+  assert.equal(resolveNativeType('enhancement', ['Enhancement'], { enhancement: 'Feature' }).status, 'unavailable');
 });
 
 test('markers are deterministic and cannot terminate their comment', () => {
@@ -222,4 +224,23 @@ test('supplied canonical metadata is recomputed rather than trusted', () => {
   assert.throws(() => canonicalReport({ ...value, canonical_tuple: ['easy-mcp-issue-v1', 'bug', 'git', 'git.diff', value.problem_key] }), { code: 'CANONICAL_METADATA_CONFLICT' });
   assert.throws(() => markerForReport({ ...value, canonical_tuple: ['easy-mcp-issue-v1', 'bug', 'git', 'git.diff', value.problem_key] }), { code: 'CANONICAL_METADATA_CONFLICT' });
   assert.throws(() => canonicalReport({ ...value, fingerprint: '0'.repeat(64) }), { code: 'CANONICAL_METADATA_CONFLICT' });
+});
+
+test('same fingerprint with a conflicting marker tuple refuses mutation', () => {
+  const value = report();
+  const canonical = canonicalReport(value);
+  const marker = `<!-- easy-mcp-report:v1;fingerprint=${canonical.fingerprint};kind=bug;component=git;operation=git.diff;problem_key=${canonical.problem_key} -->`;
+  const result = decideDuplicate({
+    report: value,
+    native_type: 'Bug',
+    search_complete: true,
+    candidates: [{
+      fingerprint: canonical.fingerprint,
+      markers: [marker],
+      repository_verified: true,
+      native_type: 'Bug',
+      state: 'open'
+    }]
+  });
+  assert.equal(result.reason, 'FINGERPRINT_METADATA_CONFLICT');
 });
