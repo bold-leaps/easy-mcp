@@ -1,6 +1,6 @@
 # Remembered authorization cannot bind shell-launched foreground agents
 
-**GitHub submission: BLOCKED — not created.**
+**GitHub submission: verified — https://github.com/bold-leaps/easy-mcp/issues/2 (native Bug, all four canonical labels verified).**
 
 Approved development tracker: bold-leaps/easy-mcp (repository node ID R_kgDOWBUbhg). Read-only GitHub verification on 2026-12-04: hasIssuesEnabled=false; native Bug type exists (IT_kwDOFQdxgM43cone); authoritative all-state GraphQL listing returned zero issues with no next page. Canonical label and relevant legacy searches returned zero matches. Do not treat this as authorization to create while Issues are disabled. Recheck capability, all-state candidates, labels and reservation immediately before any mutation. No issue number or external write claimed.
 
@@ -21,3 +21,5 @@ os: Linux
 transport: Zellij 0.44.1
 version: 2.3.1; catalog 2026-12-04.6
 commit: 5093d61
+
+Verified receipt: report-e7899d902f75b29a29b17437; complete all-state search and native type/label/marker readback after creation.
