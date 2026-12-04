@@ -90,7 +90,7 @@ test('default repository remains usable and linked worktrees resolve explicitly'
 });
 
 test('rejects ambiguous repository roots, traversal, metadata and escaping symlinks', async t => {
-  const { root, repo, invoke } = fixture(t);
+  const { root, repo, invoke, state, tools } = fixture(t);
   const a = repo('repo-a');
   const b = repo('repo-b');
   await assert.rejects(() => invoke({}), /exact Git repository root/);
@@ -107,6 +107,40 @@ test('rejects ambiguous repository roots, traversal, metadata and escaping symli
   git(outside, ['clone', '-q', '--no-local', a, 'repo']);
   git(path.join(outside, 'repo'), ['worktree', 'add', '-q', '-b', 'external', linked]);
   await assert.rejects(() => invoke({ repository: 'external-worktree' }), /escapes/);
+  for (const name of ['git_status', 'git_log']) {
+    await assert.rejects(() => callTool(tools, name, { path: 'external-worktree' }, state), /escapes/);
+    await assert.rejects(() => callTool(tools, name, { path: 'repo-a/src' }, state), /exact Git repository root/);
+    await assert.rejects(() => callTool(tools, name, { path: 'missing-repo' }, state), /repository directory is unavailable/);
+  }
+});
+
+test('status and history use the same explicit worktree boundary without Shell', async t => {
+  const { root, repo, state, tools } = fixture(t);
+  const a = repo('repo-a');
+  const b = repo('repo-b');
+  const linked = path.join(root, 'linked-worktree');
+  git(a, ['worktree', 'add', '-q', '-b', 'fixture-review', linked]);
+  fs.writeFileSync(path.join(a, 'a-only.txt'), 'a\n');
+  fs.writeFileSync(path.join(b, 'b-only.txt'), 'b\n');
+  fs.writeFileSync(path.join(linked, 'linked-only.txt'), 'linked\n');
+  git(b, ['add', '--', 'b-only.txt']);
+  git(b, ['commit', '-qm', 'second repo only']);
+  const status = await callTool(tools, 'git_status', { path: 'linked-worktree' }, state);
+  assert.match(status, /fixture-review/);
+  assert.match(status, /linked-only\.txt/);
+  assert.doesNotMatch(status, /a-only|b-only/);
+  const log = await callTool(tools, 'git_log', { path: 'repo-b', limit: 1 }, state);
+  assert.match(log, /second repo only/);
+  assert.doesNotMatch(await callTool(tools, 'git_log', { path: 'linked-worktree', limit: 1 }, state), /second repo only/);
+
+  // Local configuration must not trigger executable filters during status.
+  git(a, ['config', 'filter.fixture.clean', 'false']);
+  fs.writeFileSync(path.join(a, '.gitattributes'), '*.txt filter=fixture\n');
+  await assert.rejects(() => callTool(tools, 'git_status', { path: 'repo-a' }, state), /filters or unreadable configuration/);
+  // History is independent of working-tree filters.
+  assert.match(await callTool(tools, 'git_log', { path: 'repo-a', limit: 1 }, state), /initial/);
+  assert.equal(state.readOnly, true);
+  assert.equal(state.disableShell, true);
 });
 
 test('diff refuses configured filters and ignores inherited Git repository overrides', async t => {
