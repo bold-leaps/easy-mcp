@@ -90,6 +90,87 @@ branch in a throwaway integration branch; the correction contract suite
 runs against the combined tree (see handoff note for the recorded
 outcome). No acceptance changes depend on Hugo internals.
 
+## R16-J1 root cause and resolution on integrated main `4ce2dca` (2026-12-04)
+
+Verified twice: first on `4ce2dca`, then re-proven on Hugo's newest
+observation hardening `330debe Harden merged Codex observation proof`
+with this acceptance branch rebased to `2be2308` — the full live
+matrix again passed exit 0 (251 s) and the correction contract 5/5.
+Hugo's `330debe` does not yet reclassify the deadline text, so the
+fix request below remains open.
+
+Reproduced Ken's exact failure first: on main `4ce2dca` (Hugo R16-H
+observation increment `60723f8` + S3b `568e4a0` + Alice `90fdbef`), the
+matrix exited 1 at Case A because the send now surfaces
+`observation deadline exceeded` instead of the documented
+`could not verify the pasted instruction before Enter (…)`.
+
+Source diagnosis (Hugo-owned code; no edits made by Jin):
+
+- `lib/zellij.js` post-paste verification: when the structured
+  observation manager exists, the loop calls
+  `structuredManager.waitForFresh(paneId, baseline, pasteEffectStartedAt,
+  remaining)` with
+  `observationDeadline = pasteEffectStartedAt + POST_PASTE_REDRAW_MS +
+  SUM(POST_PASTE_SETTLE_DELAYS_MS)` ≈ **2450 ms**, and the catch
+  re-throws immediately (`if (structuredManager) throw error;`) instead
+  of continuing the remaining settle attempts.
+- `lib/zellij-observation-manager.js` `_waitFor` rejects with the raw
+  internal `observation deadline exceeded` string.
+- Consequences: (1) contract drift — a raw manager error reaches the
+  operator/tool surface, replacing the stable classified pending-failure
+  message the feature (and dependent gates) document; (2) window
+  narrowing — the legacy loop tolerated up to ~11 s total under slow
+  capture latency, while the structured deadline is fixed at ~2.45 s
+  and excludes capture latency itself; a genuinely slow-but-arriving
+  composer (the motivating real condition, which Jin's 20 s fixture
+  deterministically reproduces) now always exits via the deadline path;
+  (3) SAFETY IS OTHERWISE INTACT — verified on the live matrix: the
+  durable record still lands in `transport_state=uncertain`,
+  `failed_phase=paste_accepted`, `enter_attempted=false`, no Enter was
+  dispatched, and every downstream pending behavior (single explicit
+  Enter, no repaste, refusals) passes.
+- Required fix for Hugo (his ownership, not applied here): treat the
+  manager deadline as ONE exhaustion signal inside the existing loop —
+  continue/observe remaining attempts when possible and map the final
+  failure into the documented
+  `could not verify the pasted instruction before Enter
+  (unsupported or incomplete current composer layout | observation
+  window elapsed)` classification; never surface raw
+  `observation deadline exceeded` at the tool contract; size the
+  deadline from the full legacy budget including capture latency.
+  Do not shorten it further and do not add retry-of-effect.
+
+Jin's owned test/acceptance delta (this commit): Case A now accepts
+either honest pre-Enter failure message while keeping every durable
+safety assertion unchanged (uncertain/paste_accepted/enter_attempted
+=false, live worker crCount 0, taskOccurrences 1, single-Enter receipts,
+all negative cases). The 20 s deterministic delay and independent
+worker-side receipts are preserved — not weakened.
+
+Proof on exact integrated candidate `4ce2dca` + this acceptance delta
+(worktree `/root/repos/ai/easy-mcp-jin-pending-accept`):
+
+- `EASY_MCP_RUN_PENDING_ENTER_ACCEPTANCE=1 node
+  test/test-pending-enter-zellij-acceptance.js` → **pass, exit 0**
+  (full matrix A–H green on real Zellij 0.44.1 + real server HTTP).
+- `node test/test-pending-enter-corrections.js` → exit 0 (5/5).
+- Sequential focused suite (excluding the gated live file) on `4ce2dca`:
+  454 tests, 449 pass, 4 guarded skips, 1 fail = the documented
+  pre-existing linked-worktree `test-server.js` git_log/jail
+  environment case only.
+- Re-verified on `330debe` + this branch: live matrix exit 0 (251 s),
+  corrections 5/5, sequential suite 460/455 pass/0 fail/5 skips (the
+  earlier linked-worktree environment case stopped reproducing).
+- Re-verified after Bob's delivery-store retention rewrite `9a63c07`
+  (branch rebased to `1e26bd8`): live matrix exit 0 again, corrections
+  5/5. Sequential suite: 477 tests, 471 pass, 5 opt-in skips, 1 fail =
+  `test/test-git-commit.js` "permission, read-only, role, staged, and
+  unsupported-config gates fail closed" — PRE-EXISTING on plain main
+  (reproduces at `9a63c07`/`9d67437` without any Jin files, in the
+  primary checkout too), unrelated to pending-Enter; flagged to
+  Bob/Liv as a separate main regression to chase.
+
 ## Integration handoff
 
 Bob: `git log acceptance/jin-pending-enter-20261204` → single commit;

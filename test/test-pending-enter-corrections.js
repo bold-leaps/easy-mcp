@@ -39,7 +39,7 @@ function harness(tempRoot, { screen = '', mutateLate = null, lateAfterExecCalls 
   const controller = createZellijController({
     env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: SESSION }, tempRoot,
     workspaceGeneration: () => 'generation-a',
-    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.44.1' : panesJson(execCount >= lateAfterExecCalls ? mutateLate : null),
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.44.1' : panesJson(execCount > lateAfterExecCalls ? mutateLate : null),
     exec: async (file, args) => {
       calls.push(args);
       execCount += 1;
@@ -135,7 +135,7 @@ test('correction: Enter must refuse a target that became held immediately before
     const { requestId, file } = seedPending(tempRoot, boot);
     const h = harness(tempRoot, {
       screen: `› ${instructionFor(file)}\nGPT low · /repo · ? for shortcuts`,
-      lateAfterExecCalls: 2,
+      lateAfterExecCalls: 1,
       mutateLate: panes => { const target = panes.find(pane => pane.id === 1 && pane.tab_id === 1); target.is_held = true; target.is_selectable = false; }
     });
     await assert.rejects(() => h.controller.submitPending('tab:1/pane:1', ['tab:1/pane:1'], requestId, { confirmation: true, project_root: '/repo', authorization: auth }), /held|replaced|changed|unsafe/);
@@ -155,4 +155,3 @@ test('supplementary: pending intent requires the durable uncertain paste-accepte
     assert.equal(h.enterWrites(), 0);
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
-
