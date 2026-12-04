@@ -24,7 +24,7 @@ function fixture(overrides = {}) {
   let duringWrite = () => {};
   let duringRead = () => {};
   const runtime = createIssueReportingRuntime({ getPolicy: () => policy, getState: () => state, getProof: () => proof,
-    createService: spec => ({ async report(input) { writes.push({ spec, input }); await duringWrite(); input.authorization(); return { state: 'fixture' }; } }),
+    createService: spec => ({ async report(input) { writes.push({ spec, input }); await duringWrite(); input.authorization(); return { state: 'uncertain', operation_id: 'report-' + 'b'.repeat(24) }; } }),
     readReceipt: async input => { reads.push(input); await duringRead(); return { state: 'uncertain', operation_id: input.operation_id }; }, ...overrides });
   const context = { role: 'agent', reauthenticate: () => principal };
   return { runtime, context, writes, reads, setPolicy: p => { policy = p; }, setState: s => { state = { ...state, ...s }; },
@@ -50,7 +50,7 @@ test('default-off and incomplete proof cannot construct a write service or use a
 test('scoped registered enhancement works with generic Shell disabled only with current proof', async () => {
   const f = fixture();
   assert.equal(f.runtime.availability('agent').available, true);
-  assert.deepEqual(await f.runtime.submit(request, f.context), { state: 'fixture' });
+  assert.equal((await f.runtime.submit(request, f.context)).state, 'uncertain');
   const { spec, input } = f.writes[0];
   assert.deepEqual(spec.nativeType, { id: 'IT_Feature', name: 'Feature' });
   assert.equal(input.identity.repository_id, 'R_FixtureRepo');

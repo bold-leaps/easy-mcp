@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const { PORT, TOKEN, ADMIN_SECRET, state, setProject, loadConfig, saveConfig, saveWorkspaceRecord, saveCodexModelPromptPolicy, workspaceId, stableWorkspaceGeneration } = require('./lib/config');
+const { PORT, TOKEN, ADMIN_SECRET, state, setProject, loadConfig, loadIssueReportingPolicy, saveConfig, saveWorkspaceRecord, saveCodexModelPromptPolicy, workspaceId, stableWorkspaceGeneration } = require('./lib/config');
 const {
   safeEqual,
   isPublicPath,
@@ -72,6 +72,8 @@ const browserWorker = require('./lib/browser-worker-inbox');
 const { storageRoot } = require('./lib/persistent-store');
 const { SupervisorRuntime } = require('./lib/supervisor-runtime');
 const { createSseAuthority } = require('./lib/sse-authority');
+const { createIssueReportingRuntime } = require('./lib/issue-report-runtime');
+const { createIssueReportStore } = require('./lib/issue-report-store');
 
 let VERSION = '2.3.1';
 try {
@@ -261,7 +263,23 @@ if (state.rememberEnabledAgents) {
 } else {
   state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace, false);
 }
-const TOOLS = createTools(state, activateProject, ZELLIJ);
+// The fixed tracker adapter is not yet a verified production writer. Keep
+// writes unavailable; an approved tracker configuration permits only the
+// local owner-scoped receipt reader until the external acceptance gate.
+const reportingStore = createIssueReportStore();
+const issueReporting = createIssueReportingRuntime({
+  getPolicy: loadIssueReportingPolicy,
+  getState: () => ({ ...state, workspace: currentWorkspace(), workspaceActivation: state.nativeTelemetryActivationEpoch }),
+  readReceipt: ({ operation_id, scope }) => {
+    const record = reportingStore.getReport(operation_id, scope);
+    return { operation_id: record.id, state: record.public_state || record.state, kind: record.report_kind,
+      receipts: record.receipts, verified_issue: record.verified_issue, native_issue_type: record.native_issue_type,
+      canonical_labels: record.canonical_labels, verified_labels: record.verified_labels, fingerprint: record.fingerprint,
+      search_complete: record.search_complete, reason: record.reason,
+      receipt_timestamp: Number.isSafeInteger(record.updated_ms) ? new Date(record.updated_ms).toISOString() : null };
+  }
+});
+const TOOLS = createTools(state, activateProject, ZELLIJ, { issueReporting });
 function reconcileRememberedWorkspace() {
   const workspace = currentWorkspace();
   const record = durableWorkspaceRecord(workspace);
@@ -430,6 +448,20 @@ const server = http.createServer(async (req, res) => {
   } else {
     principal = browserPrincipal || browserWorkerPrincipal || authenticateCoordinationPrincipal(requestCredential);
   }
+
+  // Keep the originating bearer and the derived SSE token inside this
+  // request closure only. No tool arguments or exposed principal carry it.
+  const reportingPrincipalKey = value => value ? JSON.stringify([value.role, value.principal_id,
+    value.agent_instance_id || null, value.agent_id || null, value.session_id || null,
+    value.session_generation ?? null, value.project_root || null]) : null;
+  const initialReportingPrincipalKey = reportingPrincipalKey(principal);
+  const executionContext = { reauthenticate: () => {
+    if (!initialReportingPrincipalKey || !['supervisor', 'agent'].includes(principal?.role)) return null;
+    const fresh = legacyPost
+      ? (sseSessions.has(legacySessionId) ? sseAuthority.authorize({ id: legacySessionId, credential: requestCredential, endpoint: url.pathname, method: req.method }) : null)
+      : authenticateCoordinationPrincipal(requestCredential);
+    return fresh && reportingPrincipalKey(fresh) === initialReportingPrincipalKey ? fresh : null;
+  } };
 
   // Browser-to-localhost hardening: block Private Network Access preflights,
   // DNS-rebinding Host headers, and cross-site form/fetch posts to loopback.
@@ -1008,7 +1040,7 @@ const server = http.createServer(async (req, res) => {
         enablementRestore: state.enablementRestore,
         zellij: ZELLIJ.snapshot({ displayOnly: true, enabledAgents: state.enabledAgents }),
         agentOnboarding: { policy: state.agentOnboardingPolicy, task_reporting_supported: state.agentTaskReportingEnabled === true, native_interfaces_supported: state.nativeAgentInterfacesSupported === true, registrations: state.agentTaskReportingEnabled === true || state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : [] },
-        tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) && !(tool.requiresGitCommit && state.gitCommitSupported === false) && !(tool.requiresAgentTaskReporting && state.agentTaskReportingEnabled === false), unavailable_reason: tool.requiresGitCommit && state.gitCommitSupported === false ? 'git_commit_transaction_unavailable' : tool.requiresAgentTaskReporting && state.agentTaskReportingEnabled === false ? 'agent_task_reporting_unavailable' : null }))
+        tools: TOOLS.filter(tool => !tool.agentTool).map(tool => ({ name: tool.name, description: tool.description, enabled: !state.disabledTools.includes(tool.name) && !(tool.requiresGitCommit && state.gitCommitSupported === false) && !(tool.requiresAgentTaskReporting && state.agentTaskReportingEnabled === false) && !tool.availabilityRefusal?.('supervisor'), unavailable_reason: tool.requiresGitCommit && state.gitCommitSupported === false ? 'git_commit_transaction_unavailable' : tool.requiresAgentTaskReporting && state.agentTaskReportingEnabled === false ? 'agent_task_reporting_unavailable' : tool.availabilityRefusal?.('supervisor') || null }))
       });
     }
 
@@ -1025,7 +1057,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/call') {
       const { name, arguments: toolArgs } = JSON.parse(await readBody(req) || '{}');
       try {
-        return sendJson(res, 200, { success: true, result: await callTool(TOOLS, name, toolArgs, state, principal?.role || 'supervisor', principal) });
+        return sendJson(res, 200, { success: true, result: await callTool(TOOLS, name, toolArgs, state, principal?.role || 'supervisor', principal, executionContext) });
       } catch (err) {
         const hint = toolFailureHint(err, TOOLS, name, state, principal?.role || 'supervisor');
         return sendJson(res, 400, { success: false, error: err.message,
@@ -1051,7 +1083,7 @@ const server = http.createServer(async (req, res) => {
       const outs = [];
       for (const m of messages) {
         logEvent('info', 'mcp_request', { method: m?.method || 'unknown', tool: m?.method === 'tools/call' ? m?.params?.name : undefined, transport: 'streamable_http' });
-        const out = await handleRpc(m, { tools: TOOLS, state, role: principal?.role || 'supervisor', principal, version: VERSION, catalogRevision: CATALOG_REVISION });
+        const out = await handleRpc(m, { tools: TOOLS, state, role: principal?.role || 'supervisor', principal, executionContext, version: VERSION, catalogRevision: CATALOG_REVISION });
         if (out) outs.push(out);
       }
       if (!outs.length) {
@@ -1149,7 +1181,7 @@ const server = http.createServer(async (req, res) => {
       const sse = sseSessions.get(sessionId);
       const msg = JSON.parse(await readBody(req) || '{}');
       logEvent('info', 'mcp_request', { method: msg?.method || 'unknown', tool: msg?.method === 'tools/call' ? msg?.params?.name : undefined, transport: 'sse' });
-      const out = await handleRpc(msg, { tools: TOOLS, state, role: principal?.role || 'supervisor', principal, version: VERSION, catalogRevision: CATALOG_REVISION });
+      const out = await handleRpc(msg, { tools: TOOLS, state, role: principal?.role || 'supervisor', principal, executionContext, version: VERSION, catalogRevision: CATALOG_REVISION });
       if (out && sse) sse.write(`event: message\ndata: ${JSON.stringify(out)}\n\n`);
       res.writeHead(202);
       return res.end();
