@@ -28,6 +28,13 @@ test('seed binds operational identity, not merely revision and item count', t =>
   const same = clone(v1);
   same.items[0].design = 'renamed-document.md';
   assert.equal(store.seedManifest(same).idempotent, true);
+  const extraObjectiveStore = fixture(t);
+  extraObjectiveStore.seedManifest(v1);
+  extraObjectiveStore.mutate(0, state => {
+    state.objectives.push({ id: 'custom-objective', text: 'Custom', state: 'pending' });
+    return state;
+  });
+  assert.throws(() => extraObjectiveStore.seedManifest(v1), conflict);
   for (const change of [
     item => { item.objective += ' Changed.'; },
     item => { item.acceptance_scope += ':changed'; },
