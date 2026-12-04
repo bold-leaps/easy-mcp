@@ -147,7 +147,7 @@ await waitFor(106, () => getTerminalText(term).includes("[x] Read-Only"));
       const data = tuiHandle.getData();
       return data && data.disableShell === false;
     });
-    await waitFor(123, () => getTerminalText(term).includes('[x] Shell Allowed'));
+    await waitFor(123, () => getTerminalText(term).includes('[x] Allow Shell'));
 
     // Toggle Shell back off
     fakeStdin.write('s');
@@ -155,7 +155,7 @@ await waitFor(106, () => getTerminalText(term).includes("[x] Read-Only"));
       const data = tuiHandle.getData();
       return data && data.disableShell === true;
     });
-    await waitFor(131, () => getTerminalText(term).includes('[ ] Shell Blocked'));
+    await waitFor(131, () => getTerminalText(term).includes('[ ] Allow Shell'));
 
     // 4. Test toggle Folder Jail ('j')
     fakeStdin.write('j');

@@ -44,7 +44,7 @@ test('tui: renderTuiView renders all dashboard fields correctly', () => {
   assert.ok(clean.includes('/root/test-project'));
   assert.ok(clean.includes('https://test.trycloudflare.com/mcp/secret123'));
   assert.ok(clean.includes('[x] Read-Only'));
-  assert.ok(clean.includes('[x] Shell Allowed'));
+  assert.ok(clean.includes('[x] Allow Shell'));
   assert.ok(clean.includes('[x] Folder Jailed'));
   assert.ok(clean.includes('Total Calls:'));
   assert.ok(clean.includes('42'));
@@ -502,7 +502,7 @@ test('tui: late browser provisioning cannot restore JSON after panel close', asy
   tui.stop();
 });
 
-test('tui: stale snapshots refuse consequential actions and normal frames avoid full clears', async () => {
+test('tui: stale snapshots refuse consequential actions and normal frames avoid full clears', async t => {
   const stdin = new EventEmitter();
   stdin.isTTY = false;
   const writes = [];
@@ -527,18 +527,25 @@ test('tui: stale snapshots refuse consequential actions and normal frames avoid 
     getAgentStatuses: async () => ({ agents: [] })
   };
   const tui = startTui({ client, stdin, stdout, pollIntervalMs: 5, onExit: () => {} });
-  await new Promise(resolve => setTimeout(resolve, 25));
+  t.after(() => tui.stop());
+  const waitFor = async (predicate, description) => {
+    const deadline = Date.now() + 3000;
+    while (!predicate()) {
+      if (Date.now() >= deadline) assert.fail(`timed out waiting for ${description}`);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  await waitFor(() => writes.some(frame => stripAnsi(frame).includes('retaining last known data')), 'observed stale server state');
   stdin.emit('data', 'r');
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await waitFor(() => tui.getStatusMsg().includes('Server is offline'), 'stale mutation refusal');
   assert.strictEqual(settingsCalls, 0);
   const initialFrame = writes.findIndex(frame => frame.includes('\u001b[2J\u001b[H'));
   assert.ok(initialFrame >= 0);
   assert.ok(writes.slice(initialFrame + 1).every(frame => !frame.includes('\u001b[2J')));
   assert.ok(writes.slice(initialFrame + 1).every(frame => !frame.includes('\u001b[J')));
+  const beforeResize = writes.length;
   stdout.emit('resize');
-  await new Promise(resolve => setTimeout(resolve, 70));
-  assert.ok(writes.at(-1).includes('\u001b[J'));
-  tui.stop();
+  await waitFor(() => writes.slice(beforeResize).some(frame => frame.includes('\u001b[J')), 'resize tail clear');
 });
 
 test('tui: agent selection follows stable identity across reorder and refuses removed panes', async () => {
