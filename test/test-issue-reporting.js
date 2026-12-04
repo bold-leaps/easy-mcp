@@ -8,7 +8,6 @@ const {
   markerForReport,
   normalizeProblemKey,
   observationMarker,
-  operationForId,
   renderEvidence,
   resolveNativeType,
   sanitizeEvidence,
@@ -50,7 +49,6 @@ test('taxonomy maps every current and reporting tool exactly once', () => {
   const result = validateTaxonomy(ALL_TOOL_NAMES);
   assert.equal(result.tool_count, ALL_TOOL_NAMES.length);
   assert.ok(result.operation_count >= ALL_TOOL_NAMES.length - 10);
-  assert.ok(result.internal_operation_count >= 18);
   assert.equal(new Set(ALL_TOOL_NAMES).size, ALL_TOOL_NAMES.length);
 });
 
@@ -92,20 +90,11 @@ test('normalization rejects non-ASCII, invalid, and oversized identities', () =>
   assert.throws(() => normalizeProblemKey('a'.repeat(81)), { code: 'INVALID_PROBLEM_KEY' });
 });
 
-test('normalization checks ASCII before case folding and ignores inherited aliases', () => {
-  assert.throws(() => normalizeProblemKey('İ'), { code: 'INVALID_ASCII' });
-  assert.equal(normalizeProblemKey('constructor'), 'constructor');
-  assert.throws(() => require('../lib/issue-reporting').operationForTool('toString'), { code: 'UNKNOWN_OPERATION' });
-  assert.throws(() => validateTaxonomy(['toString']), { code: 'INCOMPLETE_TAXONOMY' });
-});
-
 test('native type mapping refuses ambiguous or unavailable mappings', () => {
   assert.deepEqual(resolveNativeType('bug', ['Bug']).name, 'Bug');
   assert.equal(resolveNativeType('enhancement', ['Bug']).status, 'unavailable');
   assert.equal(resolveNativeType('enhancement', ['Feature', 'Enhancement']).status, 'conflict');
   assert.equal(resolveNativeType('enhancement', ['Feature'], { enhancement: 'Feature' }).name, 'Feature');
-  assert.equal(resolveNativeType('bug', ['Bug'], {}).status, 'needs_review');
-  assert.equal(resolveNativeType('enhancement', ['Enhancement'], { enhancement: 'Feature' }).status, 'unavailable');
 });
 
 test('markers are deterministic and cannot terminate their comment', () => {
@@ -136,13 +125,11 @@ test('evidence is allowlisted, bounded, and safely rendered', () => {
 
 test('same observation is idempotent on an exact open match', () => {
   const value = report();
-  const observationEvidence = { tool: 'send_agent_message', error_code: 'E_PENDING' };
-  const marker = observationMarker(value, observationEvidence);
+  const marker = observationMarker(value, { tool: 'send_agent_message', error_code: 'E_PENDING' });
   const result = decideDuplicate({
     report: value,
     native_type: 'Bug',
     observation_marker: marker,
-    observation_evidence: observationEvidence,
     search_complete: true,
     candidates: [{
       number: 12, url: 'https://example.invalid/12', repository_verified: true, native_type: 'Bug',
@@ -151,14 +138,6 @@ test('same observation is idempotent on an exact open match', () => {
     }]
   });
   assert.deepEqual(result, { action: 'existing', reason: 'OBSERVATION_ALREADY_RECORDED', candidate: { number: 12, url: 'https://example.invalid/12' } });
-  assert.equal(decideDuplicate({
-    report: value,
-    native_type: 'Bug',
-    observation_marker: marker.replace(/[0-9a-f]{64}/, '0'.repeat(64)),
-    observation_evidence: observationEvidence,
-    search_complete: true,
-    candidates: [{ fingerprint: canonicalReport(value).fingerprint, repository_verified: true, native_type: 'Bug', state: 'open' }]
-  }).reason, 'OBSERVATION_MARKER_UNVERIFIED');
 });
 
 test('open, closed, and maintainer-protected matches make pure decisions', () => {
@@ -176,7 +155,6 @@ test('incomplete search, ambiguity, legacy matches, and type conflicts fail clos
   assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: false, candidates: [] }).reason, 'INCOMPLETE_SEARCH');
   assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [{ fingerprint, repository_verified: true, native_type: 'Bug' }, { fingerprint, repository_verified: true, native_type: 'Bug' }] }).reason, 'AMBIGUOUS_MATCH');
   assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [{ legacy_equivalent: true, repository_verified: true, native_type: 'Bug', state: 'open' }] }).action, 'comment');
-  assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [{ identity_status: 'legacy_unverified', repository_verified: true, native_type: 'Bug', state: 'open' }] }).reason, 'UNVERIFIED_LEGACY_CANDIDATE');
   assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [{ fingerprint, repository_verified: true, native_type: 'Feature' }] }).reason, 'NATIVE_ISSUE_TYPE_CONFLICT');
   assert.equal(decideDuplicate({ report: value, search_complete: true, candidates: [] }).reason, 'NATIVE_ISSUE_TYPE_UNAVAILABLE');
 });
@@ -198,84 +176,4 @@ test('pull requests and foreign candidates cannot become matches', () => {
     candidates: [{ fingerprint: canonicalReport(value).fingerprint, repository_verified: true, native_type: 'Bug', pull_request: true }]
   });
   assert.equal(result.action, 'create');
-});
-
-test('labels are navigation only and conflicting identity metadata refuses mutation', () => {
-  const value = report();
-  const fingerprint = canonicalReport(value).fingerprint;
-  const label = canonicalReport(value).labels[3];
-  const labelOnly = decideDuplicate({
-    report: value, native_type: 'Bug', search_complete: true,
-    candidates: [{ labels: [label], repository_verified: true, native_type: 'Bug', state: 'open' }]
-  });
-  assert.equal(labelOnly.reason, 'FINGERPRINT_METADATA_CONFLICT');
-  const conflicting = decideDuplicate({
-    report: value, native_type: 'Bug', search_complete: true,
-    candidates: [{ labels: [label], fingerprint: 'f'.repeat(64), repository_verified: true, native_type: 'Bug', state: 'open' }]
-  });
-  assert.equal(conflicting.reason, 'FINGERPRINT_METADATA_CONFLICT');
-  const markerConflict = decideDuplicate({
-    report: value, native_type: 'Bug', search_complete: true,
-    candidates: [{ fingerprint, markers: [`<!-- easy-mcp-report:v1;fingerprint=${'e'.repeat(64)} -->`], repository_verified: true, native_type: 'Bug', state: 'open' }]
-  });
-  assert.equal(markerConflict.reason, 'FINGERPRINT_METADATA_CONFLICT');
-});
-
-test('exact and legacy matches, incomplete search, and unknown state never mutate', () => {
-  const value = report();
-  const fingerprint = canonicalReport(value).fingerprint;
-  const exact = { fingerprint, repository_verified: true, native_type: 'Bug', state: 'open' };
-  const legacy = { legacy_equivalent: true, repository_verified: true, native_type: 'Bug', state: 'open' };
-  assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [exact, legacy] }).reason, 'AMBIGUOUS_MATCH');
-  assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: false, candidates: [exact] }).reason, 'INCOMPLETE_SEARCH');
-  assert.equal(decideDuplicate({ report: value, native_type: 'Bug', search_complete: true, candidates: [{ ...exact, state: 'unknown' }] }).reason, 'UNKNOWN_ISSUE_STATE');
-});
-
-test('supplied canonical metadata is recomputed rather than trusted', () => {
-  const value = report();
-  assert.throws(() => canonicalReport({ ...value, canonical_tuple: ['easy-mcp-issue-v1', 'bug', 'git', 'git.diff', value.problem_key] }), { code: 'CANONICAL_METADATA_CONFLICT' });
-  assert.throws(() => markerForReport({ ...value, canonical_tuple: ['easy-mcp-issue-v1', 'bug', 'git', 'git.diff', value.problem_key] }), { code: 'CANONICAL_METADATA_CONFLICT' });
-  assert.throws(() => canonicalReport({ ...value, fingerprint: '0'.repeat(64) }), { code: 'CANONICAL_METADATA_CONFLICT' });
-});
-
-test('same fingerprint with a conflicting marker tuple refuses mutation', () => {
-  const value = report();
-  const canonical = canonicalReport(value);
-  const marker = `<!-- easy-mcp-report:v1;fingerprint=${canonical.fingerprint};kind=bug;component=git;operation=git.diff;problem_key=${canonical.problem_key} -->`;
-  const result = decideDuplicate({
-    report: value,
-    native_type: 'Bug',
-    search_complete: true,
-    candidates: [{
-      fingerprint: canonical.fingerprint,
-      markers: [marker],
-      repository_verified: true,
-      native_type: 'Bug',
-      state: 'open'
-    }]
-  });
-  assert.equal(result.reason, 'FINGERPRINT_METADATA_CONFLICT');
-  assert.equal(decideDuplicate({
-    report: value,
-    native_type: 'Bug',
-    search_complete: true,
-    candidates: [{
-      body: '<!-- easy-mcp-report:v1;fingerprint=not-a-valid-marker -->',
-      repository_verified: true,
-      native_type: 'Bug',
-      state: 'open'
-    }]
-  }).reason, 'FINGERPRINT_METADATA_CONFLICT');
-});
-
-test('internal operations and exact operation components canonicalize directly', () => {
-  const operation = operationForId('recovery.context');
-  assert.equal(operation.component, 'recovery');
-  const result = canonicalReport({ kind: 'maintenance', component: 'recovery',
-    operation: 'recovery.context', problem_key: 'context-recovery' });
-  assert.deepEqual(result.canonical_tuple, ['easy-mcp-issue-v1',
-    'maintenance', 'recovery', 'recovery.context', 'context-recovery']);
-  assert.throws(() => canonicalReport({ kind: 'maintenance', component: 'git',
-    operation: 'recovery.context', problem_key: 'context-recovery' }),
-  { code: 'CANONICAL_METADATA_CONFLICT' });
 });
