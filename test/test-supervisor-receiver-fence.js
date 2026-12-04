@@ -65,3 +65,39 @@ test('pilot transport does not replay an accepted intent after an ambiguous deli
     assert.equal(deliveries, 1);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+function asyncContext(intent) {
+  return { scope: intent.scope, plan_revision: intent.payload.plan_revision, policy_revision: intent.payload.policy_revision, inventory_generation: intent.payload.inventory_generation, target_binding: intent.target_binding, input_readiness: intent.payload.input_readiness, target_grant: intent.payload.target_grant, owner_id: intent.dispatch_reservation.owner_id, fence_generation: intent.dispatch_reservation.fence_generation };
+}
+
+test('async pilot rechecks lease and runtime authority after observation, before durable acceptance', async () => {
+  for (const boundary of ['lease', 'runtime']) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-async-fence-'));
+    try {
+      const f = fixture(root); let current = true; let delivered = 0;
+      const check = () => { if (!current) throw new Error('authority revoked during observation'); };
+      const transport = new SupervisorPilotTransport({ receiverFence: f.receiver,
+        lease: { assertCurrent: boundary === 'lease' ? check : () => {} }, asyncDelivery: true,
+        contextProvider: async () => { await Promise.resolve(); current = false; return asyncContext(f.intent); },
+        deliver: async () => { delivered += 1; return {}; } });
+      await assert.rejects(transport.send({ intent: f.intent, owner_id: 'supervisor-1', fence_generation: 1, runtime_fence: boundary === 'runtime' ? check : null }), /authority revoked/);
+      assert.equal(delivered, 0);
+      assert.equal(f.receiver.read().revision, 0);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+test('async pilot rejects incomplete fresh context before durable acceptance', async () => {
+  for (const missing of ['scope', 'plan_revision', 'policy_revision', 'inventory_generation', 'target_binding', 'input_readiness', 'target_grant', 'owner_id', 'fence_generation']) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-async-context-'));
+    try {
+      const f = fixture(root); let delivered = 0;
+      const transport = new SupervisorPilotTransport({ receiverFence: f.receiver, asyncDelivery: true,
+        contextProvider: async () => { const context = asyncContext(f.intent); delete context[missing]; return context; },
+        deliver: async () => { delivered += 1; return {}; } });
+      await assert.rejects(transport.send({ intent: f.intent, owner_id: 'supervisor-1', fence_generation: 1 }), /fresh_context_incomplete/);
+      assert.equal(delivered, 0);
+      assert.equal(f.receiver.read().revision, 0);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});

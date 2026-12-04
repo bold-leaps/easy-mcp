@@ -25,3 +25,7 @@ A replacement supervisor must reconstruct from repo and durable task/action reco
 
 ## Implementation and tests
 Phase 1: repository contract, human-approved authority, manual/scheduled single-supervisor pilot; record actual task IDs and review evidence. Phase 2: durable work ledger, task discovery, idempotent continuation and lease/fence (Plan 11); fixture-driven decision engine or supervisor reference client. Phase 3: event-driven browser/local/remote wakeups, periodic reconciliation fallback. Phase 4: controlled integration and recovery acceptance. Test partial failure followed by continuation without human relay; duplicate completion and supervisor crash; independent review rejection; agent idle but task running; dependency blocked while independent task proceeds; revoked scope; uncertain transport; supervisor replacement; no work/no notification; explicit approval boundary. Verify actual progress, not merely that a notification was delivered. Plan 10 release gates remain mandatory.
+
+### Restart integration — asynchronous receiver authority
+- [x] Recheck supervisor lease and runtime fence after asynchronous observation and before durable receiver acceptance; require complete matching fresh context (including reservation generation when present). Regression reproduced missing rejection before the fix; focused suite: 32 passed, one real-Zellij opt-in skip, zero failures.
+- [ ] Independently review and integrate this corrective increment; rerun the real continuation fixture against the integrated revision.
