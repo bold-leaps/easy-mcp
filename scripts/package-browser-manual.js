@@ -100,7 +100,7 @@ function assertApprovedTree(repoRoot, sourceSha) {
 }
 
 function notes(sourceSha) {
-  return `# Easy MCP browser manual prerelease .3\n\nSource SHA: \`${sourceSha}\`\nExtension version: \`0.1.3\`\n\nThis is the reviewed exact-task/manual-only prerelease. The feed is disabled by default; browser draft insertion, automatic Send, production origins, and future-agent monitoring remain disabled.\n\nChrome: extract the Chrome ZIP, open chrome://extensions, enable Developer mode, and choose Load unpacked.\n\nFirefox: extract the Firefox ZIP, open about:debugging#/runtime/this-firefox, choose Load Temporary Add-on, and select manifest.json. A signed add-on is required for persistent Firefox installation outside temporary development loading.\n\nThe extension has no bundled credentials. Local server provisioning and an observer token are separate, explicit, local-admin-only steps.\n\nThe bounded test runner writes TEST-RESULTS.md; unavailable optional capabilities are recorded there rather than silently omitted.\n\nThis prerelease supersedes neither the existing .1 nor .2 release nor any live installation until separately reviewed and approved.\n`;
+  return `# Easy MCP browser manual prerelease .3\n\nSource SHA: \`${sourceSha}\`\nExtension version: \`0.1.3\`\n\nThis is the reviewed exact-task/manual-only prerelease. The feed is disabled by default; browser draft insertion, automatic Send, production origins, and future-agent monitoring remain disabled.\n\nChrome: extract the Chrome ZIP, open chrome://extensions, enable Developer mode, and choose Load unpacked.\n\nFirefox: extract the Firefox ZIP, open about:debugging#/runtime/this-firefox, choose Load Temporary Add-on, and select manifest.json. A signed add-on is required for persistent Firefox installation outside temporary development loading.\n\nThe extension has no bundled credentials. Local server provisioning and an observer token are separate, explicit, local-admin-only steps.\n\nThe bounded regression gate writes its per-lane report to \`release/bounded-run/RESULTS.md\`; unavailable optional capabilities are named there rather than silently omitted. \`TEST-RESULTS.md\` in this release directory is the reviewed packaging evidence snapshot and running the gate never rewrites it.\n\nThis prerelease supersedes neither the existing .1 nor .2 release nor any live installation until separately reviewed and approved.\n`;
 }
 
 function main() {
@@ -126,4 +126,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { APPROVED_SOURCE_SHA, assertApprovedTree, assertSafeTree, zipStored, parseArgs };
+module.exports = { APPROVED_SOURCE_SHA, assertApprovedTree, assertSafeTree, zipStored, parseArgs, notes };

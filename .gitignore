@@ -13,3 +13,5 @@ release/browser-manual-v1/TEST-RESULTS.md
 release/browser-manual-v1.2/*.zip
 release/browser-manual-v1.2/SHA256SUMS
 release/browser-manual-v1.2/TEST-RESULTS.md
+# Generated bounded-gate lane report; never inside a pinned archive directory.
+release/bounded-run/
