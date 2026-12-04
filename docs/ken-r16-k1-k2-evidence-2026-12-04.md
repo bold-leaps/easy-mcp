@@ -24,3 +24,12 @@ Additional current-main evidence: Hugo lock-cleanup commit `89bf548` passed
 checks; Jin/Agy TUI source/test merge `a5f52f3` passed the two live-process
 acceptance tests 2/2. The optional `test/test-tui-headless.js` lane timed out
 on help-overlay rendering and is not treated as a restart gate.
+
+Follow-on Plan 15 integration: Bob `8c7178c` → `e5d81c0`, runtime `ef1a184`
+→ `a2a147e`, wire `f75c1b3` → `af4ec24`, Hugo metadata correction `1a2b088`
+→ `5093d61`, and Agy offline-copy review `a3e0347` → `04f3cde`. The exact
+selected current-main regression at `04f3cde` passed 106 tests, 1 opt-in skip,
+0 failures, exit 0; the affected migration/reporting/server/TUI set passed
+26/26. This supports a separate incremental restart recommendation, not a
+global `RESTART READY` claim: strict Plan 14 volume, the optional xterm lane,
+and the final owner restart decision remain separate.
