@@ -9,6 +9,11 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
 const { createZellijController } = require('../lib/zellij');
+const {
+  classifyFailure,
+  enterAttemptState,
+  summarizeAttempts
+} = require('../lib/plan14-measurement');
 
 if (process.env.PLAN14_RUN_PRODUCTION_VOLUME !== '1') {
   console.error('set PLAN14_RUN_PRODUCTION_VOLUME=1 to run this disposable campaign');
@@ -56,6 +61,7 @@ async function main() {
   const env = { ...process.env, ZELLIJ_SOCKET_DIR: socketDir, EASY_MCP_AGENT_STORAGE_DIR: storage, ZELLIJ: '1', ZELLIJ_SESSION_NAME: session };
   const zellijCliEnv = { ...env, ZELLIJ: undefined, ZELLIJ_SESSION_NAME: undefined };
   let child = null;
+  let controller = null;
   try {
     check(run(['attach', '--create-background', session], { ...env, ZELLIJ: undefined, ZELLIJ_SESSION_NAME: undefined }));
     const worker = path.join(__dirname, '..', 'fixtures', 'plan14-codex-worker.js');
@@ -73,9 +79,11 @@ async function main() {
     // settling interval the first observation can race pane publication and
     // produce a genuine unavailable-target refusal.
     await new Promise(resolve => setTimeout(resolve, 750));
-    const controller = createZellijController({ env, workspaceGeneration: () => 'plan14-production-generation' });
+    controller = createZellijController({ env, workspaceGeneration: () => 'plan14-production-generation' });
     const latencies = [];
     const perRequest = [];
+    const attempts = [];
+    const requestSeed = `${seed}:${session}`;
     let submitted = 0;
     let refused = 0;
     const failures = [];
@@ -84,9 +92,19 @@ async function main() {
     const progressEvery = Math.max(1, Number(process.env.PLAN14_PROGRESS_EVERY || 100));
     await Promise.all(jobs.map(async ({ agentId, workerIndex, pane }) => {
       for (let i = workerIndex; i < count; i += workers) {
-        const requestDigest = crypto.createHash('sha256').update(`${seed}:${workerIndex}:${i}`).digest('hex');
+        const requestDigest = crypto.createHash('sha256').update(`${requestSeed}:${workerIndex}:${i}`).digest('hex');
         const requestId = `${requestDigest.slice(0, 8)}-${requestDigest.slice(8, 12)}-${requestDigest.slice(12, 16)}-${requestDigest.slice(16, 20)}-${requestDigest.slice(20, 32)}`;
         const started = Date.now();
+        const attempt = {
+          worker: workerIndex,
+          index: i,
+          request_id: requestId,
+          eligible: false,
+          outcome: 'refused',
+          phase: 'precheck',
+          enter_attempted: null
+        };
+        attempts.push(attempt);
         try {
           const current = (await controller.statusSnapshot([agentId], agentId)).agents?.[0];
           if (!current || current.input_readiness !== 'ready' || current.interactive_menu_state === 'open' || current.composer_state === 'draft') {
@@ -94,6 +112,8 @@ async function main() {
             safetyNegatives[category] += 1;
             throw new Error(`eligible attempt refused by current status: ${category}`);
           }
+          attempt.eligible = true;
+          attempt.phase = 'paste';
           const options = { request_id: requestId, project_root: project };
           if (profile === 'baseline-unknown-readiness') {
             // Historical comparison only. The strict release profile supplies
@@ -103,6 +123,9 @@ async function main() {
           }
           const result = await controller.sendMessage(agentId, [agentId], `production coordinator fixture delivery ${i} ✓`, options);
           if (result.delivery_state !== 'submitted') throw new Error(`unexpected delivery state ${result.delivery_state}`);
+          attempt.outcome = 'confirmed';
+          attempt.phase = 'submitted';
+          attempt.enter_attempted = true;
           const evidence = result.evidence || [];
           const paste = evidence.find(item => item.state === 'paste_accepted')?.observed_at;
           const enter = evidence.find(item => item.state === 'enter_accepted')?.observed_at;
@@ -114,11 +137,10 @@ async function main() {
           if (submitted % progressEvery === 0) process.stderr.write(`plan14 progress profile=${profile} submitted=${submitted}/${count}\n`);
         } catch (error) {
           refused += 1;
-          if (failures.length < 20) {
-            let screen = null;
-            try { screen = (await controller.readTerminal(agentId, [agentId], 12)).lines.slice(-800); } catch {}
-            failures.push({ worker: workerIndex, index: i, error: String(error.message || error).slice(0, 240), screen });
-          }
+          const delivery = controller.getDeliveryStatus(requestId) || {};
+          attempt.transport_state = delivery.transport_state || null;
+          attempt.failed_phase = delivery.failed_phase || null;
+          attempt.enter_attempted = enterAttemptState(delivery);
         }
       }
     }));
@@ -131,6 +153,37 @@ async function main() {
     const expectedKeys = expected.map(receiptKey);
     const receivedKeys = received.map(receiptKey);
     const exactReceipts = expected.length === received.length && new Set(expectedKeys).size === expectedKeys.length && expectedKeys.every(key => receivedKeys.includes(key)) && new Set(receivedKeys).size === receivedKeys.length;
+    for (const item of perRequest) {
+      const key = receiptKey({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id });
+      if (receivedKeys.includes(key)) continue;
+      const attempt = attempts.find(candidate => candidate.request_id === item.request_id);
+      if (!attempt) continue;
+      const receiverRecord = records[item.worker];
+      attempt.outcome = 'refused';
+      attempt.phase = 'submitted';
+      attempt.failure_class = receiverRecord?.pasted
+        ? 'submitted_without_application_receipt'
+        : 'paste_not_received';
+    }
+    for (const attempt of attempts) {
+      if (attempt.outcome === 'confirmed') continue;
+      let delivery = {};
+      try { delivery = controller.getDeliveryStatus(attempt.request_id) || {}; } catch {}
+      attempt.enter_attempted = enterAttemptState(delivery);
+      const receiver = records[attempt.worker]?.receipt_timeout
+        ? null
+        : records[attempt.worker];
+      attempt.failure_class = classifyFailure(null, delivery, {
+        ...attempt,
+        receiver
+      });
+      if (failures.length < 20) failures.push({
+        worker: attempt.worker,
+        index: attempt.index,
+        failure_class: attempt.failure_class,
+        phase: attempt.phase
+      });
+    }
     const receiver = { pasted: records.reduce((sum, item) => sum + item.pasted, 0), entered: records.reduce((sum, item) => sum + item.entered, 0), enter_count: records.reduce((sum, item) => sum + (item.enter_count || 0), 0), read: records.reduce((sum, item) => sum + item.read, 0), exact_receipts: exactReceipts, independent_enter_count: records.every(item => item.enter_count === item.entered), received, workers: records };
     const resource = process.resourceUsage();
     const processListing = spawnSync('ps', ['-eo', 'pid=,rss=,pcpu=,args='], { encoding: 'utf8' }).stdout || '';
@@ -139,12 +192,14 @@ async function main() {
       const match = /^(\d+)\s+(\d+)\s+([0-9.]+)\s+(.*)$/.exec(line);
       return match ? { pid: Number(match[1]), rss_kb: Number(match[2]), cpu_percent: Number(match[3]), command: match[4].slice(0, 160) } : null;
     }).filter(Boolean);
-    const output = { profile, seed, count, workers, eligible: count, submitted, refused, per_request: perRequest, receiver, safety_negatives: safetyNegatives, failures, duration_ms: Date.now() - startedAt, latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: sorted.at(-1) || null, samples: sorted.length }, process_metrics: { user_cpu_us: resource.userCPUTime, system_cpu_us: resource.systemCPUTime, max_rss_kb: resource.maxRSS, worker_processes: records.length, application_process_count: applicationProcesses.length, application_rss_kb: applicationProcesses.reduce((sum, item) => sum + item.rss_kb, 0), application_cpu_percent: applicationProcesses.reduce((sum, item) => sum + item.cpu_percent, 0), processes: applicationProcesses } };
+    const measurement = summarizeAttempts(attempts);
+    const output = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, attempts, per_request: perRequest, safety_negatives: safetyNegatives, failures, duration_ms: Date.now() - startedAt, latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: sorted.at(-1) || null, samples: sorted.length }, receiver, process_metrics: { user_cpu_us: resource.userCPUTime, system_cpu_us: resource.systemCPUTime, max_rss_kb: resource.maxRSS, worker_processes: records.length, application_process_count: applicationProcesses.length, application_rss_kb: applicationProcesses.reduce((sum, item) => sum + item.rss_kb, 0), application_cpu_percent: applicationProcesses.reduce((sum, item) => sum + item.cpu_percent, 0), processes: applicationProcesses } };
     if (resultFile) fs.writeFileSync(resultFile, JSON.stringify(output, null, 2) + '\n', { mode: 0o600 });
-    const summary = { profile, seed, count, workers, eligible: count, submitted, refused, receiver: { pasted: receiver.pasted, entered: receiver.entered, enter_count: receiver.enter_count, read: receiver.read, exact_receipts: receiver.exact_receipts, independent_enter_count: receiver.independent_enter_count }, safety_negatives: safetyNegatives, failures: failures.slice(0, 3), duration_ms: output.duration_ms, latency_ms: output.latency_ms, process_metrics: output.process_metrics, result_file: resultFile };
+    const summary = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, receiver: { pasted: receiver.pasted, entered: receiver.entered, enter_count: receiver.enter_count, read: receiver.read, exact_receipts: receiver.exact_receipts, independent_enter_count: receiver.independent_enter_count }, safety_negatives: safetyNegatives, failures: failures.slice(0, 3), duration_ms: output.duration_ms, latency_ms: output.latency_ms, process_metrics: output.process_metrics, result_file: resultFile };
     process.stdout.write(JSON.stringify(resultFile ? summary : output) + '\n');
     if (submitted !== count || receiver.pasted !== count || receiver.entered !== count || receiver.enter_count !== count || receiver.read !== count || !receiver.independent_enter_count || !exactReceipts) process.exitCode = 1;
   } finally {
+    controller?.close();
     try { run(['kill-session', session], zellijCliEnv || env); } catch {}
     // Zellij can lose the session registry while its server and PTY children
     // are still alive (notably after concurrent startup failure). Reap only

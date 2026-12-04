@@ -214,8 +214,6 @@ Algorithm:
 5. Persist enter_accepted only when upstream reports success. Watch for post-submit observation (composer clears, current run begins) as heuristic, separately from authenticated agent acceptance. If composer remains, do not automatically press Enter again. Update phase/reason and show operator-visible pending state.
 6. On terminal-stream failure, process death, lost lease or restart: recover durable attempt, read-only re-observe and reconcile task receipts. No silent resend. A safe explicit resume operation for a proven own pasted draft may be designed later: same immutable request, no prior Enter attempt proven, exact target/composer/fence and current authorization, explicit human confirmation unless a separately reviewed policy authorizes it. Never resume unknown Enter outcome automatically.
 7. Retain unresolved instruction file and ledger evidence until adjudicated within a defined quota and retention policy; do not let routine cleanup make an outstanding request unreadable. If retention expires, surface a tombstone/unavailable reference and block replay; never delete active unresolved evidence silently. Bound quotas by denying new work rather than evicting needed recovery evidence. Coordinate with existing one-hour/24-hour cleanup and task authority.
-   - [x] Review and verify count/byte admission limits, preservation of unresolved rows and expiry tombstones, and legacy migration without truncation (delivery journal retention increment). Independently reviewed and corrected on isolated base `568e4a0`. Verified: a full journal of unknown-outcome rows preserves the oldest unresolved row that plain `main` silently truncated with `slice(-MAX_RECORDS)` and refuses the new admission with the durable file byte-identical; only known settled receipts (`transport_state=submitted`, `delivery_state=submitted`, non-expired instruction reference) are ever retired, so expiry tombstones and unknown outcomes are never evicted; byte capacity fails closed the same way; a capacity-refused Enter claim leaves no partial proof (`enter_attempted_proof` stays `false`, no reservation, no evidence event) so replay stays blocked. Two real defects corrected in review: an outstanding legacy row stayed a read-only shadow that `findByCorrelation` still answered a new send with (`lib/zellij.js:809` returns that prior record without pasting anything) while `getCurrent`/`claimEnterAttempt` could not act on it, so it could answer or veto work it could never be reconciled against and could never be cleared; it is now promoted into the one canonical journal, and a legacy row that cannot be promoted holds no admission or mutation authority while staying visible for reconciliation. A corrupt or oversized legacy journal also threw out of `upsert`, so an installation with a damaged legacy file could persist no delivery at all; it is now non-authorizing input that blocks no canonical write and is left intact for offline recovery. Steady-state reads no longer rewrite the durable journal. Counts: retention suite 13/13, and 4 of those 13 controls fail against the increment exactly as handed over while 9 of 13 fail against plain `568e4a0`; focused transport/lock set 108 tests / 107 pass / 0 fail / 1 opt-in skip; full repository suite 466 tests / 461 pass / 0 fail / 5 opt-in skips, exit 0, in a clean non-linked clone.
-   - [ ] Verify whole-controller capacity refusal, receipt growth, instruction-file cleanup and operator reconciliation under real transport pressure. Reviewer findings to carry into this step: with the journal full of non-retireable rows (unknown outcomes or expiry tombstones) every admission, expiry-tombstone write and legacy promotion is refused and nothing can retire, so quota exhaustion is currently permanent until offline journal recovery; Plan14 §5 item7 requires retention "until adjudicated", so a reviewed adjudication/release authority for rows a human has dispositioned is still missing. A legacy journal larger than the 512 KiB read bound is invisible rather than recoverable, and `cleanInstructionFiles` swallows the refused tombstone write, leaving the expired instruction file on disk.
 
 ## 6. Measurement and root-cause experiment
 
@@ -230,7 +228,38 @@ Run baseline and candidate in same host/account, same agent versions and pane ge
 - optional plugin only if remaining measured benefit justifies it.
 Test warm/cold subprocess, idle/loaded CPU, multiple agents (1/2/4/7 or actual capacity), narrow/wide/resized panes, ASCII/Unicode/wrapped instruction reference, slow redraw, partial render, hidden/unfocused panes, human draft/typing, modal, active work/background, context compaction, agent exit and pane replacement. Inject command timeout, nonzero exit, malformed NDJSON, dropped/coalesced observations, disconnect/reconnect, restart before/after paste and Enter, stale lease, revoke and file cleanup. Randomize delays and preserve deterministic seeds. Measure original and new Zellij versions side by side, not simultaneous against same pane.
 
-Classify failures: precheck refused, paste IPC error, paste not received by fixture, composer not rendered, composer parser mismatch, authorization/identity invalidated, Enter never attempted, Enter attempted but unconfirmed, Enter arrived but receiver did not submit, submitted without application receipt. Only evidence from the instrumented receiving fixture or actual native integration can isolate PTY/application-level loss. A Zellij subprocess returning success is not sufficient. Host bottleneck claims require measurements from the actual agent host, not inferred from inference-server hardware.
+Classify failures: precheck refused, paste IPC error, paste not received by fixture, composer not rendered, composer parser mismatch, authorization/identity invalidated, Enter never attempted, Enter attempted but unconfirmed, Enter arrived but receiver did not submit, submitted without application receipt, or unknown when durable effect state is insufficient. Only evidence from the instrumented receiving fixture or actual native integration can isolate PTY/application-level loss. A Zellij subprocess returning success is not sufficient. Host bottleneck claims require measurements from the actual agent host, not inferred from inference-server hardware.
+
+### §6 bounded evidence checklist
+
+- [x] Deterministic receiver measurement preserves split UTF-8, paste and
+  independent Enter evidence; the fixture never executes payloads.
+- [x] Production campaign output publishes total, eligible and confirmed
+  denominators plus bounded failure classes, without terminal text in metrics.
+- [x] Merged Codex completion, wrapped composer and delayed redraw proofs are
+  covered by the production observation/controller tests; merged real-Zellij
+  proof records exactly one paste, one Enter and one application read.
+- [x] Incomplete inventory recovery remains read-only before one terminal
+  effect; transient retry and complete replacement refusal are regression-tested.
+- [x] One bounded strict one-worker production trial completed with exact
+  fixture receipts and no duplicate terminal effects.
+- [ ] p14-delivery 1,000-attempt release campaign remains outstanding; no
+  resource-intensive volume run is authorized while the restart matrix is
+  active.
+
+The first bounded trials produced eligible=1, confirmed=0, one paste and zero
+Enter because the campaign reused deterministic request IDs against stale
+delivery reservations; the failure was correctly classified as
+`enter_never_attempted`, and those attempts remain in the evidence. The
+campaign now scopes request IDs to its private session and closes the
+observation controller. Corrected trial `r7` produced eligible=1, confirmed=1,
+one paste, one Enter, one Enter byte and one application read, with a 809 ms
+paste-to-Enter sample. Follow-up `r8` records explicit durable
+`enter_attempted=true` alongside independent receiver counters and completed
+1/1 with a 644 ms paste-to-Enter sample. An uncertain transport state without
+durable Enter evidence remains `enter_attempted=null` and is classified
+`unknown`; it is not treated as an attempted Enter. This is bounded evidence
+only, not the 1,000-attempt release gate.
 
 ## 7. Optional upstream plugin (conditional later phase)
 
