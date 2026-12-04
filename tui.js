@@ -14,7 +14,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const http = require('http');
-const { spawn } = require('child_process');
+const { startManagedServer } = require('./lib/managed-server');
+const crypto = require('node:crypto');
 const { startTui } = require('./lib/tui');
 const { loadDotEnv } = require('./lib/env');
 
@@ -90,13 +91,27 @@ async function main() {
     if (args.includes('--enable-shell')) serverArgs.push('--enable-shell');
     if (args.includes('--dangerously-skip-jail')) serverArgs.push('--dangerously-skip-jail');
 
-    spawnedServer = spawn(process.execPath, serverArgs, {
+    const enableRestart = args.includes('--enable-self-restart') || process.env.EASY_MCP_ENABLE_SELF_RESTART === '1';
+    if (enableRestart) {
+      // The launcher must own stable credentials for both children.
+      if (!token && publicUrl) {
+        try {
+          const endpoint = new URL(publicUrl);
+          if (endpoint.pathname.startsWith('/mcp/')) token = decodeURIComponent(endpoint.pathname.slice('/mcp/'.length));
+        } catch {}
+      }
+      if (!token) { try { token = fs.readFileSync(path.join(easyMcpHome, 'token'), 'utf8').trim(); } catch {} }
+      if (!token) token = crypto.randomBytes(24).toString('hex');
+      if (!adminSecret) adminSecret = crypto.randomBytes(32).toString('hex');
+    }
+    spawnedServer = startManagedServer({ args: serverArgs, enabled: enableRestart,
       env: {
         ...process.env,
         EASY_MCP_PORT: String(port),
+        ...(enableRestart ? { EASY_MCP_TOKEN: token, EASY_MCP_ADMIN_SECRET: adminSecret } : {}),
         ...(projectArg ? { EASY_MCP_PROJECT: path.resolve(projectArg) } : {})
       },
-      stdio: 'ignore'
+      stdio: ['ignore', 'ignore', 'ignore']
     });
 
     // Wait for server to come up
@@ -119,7 +134,7 @@ async function main() {
     token,
     onExit: () => {
       if (spawnedServer) {
-        try { spawnedServer.kill(); } catch {}
+        try { spawnedServer.stop(); } catch {}
       }
       process.exit(0);
     }

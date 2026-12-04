@@ -25,7 +25,7 @@
     "fingerprint_prefix": "emcp:key:"
   },
   "components": {
-    "core": ["initialization", "catalog", "capabilities", "auth", "rpc", "project", "config", "versioning"],
+    "core": ["initialization", "catalog", "capabilities", "auth", "rpc", "project", "config", "versioning", "restart"],
     "files": ["list-directory", "read-file", "read-files", "search-files", "metadata", "edit-file", "write-file", "binary-file", "jail"],
     "git": ["status", "log", "diff", "preview", "commit", "commit-status", "repository-identity"],
     "shell": ["command", "job-lifecycle", "shell-controls"],
@@ -86,6 +86,8 @@
     "job_status": {"id": "shell.job_lifecycle", "component": "shell", "op_label_slug": "job-lifecycle"},
     "stop_job": {"id": "shell.job_lifecycle", "component": "shell", "op_label_slug": "job-lifecycle"},
     "list_jobs": {"id": "shell.job_lifecycle", "component": "shell", "op_label_slug": "job-lifecycle"},
+    "server_restart": {"id": "core.restart", "component": "core", "op_label_slug": "server-restart"},
+    "server_restart_status": {"id": "core.restart", "component": "core", "op_label_slug": "server-restart"},
     "get_capabilities": {"id": "core.capabilities", "component": "core", "op_label_slug": "capabilities"},
     "list_projects": {"id": "core.project", "component": "core", "op_label_slug": "project"},
     "git_status": {"id": "git.status", "component": "git", "op_label_slug": "git-status"},

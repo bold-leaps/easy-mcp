@@ -212,3 +212,7 @@ MIT — see [LICENSE](LICENSE).
 [![Share AI Slot — family slots & AI subscriptions from $1/month](https://raw.githubusercontent.com/mrkaylabs/share-ai-slot/main/banner.png)](https://mrkaylabs.github.io/share-ai-slot/)
 
 **Share AI Slot** — need a Google family slot or an AI subscription (ChatGPT, Claude Code...)? Got a spare one to sell? [Submit here](https://mrkaylabs.github.io/share-ai-slot/) — from $1/month, varies by country.
+
+### Managed MCP server restart (development)
+
+Launch with `--enable-self-restart` (or `EASY_MCP_ENABLE_SELF_RESTART=1`) and enable Shell to allow an authenticated supervisor to request a managed child-process restart. Use `server_restart_status` to obtain the current generation, then `server_restart` with `confirmation: true`, `expected_generation`, and a unique `request_id`. Reconnect/reinitialize and verify the replacement receipt; never replay an uncertain restart. The launcher/TUI remains in place and the selected project, credentials and port are retained. The command refuses running jobs, concurrent work, disabled Shell/read-only/tool policy, and unverified or non-kept quick tunnels. Remembered agent grants are reverified normally; session-only grants are not promoted. An older or standalone launcher requires a one-time local bootstrap; see [Plan 17](docs/plans/17-managed-mcp-restart.md) for the exact lifecycle and endpoint restrictions.

@@ -70,10 +70,16 @@ const { handleNativeTelemetry } = require('./lib/native-telemetry-http');
 const { createGoalController } = require('./lib/native-goals');
 const browserWorker = require('./lib/browser-worker-inbox');
 const { storageRoot } = require('./lib/persistent-store');
-const { SupervisorRuntime } = require('./lib/supervisor-runtime');
+const { SupervisorRuntime, readControl } = require('./lib/supervisor-runtime');
 const { createSseAuthority } = require('./lib/sse-authority');
 const { createIssueReportingRuntime } = require('./lib/issue-report-runtime');
 const { createIssueReportStore } = require('./lib/issue-report-store');
+const { readManagedLaunch, applyHandoff, managedSettings, RESTART_EXIT } = require('./lib/managed-server');
+const { createServerRestart } = require('./lib/server-restart');
+const { findTunnel } = require('./lib/tunnel-registry');
+const managedLaunch = readManagedLaunch();
+applyHandoff(state, managedLaunch.handoff, managedLaunch.handoff ? loadConfig() : {});
+
 
 let VERSION = '2.3.1';
 try {
@@ -250,6 +256,7 @@ const initialWorkspace = currentWorkspace();
 const currentBrowserWorkerWorkspace = () => browserFeed.workspaceId(state.projectRoot);
 const initialRecord = workspaceRecord(initialWorkspace);
 state.workspaceGeneration = activeWorkspaceGeneration(initialWorkspace);
+if (managedLaunch.handoff) state.rememberEnabledAgents = initialRecord.policy === 'on' && initialRecord.revoked !== true && managedLaunch.handoff.settings.rememberedEnablementSessionOptIn;
 state.rememberedEnablementSessionOptIn = state.rememberEnabledAgents === true;
 if (state.rememberEnabledAgents) {
   state.rememberedAgents = initialRecord.grants;
@@ -279,7 +286,22 @@ const issueReporting = createIssueReportingRuntime({
       receipt_timestamp: Number.isSafeInteger(record.updated_ms) ? new Date(record.updated_ms).toISOString() : null };
   }
 });
-const TOOLS = createTools(state, activateProject, ZELLIJ, { issueReporting });
+let activeRequestCount = 0;
+const serverRestart = createServerRestart({ launch: managedLaunch, state, port: PORT, token: TOKEN,
+  hasOwnedTunnel: require('./lib/tunnel').hasOwnedTunnel,
+  effectiveSettings: () => ({ ...managedSettings(state), supervisorRuntimeEnabled: state.supervisorRuntimeEnabled === true && supervisorRuntime?.ownsRunningControl() === true }),
+  findTunnel: query => findTunnel({ ...query, prune: false }),
+  activeRequests: () => activeRequestCount,
+  busy: () => Boolean(supervisorRuntime?.inFlight) || [...jobs.values()].some(job => !job.finishedAt),
+  shutdown: exitCode => shutdown(exitCode)
+});
+if (managedLaunch.handoff) {
+  // A kept endpoint is checked again by the replacement before it listens.
+  // Never silently generate a new public URL after an accepted restart.
+  const verified = serverRestart.endpoint();
+  if (JSON.stringify(verified) !== JSON.stringify(managedLaunch.handoff.tunnel)) throw new Error('managed restart endpoint changed');
+}
+const TOOLS = createTools(state, activateProject, ZELLIJ, { issueReporting, serverRestart });
 function reconcileRememberedWorkspace() {
   const workspace = currentWorkspace();
   const record = durableWorkspaceRecord(workspace);
@@ -401,7 +423,37 @@ async function contextRecoverySnapshot(agentId = null) {
   return promise;
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  // Do not admit any new work between accepting a restart and shutting
+  // down. In-flight handlers are counted to completion even if a client
+  // disconnects before its tool finishes.
+  if (state.restartPending) return sendJson(res, 503, { error: 'server_restart_pending' });
+  activeRequestCount++;
+  handleHttpRequest(req, res).catch(() => {
+    if (!res.headersSent) sendJson(res, 500, { error: 'request_failed' });
+    else res.end();
+  }).finally(() => { activeRequestCount--; });
+});
+function flushRestartSse(stream, data) {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = ok => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stream.off('close', closed);
+      resolve(ok);
+    };
+    const closed = () => finish(false);
+    const timer = setTimeout(closed, 1500);
+    stream.once('close', closed);
+    try {
+      if (stream.destroyed || stream.writableEnded) return finish(false);
+      stream.write(data, error => finish(!error));
+    } catch { finish(false); }
+  });
+}
+async function handleHttpRequest(req, res) {
   const url = new URL(req.url, 'http://127.0.0.1');
   const requestPath = url.pathname.replace(/^\/mcp\/[^/]+$/, '/mcp/:token');
   logEvent('info', 'http_request', { method: req.method, route: requestPath });
@@ -455,7 +507,15 @@ const server = http.createServer(async (req, res) => {
     value.agent_instance_id || null, value.agent_id || null, value.session_id || null,
     value.session_generation ?? null, value.project_root || null]) : null;
   const initialReportingPrincipalKey = reportingPrincipalKey(principal);
-  const executionContext = { reauthenticate: () => {
+  let restartReplyCommitted = false;
+  const executionContext = {
+    singleRestartCall: false,
+    onResponseFinished: (finished, aborted) => {
+      res.once('finish', () => setImmediate(() => restartReplyCommitted ? finished() : aborted()));
+      res.once('close', () => { if (!res.writableFinished) aborted(); });
+      if (res.destroyed && !res.writableFinished) aborted();
+    },
+    reauthenticate: () => {
     if (!initialReportingPrincipalKey || !['supervisor', 'agent'].includes(principal?.role)) return null;
     const fresh = legacyPost
       ? (sseSessions.has(legacySessionId) ? sseAuthority.authorize({ id: legacySessionId, credential: requestCredential, endpoint: url.pathname, method: req.method }) : null)
@@ -1056,8 +1116,11 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/call') {
       const { name, arguments: toolArgs } = JSON.parse(await readBody(req) || '{}');
+      executionContext.singleRestartCall = name === 'server_restart';
       try {
-        return sendJson(res, 200, { success: true, result: await callTool(TOOLS, name, toolArgs, state, principal?.role || 'supervisor', principal, executionContext) });
+        const result = await callTool(TOOLS, name, toolArgs, state, principal?.role || 'supervisor', principal, executionContext);
+        if (executionContext.singleRestartCall) restartReplyCommitted = JSON.parse(result)?.state === 'accepted';
+        return sendJson(res, 200, { success: true, result });
       } catch (err) {
         const hint = toolFailureHint(err, TOOLS, name, state, principal?.role || 'supervisor');
         return sendJson(res, 400, { success: false, error: err.message,
@@ -1074,6 +1137,8 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
       }
       const messages = Array.isArray(parsed) ? parsed : [parsed];
+      executionContext.singleRestartCall = !Array.isArray(parsed) && parsed?.method === 'tools/call' &&
+        parsed?.params?.name === 'server_restart' && (typeof parsed.id === 'string' || typeof parsed.id === 'number');
       const isInit = messages.some(m => m && m.method === 'initialize');
       let sessionId = req.headers['mcp-session-id'];
       if (isInit) {
@@ -1085,6 +1150,7 @@ const server = http.createServer(async (req, res) => {
         logEvent('info', 'mcp_request', { method: m?.method || 'unknown', tool: m?.method === 'tools/call' ? m?.params?.name : undefined, transport: 'streamable_http' });
         const out = await handleRpc(m, { tools: TOOLS, state, role: principal?.role || 'supervisor', principal, executionContext, version: VERSION, catalogRevision: CATALOG_REVISION });
         if (out) outs.push(out);
+        if (executionContext.singleRestartCall) restartReplyCommitted = out?.result?.isError === false && out.result.structuredContent?.state === 'accepted';
       }
       if (!outs.length) {
         res.writeHead(202);
@@ -1094,8 +1160,10 @@ const server = http.createServer(async (req, res) => {
       const sseId = legacyPost ? legacySessionId : null;
       const sseRes = sseId && sseSessions.get(sseId);
       if (sseRes) {
-        try { sseRes.write(`event: message\ndata: ${JSON.stringify(payload)}\n\n`); } catch {}
-      }
+        const event = `event: message\ndata: ${JSON.stringify(payload)}\n\n`;
+        if (executionContext.singleRestartCall && restartReplyCommitted) restartReplyCommitted = await flushRestartSse(sseRes, event);
+        else { try { sseRes.write(event); } catch {} }
+      } else if (legacyPost) restartReplyCommitted = false;
       const body = JSON.stringify(payload);
       const headers = { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) };
       if (sessionId) headers['Mcp-Session-Id'] = sessionId;
@@ -1180,9 +1248,16 @@ const server = http.createServer(async (req, res) => {
       const sessionId = url.searchParams.get('sessionId');
       const sse = sseSessions.get(sessionId);
       const msg = JSON.parse(await readBody(req) || '{}');
+      executionContext.singleRestartCall = msg?.method === 'tools/call' && msg?.params?.name === 'server_restart' &&
+        (typeof msg.id === 'string' || typeof msg.id === 'number');
       logEvent('info', 'mcp_request', { method: msg?.method || 'unknown', tool: msg?.method === 'tools/call' ? msg?.params?.name : undefined, transport: 'sse' });
       const out = await handleRpc(msg, { tools: TOOLS, state, role: principal?.role || 'supervisor', principal, executionContext, version: VERSION, catalogRevision: CATALOG_REVISION });
-      if (out && sse) sse.write(`event: message\ndata: ${JSON.stringify(out)}\n\n`);
+      if (out && sse) {
+        const event = `event: message\ndata: ${JSON.stringify(out)}\n\n`;
+        if (executionContext.singleRestartCall && out?.result?.isError === false && out.result.structuredContent?.state === 'accepted') {
+          restartReplyCommitted = await flushRestartSse(sse, event);
+        } else sse.write(event);
+      }
       res.writeHead(202);
       return res.end();
     }
@@ -1192,7 +1267,7 @@ const server = http.createServer(async (req, res) => {
     logEvent('error', 'request_error', { method: req.method, route: requestPath, error_type: err?.name || 'Error' });
     return sendJson(res, 500, { error: err.message });
   }
-});
+}
 
 const serverMetaFile = path.join(require('os').homedir(), '.easy-mcp', 'server.json');
 const cleanupMeta = () => {
@@ -1201,19 +1276,24 @@ const cleanupMeta = () => {
 process.on('exit', cleanupMeta);
 
 let shuttingDown = false;
-function shutdown() {
+function shutdown(exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
-  try { supervisorRuntime?.stop(); } catch {}
-  logEvent('info', 'server_stopping', { reason: 'signal' });
+  try { if (exitCode === RESTART_EXIT) supervisorRuntime?.quiesce(); else supervisorRuntime?.stop(); } catch {}
+  try { ZELLIJ.close(); } catch {}
+  logEvent('info', 'server_stopping', { reason: exitCode === RESTART_EXIT ? 'managed_restart' : 'signal' });
   cleanupMeta();
   try { require('./lib/tunnel').stopTunnel(state); } catch {}
-  const forceExit = setTimeout(() => process.exit(0), 1500);
+  for (const stream of sseSessions.values()) { try { stream.end(); } catch {} }
+  const forceExit = setTimeout(() => process.exit(exitCode), 1500);
   forceExit.unref();
-  server.close(() => process.exit(0));
+  server.close(() => process.exit(exitCode));
+  // The restart admission fence has already proved zero active handlers.
+  // Close persistent transports only after the accepted response flushed.
+  if (exitCode === RESTART_EXIT) server.closeAllConnections?.();
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.on('SIGINT', () => shutdown());
+process.on('SIGTERM', () => shutdown());
 
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
@@ -1239,8 +1319,15 @@ server.listen(PORT, '127.0.0.1', () => {
   logEvent('info', 'server_started', { port: PORT, version: VERSION });
   if (state.supervisorRuntimeEnabled === true) {
     supervisorRuntime = new SupervisorRuntime({ state, zellij: ZELLIJ, intervalMs: Number(process.env.EASY_MCP_SUPERVISOR_INTERVAL_MS || 5000) });
-    supervisorRuntime.start({ dispatch: state.supervisorPilotEnabled === true }).catch(error => logEvent('error', 'supervisor_runtime_start_failed', { error_type: error?.name || 'Error' }));
+    const priorControl = managedLaunch.handoff ? readControl(supervisorRuntime.scope()) : null;
+    // Do not reactivate a runtime that an operator stopped after handoff.
+    if (!managedLaunch.handoff || (priorControl?.state === 'running' && priorControl.owner_pid === managedLaunch.handoff.previous_pid)) {
+      supervisorRuntime.start({ dispatch: state.supervisorPilotEnabled === true }).catch(error => logEvent('error', 'supervisor_runtime_start_failed', { error_type: error?.name || 'Error' }));
+    }
   }
-  startTunnel(state.tunnelMode, PORT, TOKEN, state).catch(err => { state.tunnelError = err.message; });
+  const tunnelStartup = managedLaunch.handoff
+    ? require('./lib/tunnel').resumeManagedTunnel(state, PORT, TOKEN)
+    : startTunnel(state.tunnelMode, PORT, TOKEN, state);
+  Promise.resolve(tunnelStartup).then(() => serverRestart.markReady()).catch(err => { state.tunnelError = err.message; });
   if (state.skipJail) console.log('WARNING: --dangerously-skip-jail is ON. The AI can access the whole machine.');
 });

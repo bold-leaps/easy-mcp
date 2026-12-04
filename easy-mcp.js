@@ -13,7 +13,7 @@
  */
 'use strict';
 
-const { spawn } = require('child_process');
+const { startManagedServer } = require('./lib/managed-server');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -98,6 +98,7 @@ const TUNNEL_MODE = NO_TUNNEL ? 'none' : args.includes('--funnel') ? 'funnel' : 
 // next invocation.
 const EFFECTIVE_TUNNEL_MODE = TUNNEL_MODE || (KEEP_TUNNEL ? 'cloudflare' : '');
 const USE_TUI = args.includes('--tui');
+const ENABLE_RESTART = args.includes('--enable-self-restart') || process.env.EASY_MCP_ENABLE_SELF_RESTART === '1';
 const NO_OPEN = args.includes('--no-open') || USE_TUI;
 const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--public-url', ''), argValue('--log-dir', ''), argValue('--log-verbosity', ''), argValue('--project', '')].includes(a));
 const SKIP_JAIL = args.includes('--dangerously-skip-jail');
@@ -132,7 +133,9 @@ async function main() {
   else if (KEEP_TUNNEL) logEvent('warn', 'tunnel_reuse_unavailable_creating_new', { project: projectDir, known_tunnel_count: knownTunnels.length, project_tunnel_count: projectTunnels.length });
   const requestedUrl = reusableTunnel ? reusableTunnel.url : (KEEP_TUNNEL ? '' : configuredUrl);
   if (reusableTunnel) PORT = reusableTunnel.port;
-  killOldInstances(PORT, { preserveTunnelPids: reusableTunnel ? [reusableTunnel.pid] : [] });
+  // A managed launcher never takes ownership by killing unrelated old
+  // listeners. The owner stops the previous launcher once at bootstrap.
+  if (!ENABLE_RESTART) killOldInstances(PORT, { preserveTunnelPids: reusableTunnel ? [reusableTunnel.pid] : [] });
   await new Promise(r => setTimeout(r, 400));
   if (!reusableTunnel) PORT = await findFreePort(PORT);
   if (!fs.existsSync(projectDir)) {
@@ -145,7 +148,8 @@ async function main() {
   if (args.includes('--enable-shell')) serverArgs.push('--enable-shell');
   if (args.includes('--disable-shell')) serverArgs.push('--disable-shell');
   if (SKIP_JAIL) serverArgs.push('--dangerously-skip-jail');
-  const server = spawn(process.execPath, serverArgs, {
+  let stopping = false;
+  const managedServer = startManagedServer({ args: serverArgs, enabled: ENABLE_RESTART,
     env: {
       ...process.env,
       EASY_MCP_PORT: String(PORT),
@@ -160,26 +164,22 @@ async function main() {
       ...(LOG_VERBOSITY ? { EASY_MCP_LOG_VERBOSITY: LOG_VERBOSITY } : {}),
       ...(EFFECTIVE_TUNNEL_MODE ? { EASY_MCP_TUNNEL: EFFECTIVE_TUNNEL_MODE } : {})
     },
-    stdio: USE_TUI ? ['ignore', 'ignore', 'pipe'] : ['ignore', 'pipe', 'pipe']
+    stdio: USE_TUI ? ['ignore', 'ignore', 'pipe'] : ['ignore', 'pipe', 'pipe'],
+    onChild: child => {
+      if (!USE_TUI) child.stdout?.on('data', d => process.stdout.write(d));
+      child.stderr?.on('data', d => { if (!USE_TUI) process.stderr.write(d); });
+    },
+    onExit: code => { if (!stopping) process.exit(code); }
   });
 
-  if (!USE_TUI) {
-    server.stdout.on('data', d => process.stdout.write(d));
-  }
-  server.stderr.on('data', d => {
-    if (!USE_TUI) process.stderr.write(d);
-  });
-
-  let stopping = false;
   const stop = () => {
     if (stopping) return;
     stopping = true;
-    try { server.kill('SIGTERM'); } catch {}
+    managedServer.stop();
     setTimeout(() => process.exit(0), 1500).unref();
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
-  server.on('exit', (code) => { if (!stopping) process.exit(code ?? 0); });
 
   if (USE_TUI) {
     // Launch TUI in the active terminal
@@ -190,7 +190,7 @@ async function main() {
     const localDashboard = `http://127.0.0.1:${PORT}/?token=${TOKEN}`;
     console.log(`Easy MCP v${VERSION}`);
     console.log(`Project:   ${projectDir}`);
-    checkForUpdate(VERSION);
+    if (!args.includes('--no-update-check')) checkForUpdate(VERSION);
     if (SKIP_JAIL) console.log('WARNING: --dangerously-skip-jail is ON. The AI can read, write and run commands anywhere on this machine.');
     console.log(`Dashboard: ${localDashboard}`);
 
