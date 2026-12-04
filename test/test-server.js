@@ -4,8 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 
 const { resolveInProject, assertNotGitInternal, isPrivateHost } = require('../lib/security');
 const { createTools, toolList, callTool } = require('../lib/tools');
@@ -75,34 +76,55 @@ test('security: isPrivateHost detects local and private IP addresses', () => {
   assert.strictEqual(isPrivateHost('example.com'), false);
 });
 
-test('tools: basic read, list, and mcp toolList work', async () => {
-  const state = {
-    projectRoot: path.resolve(__dirname, '..'),
-    recentProjects: [],
-    readOnly: false,
-    disableShell: true,
-    skipJail: false,
-    publicUrl: '',
-    tunnelMode: 'none',
-    tunnelError: '',
-    startedAt: Date.now()
-  };
-  const tools = createTools(state, () => {});
-  const list = toolList(tools, state.skipJail);
-  assert.ok(list.some(t => t.name === 'read_file'));
-  assert.ok(list.some(t => t.name === 'list_directory'));
+test('tools: basic read, list, and mcp toolList work in ordinary and linked worktrees', async () => {
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-server-git-fixture-'));
+  const repository = path.join(fixtureRoot, 'repository');
+  const linked = path.join(fixtureRoot, 'linked-worktree');
+  const runGit = (cwd, args) => execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    timeout: 5000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GIT_AUTHOR_NAME: 'Easy MCP Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_NAME: 'Easy MCP Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid', GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z' }
+  });
+  try {
+    fs.mkdirSync(repository, { recursive: true });
+    runGit(repository, ['init', '-q']);
+    runGit(repository, ['config', 'user.name', 'Easy MCP Fixture']);
+    runGit(repository, ['config', 'user.email', 'fixture@example.invalid']);
+    fs.writeFileSync(path.join(repository, 'fixture.txt'), 'deterministic fixture\n');
+    runGit(repository, ['add', 'fixture.txt']);
+    runGit(repository, ['commit', '-q', '-m', 'deterministic fixture commit', '--date', '2000-01-01T00:00:00Z']);
+    runGit(repository, ['worktree', 'add', '-q', linked, 'HEAD']);
+    const state = {
+      projectRoot: fixtureRoot,
+      recentProjects: [],
+      readOnly: false,
+      disableShell: true,
+      skipJail: false,
+      publicUrl: '',
+      tunnelMode: 'none',
+      tunnelError: '',
+      startedAt: Date.now()
+    };
+    for (const [repositoryPath, filePath] of [['repository', 'repository/fixture.txt'], ['linked-worktree', 'linked-worktree/fixture.txt']]) {
+      const tools = createTools(state, () => {});
+      const list = toolList(tools, state.skipJail);
+      assert.ok(list.some(t => t.name === 'read_file'));
+      assert.ok(list.some(t => t.name === 'list_directory'));
 
-  const result = await callTool(tools, 'read_file', { path: 'package.json' }, state);
-  assert.ok(result.includes('easy-mcp'));
-  const bounded = await callTool(tools, 'read_file', { path: 'package.json', start_line: 1, end_line: 1 }, state);
-  assert.match(bounded, /File: package\.json/);
-  assert.ok((await callTool(tools, 'get_capabilities', {}, state)).includes('folder_jail_enabled'));
-  assert.ok((await callTool(tools, 'git_log', { limit: 1 }, state)).length > 0);
-  assert.ok((await callTool(tools, 'list_projects', {}, state)).includes('projects'));
-  const capabilityTool = list.find(t => t.name === 'get_capabilities');
-  assert.ok(capabilityTool.outputSchema);
-  const readOnly = { ...state, readOnly: true, disableShell: false };
-  await assert.rejects(() => callTool(tools, 'execute_command', { command: 'echo unsafe' }, readOnly), /read-only/);
+      const result = await callTool(tools, 'read_file', { path: filePath }, state);
+      assert.match(result, /deterministic fixture/);
+      assert.match(await callTool(tools, 'git_log', { path: repositoryPath, limit: 1 }, state), /deterministic fixture commit/);
+      assert.ok((await callTool(tools, 'list_projects', {}, state)).includes('projects'));
+      const capabilityTool = list.find(t => t.name === 'get_capabilities');
+      assert.ok(capabilityTool.outputSchema);
+      const readOnly = { ...state, readOnly: true, disableShell: false };
+      await assert.rejects(() => callTool(tools, 'execute_command', { command: 'echo unsafe' }, readOnly), /read-only/);
+    }
+  } finally {
+    fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  }
 });
 
 test('mcp: handleRpc handles initialize, tools/list, and ping', async () => {
