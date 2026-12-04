@@ -9,6 +9,10 @@ const {
   probe,
   ZellijStreamObserver
 } = require('../lib/zellij-capabilities');
+const {
+  ZellijObservationManager,
+  renderViewportForInstruction
+} = require('../lib/zellij-observation-manager');
 
 test('zellij capabilities probe is field-specific and session-targeted', () => {
   const calls = [];
@@ -66,5 +70,176 @@ test('stream observer emits observations and advances epoch after reconnect', as
   assert.equal(observations[0].epoch, 1);
   assert.equal(observations[1].epoch, 2);
   observer.stop();
+});
+
+test(
+  'observation manager rejects stale and foreign post-paste frames',
+  async () => {
+  let now = 0;
+  const observers = [];
+  const manager = new ZellijObservationManager({
+    now: () => now,
+    createObserver: paneId => {
+      const observer = new EventEmitter();
+      observer.start = () => {};
+      observer.stop = () => {};
+      observer.paneId = paneId;
+      observers.push(observer);
+      return observer;
+    }
+  });
+
+  const baselinePromise = manager.establish(4, 'binding-a');
+  now = 1;
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_4', is_initial: true, viewport: ['old'] }
+  });
+  const baseline = await baselinePromise;
+  now = 10;
+  const freshPromise = manager.waitForFresh(4, baseline, 5);
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_9', viewport: ['foreign'] }
+  });
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_4', viewport: ['matching'] }
+  });
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_4', viewport: [] }
+  });
+  now = 20;
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_4', viewport: ['conflicting'] }
+  });
+  const fresh = await freshPromise;
+  assert.equal(fresh.sequence, 3);
+  assert.equal(fresh.text, 'conflicting');
+  manager.close();
+});
+
+test(
+  'observation manager survives reconnect and invalidates replaced bindings',
+  async () => {
+  let now = 0;
+  const observers = [];
+  const stopped = [];
+  const manager = new ZellijObservationManager({
+    now: () => now,
+    createObserver: paneId => {
+      const observer = new EventEmitter();
+      observer.start = () => {};
+      observer.stop = () => stopped.push(paneId);
+      observers.push(observer);
+      return observer;
+    }
+  });
+
+  const baselinePromise = manager.establish(7, 'binding-a');
+  now = 1;
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_7', is_initial: true, viewport: ['ready'] }
+  });
+  const baseline = await baselinePromise;
+  const stalePromise = manager.waitForFresh(7, baseline, 2);
+  observers[0].emit('close', { epoch: 1 });
+  await assert.rejects(stalePromise, /disconnected/);
+  const reconnectBaselinePromise = manager.establish(7, 'binding-a');
+  now = 3;
+  observers[0].emit('observation', {
+    epoch: 2,
+    value: { pane_id: 'terminal_7', is_initial: true, viewport: ['ready'] }
+  });
+  const reconnectBaseline = await reconnectBaselinePromise;
+  const freshPromise = manager.waitForFresh(7, reconnectBaseline, 3);
+  now = 4;
+  observers[0].emit('observation', {
+    epoch: 2,
+    value: { pane_id: 'terminal_7', viewport: ['ready', 'changed'] }
+  });
+  const fresh = await freshPromise;
+  assert.equal(fresh.epoch, 2);
+  assert.equal(fresh.text, 'ready\nchanged');
+
+  manager.invalidate(7, 'replacement');
+  assert.deepEqual(stopped, [7]);
+  manager.close();
+});
+
+test(
+  'observation manager resolves concurrent waiters without retaining them',
+  async () => {
+  const observers = [];
+  const manager = new ZellijObservationManager({
+    createObserver: paneId => {
+      const observer = new EventEmitter();
+      observer.start = () => {};
+      observer.stop = () => {};
+      observers.push(observer);
+      return observer;
+    }
+  });
+  const baselinePromise = manager.establish(2, 'binding-a');
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_2', is_initial: true, viewport: ['a'] }
+  });
+  const baseline = await baselinePromise;
+  const first = manager.waitForFresh(2, baseline, 0);
+  const second = manager.waitForFresh(2, baseline, 0);
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_2', viewport: ['b'] }
+  });
+  assert.equal((await first).text, 'b');
+  assert.equal((await second).text, 'b');
+  manager.close();
+});
+
+test('viewport folding uses only measured physical wrap boundaries', () => {
+  assert.deepEqual(
+    renderViewportForInstruction(
+      ['› summariz', 'ethem', 'GPT-5 medium · /tmp · footer'],
+      9,
+      'summarizethem'
+    ),
+    { text: '› summarizethem\nGPT-5 medium · /tmp · footer', ambiguous: false }
+  );
+  assert.deepEqual(
+    renderViewportForInstruction(
+      ['› summarize', 'them', 'GPT-5 medium · /tmp · footer'],
+      8,
+      'summarize them'
+    ),
+    { text: '› summarize them\nGPT-5 medium · /tmp · footer', ambiguous: false }
+  );
+  assert.deepEqual(
+    renderViewportForInstruction(
+      ['› 漢字漢', '字語', 'GPT-5 medium · /tmp · footer'],
+      8,
+      '漢字漢字語'
+    ),
+    { text: '› 漢字漢字語\nGPT-5 medium · /tmp · footer', ambiguous: false }
+  );
+  assert.deepEqual(
+    renderViewportForInstruction(
+      ['› prompt', 'GPT-5 medium · /tmp · footer'],
+      7,
+      'prompt'
+    ),
+    { text: '› prompt\nGPT-5 medium · /tmp · footer', ambiguous: false }
+  );
+  assert.equal(
+    renderViewportForInstruction(
+      ['› summarize', 'them', 'GPT-5 medium · /tmp · footer'],
+      null,
+      'summarize them'
+    ).ambiguous,
+    true
+  );
 });
 

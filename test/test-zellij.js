@@ -12,7 +12,7 @@ const TEST_STORAGE = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-stora
 process.env.EASY_MCP_AGENT_STORAGE_DIR = TEST_STORAGE;
 test.after(() => fs.rmSync(TEST_STORAGE, { recursive: true, force: true }));
 
-const { createZellijController, normalizePane, parsePanes, stripAnsi, statusResult, permitsUnknownReadiness } = require('../lib/zellij');
+const { createZellijController, normalizePane, paneCommand, parsePanes, stripAnsi, statusResult, permitsUnknownReadiness } = require('../lib/zellij');
 const { createTools, toolList, callTool } = require('../lib/tools');
 const { handleRpc } = require('../lib/mcp');
 const { ROOT: TASK_ROOT, getTask } = require('../lib/agent-tasks');
@@ -66,6 +66,27 @@ test('zellij: parses terminal panes and disambiguates duplicate tab names', () =
   assert.strictEqual(panes[0].tabName, 'Work');
   assert.strictEqual(panes[1].tabName, 'Work');
   assert.strictEqual(stripAnsi('\u001b[31mred\u001b[0m'), 'red');
+});
+
+test('zellij: installed metadata uses terminal_command for worker discovery', () => {
+  const raw = {
+    id: 8,
+    tab_id: 3,
+    tab_name: 'Worker',
+    title: 'node worker.js',
+    terminal_command: '/usr/bin/node /tmp/plan14-codex-worker.js /tmp/receipt.json',
+    pane_cwd: '/tmp',
+    pane_content_columns: 80,
+    is_plugin: false,
+    exited: false,
+    is_suppressed: false,
+    is_selectable: true
+  };
+  assert.match(paneCommand(raw), /plan14-codex-worker/);
+  const pane = normalizePane(raw);
+  assert.equal(pane.command, raw.terminal_command);
+  assert.equal(pane.contentColumns, 80);
+  assert.equal(pane.agentId, 'tab:3/pane:8');
 });
 
 test('zellij: pane-scoped environment binding separates duplicate command and cwd workers', async () => {
@@ -619,7 +640,7 @@ test('zellij: status classifier separates prompt, work, compaction, and uncertai
   const codexWorkingWithPrompt = statusResult(pane, '• Working (2m 25s • esc to interrupt)\n› Ask Codex to do anything', null, 1100);
   assert.strictEqual(codexWorkingWithPrompt.status, 'working');
   assert.strictEqual(codexWorkingWithPrompt.input_readiness, 'ready');
-  assert.deepStrictEqual(codexWorkingWithPrompt.submission_modes, ['auto', 'steer']);
+  assert.deepStrictEqual(codexWorkingWithPrompt.submission_modes, ['steer']);
   assert.ok(codexWorkingWithPrompt.signals.includes('active_work_footer'));
 
   const work = statusResult(pane, 'Working...\nEsc to interrupt', {
@@ -1225,7 +1246,7 @@ test('zellij: fresh delivery recapture rejects a flattened footer when work star
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
-test('zellij: Codex working editor accepts non-interrupting auto steering', async () => {
+test('zellij: Codex working editor requires explicit steering mode', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-codex-steer-test-'));
   let screen = '• Working (2m 25s • esc to interrupt)\n› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
   const controller = createZellijController({
@@ -1239,8 +1260,17 @@ test('zellij: Codex working editor accepts non-interrupting auto steering', asyn
     }
   });
   try {
-    const sent = await controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'guide the current work');
-    assert.strictEqual(sent.submission_mode, 'auto');
+    await assert.rejects(
+      () => controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'guide the current work'),
+      /submission_mode=auto/
+    );
+    const sent = await controller.sendMessage(
+      'tab:1/pane:1',
+      ['tab:1/pane:1'],
+      'guide the current work',
+      { submission_mode: 'steer' }
+    );
+    assert.strictEqual(sent.submission_mode, 'steer');
     assert.strictEqual(sent.submission_semantics, 'steer');
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });

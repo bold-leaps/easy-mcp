@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { statusResult, composerMatchesInstruction } = require('../lib/agent-observation');
 
 const pane = (command, title = command, tabName = command) => ({ id: 0, tabId: 0, command, title, tabName, exited: false, held: false });
@@ -93,6 +95,31 @@ test('real normalized shell metadata can recover Codex only from a complete curr
   assert.equal(historical.input_readiness, 'unknown');
 });
 
+test('Codex current quota warning grammar is bounded and not historical prose', () => {
+  const shellPane = pane('bash', 'Open instruction file · easy-mcp', 'Liv');
+  const capture = fs.readFileSync(
+    path.join(__dirname, 'fixtures', 'codex-warning-completion-footer.txt'),
+    'utf8'
+  ).trimEnd();
+  const result = statusResult(shellPane, capture, null, 1000);
+  assert.equal(result.detector, 'codex');
+  assert.equal(result.status, 'waiting_for_input');
+  assert.equal(result.composer_state, 'empty');
+  assert.equal(result.input_readiness, 'ready');
+  assert.equal(result.background_working, false);
+
+  for (const invalid of [
+    `old completion report\n${capture}`,
+    `${capture}\nextra suffix`,
+    capture.replace('Ask Codex to do anything', 'Ask Codex to do anything menu'),
+    capture.replace('Ask Codex to do anything', 'review this draft'),
+    capture.replace('f2 to view', 'f2 to view · 4 background terminals running'),
+    capture.replace('Ask Codex to do anything', 'Ask Codex to do anything › second')
+  ]) {
+    assert.notEqual(statusResult(shellPane, invalid, null, 1000).input_readiness, 'ready');
+  }
+});
+
 test('verified process identity wins over shell command and display title', () => {
   const result = statusResult({ ...pane('bash', 'Read agent instructions | easy-mcp', 'Liv'), processIdentity: { family: 'codex' } }, '› Ask Codex to do anything', null, 1000);
   assert.equal(result.detector, 'codex');
@@ -127,6 +154,35 @@ test('Antigravity empty composer, draft, work, and permission menu remain distin
   assert.equal(menu.interactive_menu_state, 'permission');
   assert.equal(menu.input_readiness, 'interactive_prompt');
   assert.equal(menu.accepts_input, false);
+});
+
+test('active work never advertises automatic start readiness', () => {
+  const codex = statusResult(
+    pane('codex'),
+    '• Working (2m • esc to interrupt)\n› Ask Codex to do anything',
+    null,
+    1000
+  );
+  assert.equal(codex.input_readiness, 'ready');
+  assert.deepEqual(codex.submission_modes, ['steer']);
+
+  const antigravity = statusResult(
+    pane('agy'),
+    [
+      'Antigravity CLI 1.5.21',
+      '────────────────────────────────',
+      '>',
+      '────────────────────────────────',
+      '? for shortcuts    accept-edits · Gemini 4 Hydrogen · low',
+      'Working…',
+      'Esc to interrupt'
+    ].join('\n'),
+    null,
+    1000
+  );
+  assert.equal(antigravity.status, 'working');
+  assert.equal(antigravity.input_readiness, 'unknown');
+  assert.deepEqual(antigravity.submission_modes, []);
 });
 
 // Captured current Antigravity interface: the bare ">" is the prompt,
@@ -274,6 +330,19 @@ test('Codex merged completion row is a current draft only under its bounded gram
   assert.equal(observed.composer_state, 'draft');
   assert.equal(observed.input_readiness, 'draft_present');
   assert.equal(composerMatchesInstruction(merged, instruction, 'codex'), true);
+  const split = instruction.lastIndexOf(' summarize');
+  const wrapped = [
+    'Worked for 9m 38s • 16:36',
+    '',
+    `› ${instruction.slice(0, split + 10)}`,
+    `  ${instruction.slice(split + 10)}`,
+    '',
+    'GPT-5.6-Luna medium · ~/repos/ai/easy-mcp · Read agent instructions',
+    'Goal achieved (3m) · ⚠ 1 warning · f2 to view'
+  ].join('\n');
+  const collapsed = merged.replace('summarize them', 'summarizethem');
+  assert.equal(composerMatchesInstruction(wrapped, instruction, 'codex'), true);
+  assert.equal(composerMatchesInstruction(collapsed, instruction, 'codex'), false);
   assert.equal(composerMatchesInstruction(merged.replace('/fixture.txt', '/changed.txt'), instruction, 'codex'), false);
   assert.equal(composerMatchesInstruction(merged.replace("user's", "user's  "), instruction, 'codex'), false);
   assert.notEqual(statusResult(shell, `assistant said: ${merged}`, null, 1000).input_readiness, 'draft_present');
