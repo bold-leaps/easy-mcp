@@ -40,7 +40,7 @@ const { sendJson, readBody } = require('./lib/http-helpers');
 const { getStats } = require('./lib/stats');
 const { write: logEvent } = require('./lib/logger');
 const { jobs, killJob } = require('./lib/jobs');
-const { createTools, callTool, toolList } = require('./lib/tools');
+const { createTools, callTool, toolList, toolFailureHint } = require('./lib/tools');
 const { createZellijController } = require('./lib/zellij');
 const { normalizePolicy, POLICIES } = require('./lib/codex-model-prompt');
 const { pickFolderNative } = require('./lib/picker');
@@ -1027,7 +1027,9 @@ const server = http.createServer(async (req, res) => {
       try {
         return sendJson(res, 200, { success: true, result: await callTool(TOOLS, name, toolArgs, state, principal?.role || 'supervisor', principal) });
       } catch (err) {
-        return sendJson(res, 400, { success: false, error: err.message });
+        const hint = toolFailureHint(err, TOOLS, name, state, principal?.role || 'supervisor');
+        return sendJson(res, 400, { success: false, error: err.message,
+          ...(hint ? { reporting_hint: hint } : {}) });
       }
     }
 
