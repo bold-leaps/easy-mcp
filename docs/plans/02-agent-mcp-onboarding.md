@@ -51,7 +51,7 @@ Add role-aware auth/pairing module, adapter registry, agent registry, event jour
 ### Bounded wire-authority acceptance
 
 - [x] P02-SSE-1: preserve the authenticated role and exact stream ownership on both legacy SSE endpoint forms; reauthenticate on every POST, reject revoked/stale credentials, cross-stream injection and endpoint-token use on unrelated routes. Preserve direct streamable HTTP and legitimate supervisor compatibility. Test disposable actual HTTP and registered agent/observer credentials. On base 9a63c07, the disposable regression reproduced a role escalation (agent endpoint was classified as supervisor, exit 1); fixed role/path/session binding and reauthentication, then focused 19/19 and expanded 29/29 passed (exit 0). No live credential or pane used. Independent review/main integration remain P02-SSE-2.
-- [ ] P02-SSE-2: independent review and main integration, including P15-D2 role/capability compatibility.
+- [x] P02-SSE-2: independent review and main integration, including P15-D2 role/capability compatibility. Reviewed and integrated on main as `b69c40c`; `node --test test/test-sse-role-authority.js test/test-server.js` passed 14/14, exit 0. The catalog remains at revision `2026-12-04.5`; no live credentials or panes were used.
 
 Acceptance: enabling a tab can guide approved configuration and register a supported client without granting supervisor privileges; an agent can explicitly report its own progress and final displayed summary; the server persists it and the supervisor can retrieve it once.
 
