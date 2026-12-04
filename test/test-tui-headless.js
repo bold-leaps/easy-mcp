@@ -7,7 +7,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { PassThrough } = require('node:stream');
-const { Terminal } = require('@xterm/headless');
+let Terminal = null;
+try {
+  ({ Terminal } = require('@xterm/headless'));
+} catch (err) {
+  if (err?.code !== 'MODULE_NOT_FOUND') throw err;
+}
 
 const { startTui } = require('../lib/tui');
 
@@ -53,7 +58,7 @@ function getFreePort() {
   });
 }
 
-test('tui headless: full interactive testing of all behaviors with @xterm/headless', async () => {
+test('tui headless: full interactive testing of all behaviors with @xterm/headless', { skip: !Terminal ? '@xterm/headless not installed' : false }, async () => {
   const TEST_PORT = await getFreePort();
   const TEST_TOKEN = 'testheadlesstoken1234567890abcdef';
   const TEST_ADMIN_SECRET = 'testheadlesssecret1234567890abcdef';
