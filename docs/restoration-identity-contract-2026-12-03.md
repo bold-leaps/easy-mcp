@@ -206,28 +206,33 @@ Measured counts, not aspirational ones.
   remaining failure is still that stale catalog assertion inherited from the
   branch base. The branch was not rebased, because the reviewed commit
   `1552453` is preserved exactly.
-- Merged with current `main` `b0eb44a` in a scratch worktree (merge commit
-  `b4797d3`, clean apart from an auto-merge in `lib/zellij.js`): 436 tests,
-  431 pass, 1 fail, 4 skipped in 106 s at `--test-concurrency=2`. The catalog
-  assertion passes there. The one failure in that state is
+- Merged with current `main` in scratch worktrees. Merging `main` `0a8b945` with
+  this branch tip produced merge commit `4de49fa` (clean apart from an
+  auto-merge in `lib/zellij.js`) and gave 437 tests, 432 pass, 1 fail, 4
+  skipped in 91 s at `--test-concurrency=2`. The catalog assertion passes in the
+  merged state. The single failure is not restoration code:
   `test/test-server.js` → "tools: basic read, list, and mcp toolList work":
   `Error: Path escapes project folder: <primary>/.git/worktrees/<name>`, raised
   by the repository-review boundary for a linked worktree whose git directory
-  sits outside its own project root. It reproduces on plain `b0eb44a` with none
-  of these changes present, so it is a worktree/CI parity item, not a defect in
-  restoration code.
+  sits outside its own project root. It reproduces on plain `main` with none of
+  these changes present, so it is a worktree/CI parity item.
+  A second merged tree, `b4797d3` over `main` `b0eb44a`, gave the same result
+  shape: 436 tests, 431 pass, 1 fail, 4 skipped in 106 s. Doc-only amendments
+  after those runs left the code byte-identical, so the measurements above are
+  the measurements for this branch's code.
 - `EASY_MCP_RUN_ZELLIJ_ACCEPTANCE=1 node --test test/test-restoration-zellij-restart.js`:
   2 tests, 2 pass, 0 fail, in about 39 seconds, with no leftover disposable
   session or temporary root.
 - `node --test test/test-restoration-inventory-integrity.js`: 11 tests, 0 fail.
 - `node --test test/test-restoration-cross-layer-http.js`: 3 tests, 0 fail.
-- An isolated `node --test test/test-tui.js` run passes 17/17 both on this
-  branch and at `caf73f2`. Under heavy concurrent load on this host (load
-  average 7-13, four cores) full-suite runs at `--test-concurrency=4`
-  intermittently fail a timing-sensitive frame assertion in that file and once
-  left the file pending until the suite timeout. The same merged tree is green
-  at `--test-concurrency=2`. Treat it as load-sensitive timing in that file,
-  worth its own hardening item, not a restoration regression.
+- `test/test-tui.js` passes 17/17 in isolation both on this branch, at
+  `caf73f2`, in a merged tree over current `main`, and on plain `main`. Under
+  heavy concurrent load on this host (load average 8-14 on four cores) full
+  suite runs at `--test-concurrency=4` intermittently fail a timing-sensitive
+  frame assertion in that file and twice left the file pending until the suite
+  timeout. The same merged trees are green at `--test-concurrency=2`. That is
+  load-sensitive timing in that file, worth its own hardening item, not a
+  restoration regression.
 
 ## Cross-owner coordination
 
@@ -246,6 +251,65 @@ Measured counts, not aspirational ones.
   merge time; keep both.
 - Liv: browser monitoring/subscription remains entirely in the browser feed.
   No field here implies a subscription and no subscription implies a grant.
+
+## R16-A2 exact-process proof (2026-12-04, main `6c58170`)
+
+`test/test-restoration-exact-process-restart.js` proves the grant/revocation/
+restart chain against the kernel's own record of a real disposable process
+(`/proc/<pid>/stat` field 22 read independently by the test), not against what
+the server echoed back:
+
+- the minted durable grant names the exact pid and start-time ticks of the live
+  fixture, plus `continuity.process_lifetime`, session id and a stable pane
+  identity; two panes hold distinct stable pane identities;
+- a real server restart re-authorizes exactly one agent: `enabledAgents`,
+  `authorized_agent_ids` and `remembered_authorized_agent_ids` are all exactly
+  that agent, `session_authorized_agent_ids` is empty for the fresh process,
+  `present_agent_ids` still lists both panes and `present_unsupported_agent_ids`
+  names the unprovable one, and the durable record is byte-identical after the
+  restart;
+- killing the granted process and closing its pane ends authority within a tick
+  (`missing` / `agent_not_present`) while the durable grant row survives
+  untouched; a different process reusing the same pane is refused
+  (`identity_changed`) and the durable grant still names the original pid;
+- an external durable revocation is honoured by the running server and across a
+  restart (`skipped: remembered_enablement_revoked`, empty authorized/restored
+  sets, the remembered row still visible with `requires_rebind`); an explicit
+  scope- and revision-guarded rebind then mints a grant naming the replacement
+  process, and that new exact process survives a further restart.
+
+Verification run against current `main` plus this increment:
+
+- full suite at `--test-concurrency=2`: 442 tests, 437 pass, 1 fail, 4 opt-in
+  skips in 114 s. The single failure is the linked-worktree item below.
+- installed Zellij restart acceptance: 2 pass, 0 fail in ~41 s, re-verified at
+  load average 14 with no leftover session or temporary root.
+- Agy's committed operator controls (`campaign-agy` at `c4815ca`, clean merge
+  with `main`): 3/3 pass against this contract, including a test that renders
+  the restoration/onboarding contract without equating monitored with
+  authorized. His worktree still carries uncommitted `lib/tui.js` and
+  `test/test-tui-operator-acceptance.js`, so R16-A1 is not final and this is a
+  review of the committed state only. Fields this contract now publishes that
+  his rendering does not yet use: `present_agent_ids`,
+  `present_unsupported_agent_ids`, `session_authorized_agent_ids`,
+  `remembered_authorized_agent_ids`, `recorded_at`, `generated_at`.
+
+### Linked-worktree parity (two classes, neither restart-related)
+
+Investigated only far enough to decide relevance to restart verification; no
+code changed here, and both belong to other owners.
+
+1. `test/test-server.js` → "tools: basic read, list, and mcp toolList work"
+   fails in any linked worktree with `Error: Path escapes project folder:
+   <primary>/.git/worktrees/<name>` from the review-repository boundary, which
+   rejects a git directory outside the project root. It reproduces on plain
+   `main`. Restoration, onboarding, transport and restart suites pass in the
+   same linked worktree, so restart acceptance is unaffected.
+2. `test/test-tui-operator-acceptance.js` (Agy) fails as a whole file with
+   `Cannot find module '@xterm/headless'` in a checkout that has no installed
+   `node_modules`. The dependency is declared (`devDependencies`), so this is
+   an install-per-checkout parity issue rather than a missing declaration; it
+   will hit any integrated regression run that starts from a bare worktree.
 
 ## Still excluded
 
