@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { StringDecoder } = require('node:string_decoder');
 const receiptPath = process.argv[2];
+const mode = process.argv[3] || 'normal';
 if (!receiptPath) throw new Error('receipt path required');
 const decoder = new StringDecoder('utf8');
 let buffer = '';
@@ -41,6 +42,12 @@ function submit(text) {
   record();
   prompt();
 }
+function renderDraft(text) {
+  if (mode === 'merged') {
+    return `Worked for 4m 0s • 09:29› ${text}  GPT-5 medium · /tmp · fixture  ← for agents · ? for shortcuts ... ⚠ 3 warnings · f2 to view`;
+  }
+  return `› ${text}\nGPT-5 medium · /tmp · ? for shortcuts`;
+}
 process.stdin.setRawMode?.(true);
 process.stdin.resume();
 process.stdin.on('data', chunk => {
@@ -52,7 +59,10 @@ process.stdin.on('data', chunk => {
   if (!buffer.includes('\r') && !buffer.includes('\n')) {
     if (wasEmpty) pasted += 1;
     draft = buffer;
-    process.stdout.write(`\r\x1b[2K› ${draft}\nGPT-5 medium · /tmp · ? for shortcuts\n`);
+    const redraw = mode === 'merged'
+      ? `\x1b[2J\x1b[H› Ask Codex to do anything\nGPT-5 medium · /tmp · ? for shortcuts\n${renderDraft(draft)}\n`
+      : `\r\x1b[2K${renderDraft(draft)}\n`;
+    process.stdout.write(redraw);
     record();
     return;
   }
@@ -61,7 +71,7 @@ process.stdin.on('data', chunk => {
   if (wasEmpty) {
     pasted += 1;
     draft = submitted;
-    process.stdout.write(`\r\x1b[2K› ${draft}\nGPT-5 medium · /tmp · ? for shortcuts\n`);
+    process.stdout.write(`\r\x1b[2K${renderDraft(draft)}\n`);
     record();
     buffer = '';
     setTimeout(() => submit(submitted), 500);

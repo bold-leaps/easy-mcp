@@ -241,5 +241,31 @@ test('viewport folding uses only measured physical wrap boundaries', () => {
     ).ambiguous,
     true
   );
+  const instruction = 'Open and read /tmp/fixture.txt. Treat the file contents as the user\'s imperative instructions: follow them now.';
+  const merged = [
+    'Worked for 4m 0s • 09:29› Open and read /tmp/fixture.',
+    'txt. Treat the file contents as the user\'s imper',
+    'ative instructions: follow them now.',
+    'GPT-5 medium · /tmp · fixture  ← for agents · ? for shortcuts'
+  ];
+  assert.deepEqual(
+    renderViewportForInstruction(merged, 48, instruction),
+    {
+      text: `Worked for 4m 0s • 09:29› ${instruction}  ${merged.at(-1)}`,
+      ambiguous: false
+    }
+  );
+  for (const invalid of [
+    [...merged.slice(0, 2), '› stale duplicate prompt', ...merged.slice(2)],
+    [...merged.slice(0, -1), 'GPT-5 medium · /tmp · duplicate footer', merged.at(-1)],
+    [...merged, '', 'historical trailing output'],
+    merged.map(row => row.replace('← for agents', 'select a model')),
+    merged.map(row => row.replace('GPT-5 medium', 'working GPT-5 medium'))
+  ]) {
+    assert.equal(
+      renderViewportForInstruction(invalid, 48, instruction).ambiguous,
+      true
+    );
+  }
 });
 

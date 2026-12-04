@@ -350,6 +350,19 @@ test('Codex merged completion row is a current draft only under its bounded gram
   assert.notEqual(statusResult(shell, merged.replace('› ', '› first › second '), null, 1000).input_readiness, 'draft_present');
 });
 
+test('Liv merged completion footer remains idle and prompt-ready', () => {
+  const liv = pane('codex', 'Codex', 'Liv');
+  const completion = 'Worked for 23m 19s • 06:48› Ask Codex to do anything  ' +
+    'GPT-5.6-Luna medium · ~/repos/ai/bos · Inventory Actions artifacts  ' +
+    '← for agents · ? for shortcuts ... ⚠ 3 warnings · f2 to view';
+  const observed = statusResult(liv, completion, null, 1000);
+  assert.equal(observed.status, 'waiting_for_input');
+  assert.equal(observed.input_readiness, 'ready');
+  assert.deepEqual(observed.submission_modes, ['auto']);
+  assert.equal(observed.draft_present, false);
+  assert.equal(observed.codex_composer_reason, null);
+});
+
 test('missing current anchors remain explicit uncertainty', () => {
   const result = statusResult(pane('pig', 'pig', 'Jin'), 'ordinary redraw\nquota 99%\nold report: working', null, 1000);
   assert.equal(result.status, 'unknown');

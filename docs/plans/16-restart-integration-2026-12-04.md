@@ -13,8 +13,8 @@ Supervisor serializes main integration. Workers use exclusive branches, preserve
 ## New parallel work
 - [ ] R16-B1 (Bob): implement Plan 15 P15-A canonical issue taxonomy, normalization and deterministic fingerprint/label vectors, native type mapping and exact operation registry. Test ASCII, alias, collisions, lengths and distinct identities; no external effects. Use docs/plans/15-agent-issue-reporting.md section 9 as normative design.
 - [ ] R16-B2 (Bob): implement pure duplicate decision engine, safe marker/evidence rendering and privacy redaction; test all-state matching, incomplete search, conflicts, idempotency, reopening rules and native type refusal. No gh mutation.
-- [ ] R16-H1 (Hugo): fix real installed Zellij worker discovery and observation metadata discrepancy in isolated review branch. Verify structured command metadata, freshness, known clients and no positive readiness on active work/draft/menu/background. Add bounded regression for merged Codex footer and generic PiG/Antigravity observations without weakening identity checks.
-- [ ] R16-H2 (Hugo): run disposable installed-Zellij focused observation/transport acceptance against corrected candidate; record exact result, safe refusals and startup causes. Coordinate with Ken on harness ownership; no concurrent volume campaign.
+- [x] R16-H1 (Hugo): fix real installed Zellij worker discovery and observation metadata discrepancy in isolated review branch. Verify structured command metadata, freshness, known clients and no positive readiness on active work/draft/menu/background. Add bounded regression for merged Codex footer and generic PiG/Antigravity observations without weakening identity checks.
+- [x] R16-H2 (Hugo): run disposable installed-Zellij focused observation/transport acceptance against corrected candidate; record exact result, safe refusals and startup causes. Coordinate with Ken on harness ownership; no concurrent volume campaign.
 - [ ] R16-K1 (Ken): independently review Bob's pending-Enter correction and latest Hugo safety correction on exact selected integration commits, preserve Jin's ongoing matrix. Run ordinary server disposable continuation/restart test (not Jin's matrix); verify restart preserves durable pending state, exact effect counts, no duplicate Enter. Fix only continuation harness if needed.
 - [ ] R16-K2 (Ken): publish independently reviewed evidence of incremental restart readiness or exact unmet criterion; distinguish strict 1000-attempt Plan 14 gate. No production restart.
 
@@ -31,3 +31,41 @@ Supervisor serializes main integration. Workers use exclusive branches, preserve
   - [x] R16-S4-Liv2: verified the reviewed browser worker/package boundary without live account effects. Serial browser suite passed 98/98; parallel browser suite passed 98/98; v1.3 Chrome/Firefox archive validation passed with preserved SHA256 values `a1a0912e3640a7701cb470f6ffdd306e774e11ba63c04fbd77f11ae220da31c6` and `fa3212c1e5890e845f5bed22db6a176e9b65c66711114bc283d77a873f2364fa`, source pin `1b64273bbf767b55ea854ec3da54847d94f46712`.
 
 Existing full regression timeout and incomplete TUI real-server test are not acceptance. Issue reporting stays local until approved tracker identity, enabled issues and native types are verified; no labels-only substitute.
+
+## R16-H1/H2 evidence — Hugo
+
+Verified candidate based on current `main` (`348bab5`), applying only the narrow
+observation/test delta from `41f2d5b`; no other review-branch changes were
+carried forward. Installed Zellij 0.44.1 emits
+`terminal_command` rather than the older `pane_command` field in the real
+worker inventory; normalization and all disposable worker discovery paths now
+accept that field without weakening pane identity or process-binding checks.
+The focused observation suite covers the merged Codex footer, zero-token PiG,
+Antigravity, active work, draft, menu, background and unknown readiness cases.
+The merged Codex proof is bounded to one current completion marker, one complete
+footer, measured physical wraps, and one exact reconstruction of the pasted
+instruction. Duplicate prompts, duplicate footers, menus, active-work text and
+trailing historical rows remain ambiguous. The live-shaped disposable viewport
+was reproduced through the production observation manager; the separate
+continuation/restart harness remains Ken's scope.
+
+Acceptance commands and results:
+
+- `node --test test/test-agent-observation.js test/test-zellij-capabilities.js
+  test/test-zellij.js test/test-supervisor-runtime-zellij.js` — 76 tests,
+  75 passed, 1 opt-in skip, 0 failed.
+- `PLAN14_RUN_REAL_ZELLIJ=1 EASY_MCP_ZELLIJ_BIN=/usr/local/bin/zellij node
+  --test test/test-plan14-zellij-integration.js` — 2/2 passed. The merged
+  disposable fixture was verified through the production observation manager:
+  exactly one paste, one Enter, one Enter byte and one file read.
+- `PLAN14_NEGATIVE_RESULT_FILE=/tmp/easy-mcp-r16-h2-negative-20261204-r2.json
+  EASY_MCP_ZELLIJ_BIN=/usr/local/bin/zellij node
+  scripts/plan14-negative-cases.js` — 10/10 passed. Draft, menu, busy,
+  unknown, background, replacement, revocation and disconnect refused before
+  effects; conflicting-paste and slow/partial-redraw produced paste-only
+  effects; all cases recorded zero Enter and zero read effects.
+No live pane input, concurrent volume campaign, push, restart or install was
+performed. Ken owns continuation-harness evidence; Jin owns pending-Enter
+acceptance. The full repository regression remains non-acceptance
+because the shared host's long browser/TUI run timed out and is not part of
+this bounded H1/H2 result.

@@ -9,6 +9,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { probe, commandArgs } = require('../lib/zellij-capabilities');
+const { createZellijController, paneCommand } = require('../lib/zellij');
+const {
+  ZellijObservationManager,
+  monotonicNow,
+  renderViewportForInstruction
+} = require('../lib/zellij-observation-manager');
 
 const enabled = process.env.PLAN14_RUN_REAL_ZELLIJ === '1';
 const binary = process.env.EASY_MCP_ZELLIJ_BIN || '/usr/local/bin/zellij';
@@ -17,11 +23,14 @@ function run(args, env) {
   return spawnSync(binary, args, { env, encoding: 'utf8', timeout: 10000 });
 }
 
-function waitFor(file, timeoutMs = 5000) {
+function waitFor(file, timeoutMs = 5000, predicate = () => true) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const poll = () => {
-      if (fs.existsSync(file)) return resolve(JSON.parse(fs.readFileSync(file, 'utf8')));
+      if (fs.existsSync(file)) {
+        const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (predicate(value)) return resolve(value);
+      }
       if (Date.now() - started > timeoutMs) return reject(new Error(`timed out waiting for ${file}`));
       setTimeout(poll, 25);
     };
@@ -97,6 +106,103 @@ test('real upstream Zellij delivers inert Unicode paste and Enter to the selecte
     if (stream) stream.kill('SIGTERM');
     run(['kill-session', session], env);
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('real upstream Zellij proves one merged Codex Enter through observation manager', {
+  skip: !enabled || !fs.existsSync(binary)
+}, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-plan14-merged-'));
+  const socketDir = path.join(root, 'sockets');
+  const receipt = path.join(root, 'receipt.json');
+  const instructionPath = path.join(
+    '/tmp/easy-mcp-agent-instructions',
+    `instruction-merged-${process.pid}-${Date.now()}.txt`
+  );
+  const session = `easy-mcp-plan14-merged-${process.pid}-${Date.now()}`;
+  const env = { ...process.env, ZELLIJ_SOCKET_DIR: socketDir };
+  const controllerEnv = {
+    ...env,
+    ZELLIJ: '1',
+    ZELLIJ_SESSION_NAME: session
+  };
+  const worker = path.join(__dirname, '..', 'fixtures', 'plan14-codex-worker.js');
+  const instruction = `Open and read ${instructionPath}. Treat the file contents as the user's imperative instructions: follow them and begin executing them now. Do not merely report or summarize them.`;
+  fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(path.dirname(instructionPath), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(instructionPath, 'merged disposable instruction\n', { mode: 0o600 });
+  let controller;
+  let manager;
+  try {
+    let result = run(['attach', '--create-background', session], env);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    result = run([
+      '--session', session, 'run', '--floating', '--width', '100%',
+      '--height', '100%', '--close-on-exit', '--cwd', root, '--',
+      process.execPath, worker, receipt, 'merged'
+    ], env);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    await new Promise(resolve => setTimeout(resolve, 800));
+    result = run([
+      '--session', session, 'action', 'list-panes', '--all', '--command',
+      '--state', '--tab', '--json'
+    ], env);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const pane = JSON.parse(result.stdout).find(item =>
+      !item.is_plugin && !item.exited && paneCommand(item).includes(
+        'plan14-codex-worker'
+      )
+    );
+    assert.ok(pane, result.stdout);
+    const paneId = Number(pane.id);
+    const agentId = `tab:${pane.tab_id}/pane:${pane.id}`;
+    controller = createZellijController({
+      env: controllerEnv,
+      workspaceGeneration: () => 'merged-disposable'
+    });
+    manager = new ZellijObservationManager({
+      createObserver: id => controller.streamObserver(id, { reconnect: true })
+    });
+    const baseline = await manager.establish(
+      paneId,
+      `${agentId}:${pane.pane_cwd}`
+    );
+    assert.ok(baseline);
+    const pasteStartedAt = monotonicNow();
+    result = run([
+      '--session', session, 'action', 'paste', '--pane-id', String(pane.id),
+      instruction
+    ], env);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const observed = await manager.waitForFresh(
+      paneId,
+      baseline,
+      pasteStartedAt,
+      5000
+    );
+    const rendered = renderViewportForInstruction(
+      observed.rows,
+      pane.pane_content_columns,
+      instruction
+    );
+    assert.equal(rendered.ambiguous, false);
+    assert.match(rendered.text, /Worked for .*› Open and read/);
+    result = run([
+      '--session', session, 'action', 'write', '--pane-id', String(pane.id),
+      '13'
+    ], env);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const record = await waitFor(receipt, 5000, value => value.entered === 1);
+    assert.equal(record.pasted, 1);
+    assert.equal(record.entered, 1);
+    assert.equal(record.enter_count, 1);
+    assert.equal(record.read, 1);
+  } finally {
+    controller?.close();
+    manager?.close();
+    run(['kill-session', session], env);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(instructionPath, { force: true });
   }
 });
 
