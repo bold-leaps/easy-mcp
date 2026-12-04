@@ -1,0 +1,98 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createIssueReportingRuntime } = require('../lib/issue-report-runtime');
+const { readReportingPolicy } = require('../lib/issue-report-policy');
+
+const config = {
+  reportingEnabled: true,
+  reportingTracker: { host: 'github.example.test', owner: 'fixture-owner', repository: 'fixture-repo', repository_id: 'R_FixtureRepo',
+    native_type_mapping: { enhancement: { name: 'Feature', id: 'IT_Feature' } }, disclosure_policy: 'sanitized_only' },
+};
+const request = { kind: 'enhancement', component: 'terminal', operation: 'terminal.send_agent_message', problem_key: 'fixture-enhancement',
+  title: 'Improve fixture delivery', summary: 'A new capability would help.', observed: 'Existing limitation.', proposed_outcome: 'A scoped supported improvement.' };
+function fixture(overrides = {}) {
+  let policy = readReportingPolicy(config);
+  let state = { installationId: 'fixture-installation', workspace: '/fixture', workspaceActivation: 'epoch1', agentTaskReportingEnabled: true,
+    enabledAgents: ['tab:1/pane:2'], disabledTools: [], readOnly: false, disableShell: true };
+  let principal = { role: 'agent', principal_id: 'fixture-agent', agent_id: 'tab:1/pane:2', agent_instance_id: 'instance',
+    session_id: 'session', session_generation: 1, project_root: state.workspace, terminal_authority: true };
+  let proof = { service_ready: true, verified_at_ms: Date.now(), identity_verified: true, issues_enabled: true, write_verified: true,
+    host: policy.identity.host, owner: policy.identity.owner, repository: policy.identity.repository, repository_id: policy.identity.repository_id,
+    native_types: [{ name: 'Feature', id: 'IT_Feature' }] };
+  const writes = [], reads = [];
+  let duringWrite = () => {};
+  let duringRead = () => {};
+  const runtime = createIssueReportingRuntime({ getPolicy: () => policy, getState: () => state, getProof: () => proof,
+    createService: spec => ({ async report(input) { writes.push({ spec, input }); await duringWrite(); input.authorization(); return { state: 'fixture' }; } }),
+    readReceipt: async input => { reads.push(input); await duringRead(); return { state: 'uncertain', operation_id: input.operation_id }; }, ...overrides });
+  const context = { role: 'agent', reauthenticate: () => principal };
+  return { runtime, context, writes, reads, setPolicy: p => { policy = p; }, setState: s => { state = { ...state, ...s }; },
+    setPrincipal: p => { principal = p; }, setProof: p => { proof = { ...proof, ...p }; },
+    duringWrite: f => { duringWrite = f; }, duringRead: f => { duringRead = f; } };
+}
+
+test('default-off and incomplete proof cannot construct a write service or use a caller override', async () => {
+  const f = fixture();
+  f.setProof({ write_verified: false });
+  assert.equal(f.runtime.availability('agent').reason, 'tracker_write_unverified');
+  await assert.rejects(f.runtime.submit(request, f.context), { code: 'REPORTING_UNAVAILABLE' });
+  assert.equal(f.writes.length, 0);
+  f.setProof({ write_verified: true });
+  await assert.rejects(f.runtime.submit({ ...request, repository: 'unrelated' }, f.context), { code: 'INVALID_REPORT' });
+  assert.equal(f.writes.length, 0);
+  f.setPolicy(readReportingPolicy({}));
+  assert.equal(f.runtime.availability('agent').reason, 'reporting_disabled');
+  await assert.rejects(f.runtime.submit(request, f.context), { code: 'REPORTING_UNAVAILABLE' });
+  assert.equal(f.writes.length, 0);
+});
+
+test('scoped registered enhancement works with generic Shell disabled only with current proof', async () => {
+  const f = fixture();
+  assert.equal(f.runtime.availability('agent').available, true);
+  assert.deepEqual(await f.runtime.submit(request, f.context), { state: 'fixture' });
+  const { spec, input } = f.writes[0];
+  assert.deepEqual(spec.nativeType, { id: 'IT_Feature', name: 'Feature' });
+  assert.equal(input.identity.repository_id, 'R_FixtureRepo');
+  assert.equal(input.validated_request.proposed_outcome, request.proposed_outcome);
+  assert.match(input.scope.principal_id, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(input.scope), /fixture-agent|\/fixture/);
+  assert.equal(typeof input.authorization, 'function');
+});
+
+test('role, read-only, disabled tool, revocation and changed scope refuse fresh authorization', async () => {
+  for (const role of ['observer', 'browser_worker', undefined]) {
+    const f = fixture();
+    assert.equal(f.runtime.availability(role).available, false);
+    await assert.rejects(f.runtime.submit(request, { ...f.context, role }), { code: 'REPORTING_UNAVAILABLE' });
+  }
+  for (const change of [f => f.setState({ readOnly: true }), f => f.setState({ disabledTools: ['submit_issue_report'] }),
+    f => f.setPrincipal(null), f => f.setState({ workspaceActivation: 'epoch2' }), f => f.setProof({ write_verified: false })]) {
+    const f = fixture();
+    f.duringWrite(() => change(f));
+    await assert.rejects(f.runtime.submit(request, f.context), { code: 'AUTHORIZATION_REVOKED' });
+  }
+});
+
+test('status retains owner-scoped read authority independent of write permission and historical write epoch', async () => {
+  const f = fixture();
+  await f.runtime.submit(request, f.context);
+  const operation_id = 'report-' + 'a'.repeat(24);
+  f.setPolicy(readReportingPolicy({ ...config, reportingEnabled: false }));
+  f.setState({ readOnly: true, disabledTools: ['submit_issue_report'] });
+  assert.equal(f.runtime.availability('agent').available, false);
+  assert.equal(f.runtime.availability('agent', 'status').available, true);
+  assert.equal((await f.runtime.status({ operation_id }, f.context)).operation_id, operation_id);
+  assert.deepEqual(f.reads[0].scope, f.writes[0].input.scope);
+  assert.equal(f.reads[0].authorization, undefined);
+  f.duringRead(() => f.setPrincipal(null));
+  await assert.rejects(f.runtime.status({ operation_id }, f.context), { code: 'AUTHORIZATION_REVOKED' });
+});
+
+test('foreign or missing receipt errors are indistinguishable and status inputs cannot select scope', async () => {
+  const f = fixture({ readReceipt: async () => { throw Error('private store detail'); } });
+  const operation_id = 'report-' + 'a'.repeat(24);
+  await assert.rejects(f.runtime.status({ operation_id }, f.context), { code: 'REPORT_STATUS_UNAVAILABLE', message: 'Report receipt is unavailable to this connection' });
+  await assert.rejects(f.runtime.status({ operation_id, principal_id: 'foreign' }, f.context), { code: 'INVALID_REPORT_STATUS' });
+  assert.equal(f.runtime.availability('observer', 'status').available, false);
+});
