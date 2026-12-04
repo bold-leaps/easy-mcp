@@ -20,6 +20,14 @@ assignment tools. Observer credentials see only the bounded read-only event
 feed, with summaries/evidence redacted unless their explicit scope permits
 them. Revocation is checked on every request.
 
+Agent credentials are bound to the verified pane instance that was paired. If
+the installed transport later proves that pane's process lifetime was
+replaced, the bound credential is revoked — immediately at the next request
+and also by the periodic reconciliation pass, which marks the registration
+revoked in `agentOnboarding.registrations` so the operator surface never shows
+a live registration for a dead instance. An expired, revoked or replaced
+registration can never report to a new instance.
+
 Agent adapters use a versioned manifest contract covering family, version
 probe, transport/auth support, configuration scope, setup/reload guidance,
 registration hook, and capabilities. The built-in manifests are deliberately

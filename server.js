@@ -100,11 +100,21 @@ state.nativeTelemetryForAgent = agentId => nativeTelemetry.snapshotForAgent(agen
 // without a target until a later asynchronous refresh completes.
 if (ZELLIJ.available) ZELLIJ.listPanes(true);
 const currentWorkspace = () => workspaceId(state.projectRoot);
+// A preference reason is now explicit and stable. Records written by the
+// earlier shape stored the same information under `reason`; migrating it on
+// read keeps those preferences honestly labelled instead of silently
+// reclassifying them as unverifiable guesses.
+function rememberedPreference(entry) {
+  if (!entry || typeof entry !== 'object') return entry;
+  if (entry.pending_reason != null || typeof entry.reason !== 'string' || !entry.reason) return entry;
+  const { reason, ...rest } = entry;
+  return { ...rest, pending_reason: reason };
+}
 function workspaceRecord(workspace = currentWorkspace()) {
   const record = state.rememberedAgentWorkspaces[workspace];
   if (Array.isArray(record)) return { version: 1, policy: 'on', grants: record, pending: [], revoked: false, revision: 0 };
   if (!record || typeof record !== 'object') return { version: 2, policy: 'off', grants: [], pending: [], revoked: false, revision: 0 };
-  return { version: Number.isSafeInteger(record.version) ? record.version : 1, policy: record.policy === 'on' ? 'on' : 'off', grants: Array.isArray(record.grants) ? record.grants : [], pending: Array.isArray(record.pending) ? record.pending : [], revoked: record.revoked === true, revision: Number.isSafeInteger(record.revision) && record.revision >= 0 ? record.revision : 0 };
+  return { version: Number.isSafeInteger(record.version) ? record.version : 1, policy: record.policy === 'on' ? 'on' : 'off', grants: Array.isArray(record.grants) ? record.grants : [], pending: Array.isArray(record.pending) ? record.pending.map(rememberedPreference) : [], revoked: record.revoked === true, revision: Number.isSafeInteger(record.revision) && record.revision >= 0 ? record.revision : 0 };
 }
 function durableWorkspaceRecord(workspace = currentWorkspace()) {
   const config = loadConfig();
@@ -113,32 +123,99 @@ function durableWorkspaceRecord(workspace = currentWorkspace()) {
   state.rememberedAgentWorkspaces = records;
   return workspaceRecord(workspace);
 }
-function workspaceGenerationFor(record, workspace) {
-  const generations = Array.isArray(record?.grants) ? record.grants.map(item => item?.workspace_generation).filter(value => value != null) : [];
-  const first = generations[0];
-  return first != null && generations.every(value => value === first) ? first : stableWorkspaceGeneration(workspace);
-}
-function mixedWorkspaceGeneration(record) {
-  const generations = Array.isArray(record?.grants) ? record.grants.map(item => item?.workspace_generation).filter(value => value != null) : [];
-  return new Set(generations).size > 1;
+// The active workspace generation is always derived from this installation and
+// the resolved workspace path. A remembered record never supplies its own
+// generation: a record copied from another installation or another path is a
+// scope mismatch that requires explicit human rebind, not a surviving grant.
+function activeWorkspaceGeneration(workspace = currentWorkspace()) {
+  return stableWorkspaceGeneration(workspace);
 }
 function restorableRememberedGrant(grant, workspace) {
   return grant && grant.workspace === String(workspace) && typeof grant.workspace_generation === 'string' && grant.workspace_generation && typeof grant.session_id === 'string' && grant.session_id && typeof grant.pane_identity === 'string' && grant.pane_identity && Number.isSafeInteger(grant.process_pid) && grant.process_pid > 0 && Number.isSafeInteger(grant.process_start_time_ticks) && grant.process_start_time_ticks > 0 && grant.continuity?.process_lifetime && Number.isSafeInteger(grant.continuity.process_lifetime.pid) && Number.isSafeInteger(grant.continuity.process_lifetime.start_time_ticks);
 }
-function restoreWorkspace(record, workspace, rememberedOptIn = state.rememberedEnablementSessionOptIn === true) {
+function rememberedIdentity(record, workspace, layers = {}) {
+  // One read-only separation of the layers the operator must never confuse:
+  // what the human remembered, what a fresh observation reports as present,
+  // what is authorized right now, and what still needs an explicit rebind.
+  // Browser monitoring/subscription state belongs to the browser feed; this
+  // report never infers, mirrors or substitutes it.
+  const grants = Array.isArray(record?.grants) ? record.grants : [];
+  const preferences = Array.isArray(record?.pending) ? record.pending : [];
+  const restored = [...new Set(Array.isArray(layers.restored) ? layers.restored : [])];
+  const authorized = [...new Set(Array.isArray(layers.authorized) ? layers.authorized : restored)];
+  const sessionAuthorized = [...new Set(Array.isArray(layers.sessionAuthorized) ? layers.sessionAuthorized : [])];
+  const present = layers.present || null;
+  return {
+    workspace_id: workspace,
+    installation_id: state.installationId,
+    policy: record?.policy === 'on' ? 'on' : 'off',
+    revoked: record?.revoked === true,
+    revision: record?.revision ?? 0,
+    desired_agent_ids: [...new Set([...grants, ...preferences].map(item => item?.agent_id).filter(Boolean))],
+    remembered_grant_agent_ids: [...new Set(grants.map(item => item?.agent_id).filter(Boolean))],
+    pending_agent_ids: [...new Set(preferences.map(item => item?.agent_id).filter(Boolean))],
+    present_agent_ids: Array.isArray(present?.agent_ids) ? present.agent_ids : null,
+    present_unsupported_agent_ids: Array.isArray(present?.unsupported_agent_ids) ? present.unsupported_agent_ids : null,
+    present_observed_at: typeof present?.observed_at === 'string' ? present.observed_at : null,
+    authorized_agent_ids: authorized,
+    session_authorized_agent_ids: sessionAuthorized,
+    remembered_authorized_agent_ids: restored,
+    restored_agent_ids: restored,
+    requires_rebind_agent_ids: [...new Set([...(restoreDetails(layers.report) || []), ...(layers.report?.preferences || [])].filter(item => item?.requires_rebind).map(item => item.agent_id).filter(Boolean))]
+  };
+}
+function restoreDetails(report) {
+  return Array.isArray(report?.details) ? report.details : [];
+}
+function unknownPresent(reason) {
+  return { agent_ids: null, unsupported_agent_ids: null, observed_at: null, complete: false, reason };
+}
+function applyAuthorizationLayers(report, layers = {}) {
+  // Live authorization, session-only authorization and remembered restoration
+  // are patched onto the report so a control cannot read one layer as another.
+  if (!report) return report;
+  if (Array.isArray(layers.authorized)) report.authorized_agent_ids = [...new Set(layers.authorized)];
+  if (Array.isArray(layers.sessionAuthorized)) report.session_authorized_agent_ids = [...new Set(layers.sessionAuthorized)];
+  if (Array.isArray(layers.restored)) {
+    report.restored_agent_ids = [...new Set(layers.restored)];
+    report.remembered_authorized_agent_ids = [...new Set(layers.restored)];
+  }
+  return report;
+}
+function restoreWorkspace(record, workspace, rememberedOptIn = state.rememberedEnablementSessionOptIn === true, layers = {}) {
+  const grants = Array.isArray(record?.grants) ? record.grants : [];
+  const preferences = Array.isArray(record?.pending) ? record.pending : [];
   const eligible = rememberedOptIn === true && record?.policy === 'on' && record.revoked !== true;
-  const result = eligible && !mixedWorkspaceGeneration(record)
-    ? ZELLIJ.restoreRememberedAgents(record.grants, workspace)
-    : { enabledAgents: [], restored: 0, skipped: mixedWorkspaceGeneration(record) ? 'mixed_workspace_generation' : record?.revoked === true ? 'remembered_enablement_revoked' : record?.policy !== 'on' ? 'workspace_policy_disabled' : 'remembered_enablement_disabled', details: Array.isArray(record?.grants) ? record.grants.map(item => ({ agent_id: item?.agent_id || null, state: mixedWorkspaceGeneration(record) ? 'unsupported_identity' : record?.revoked === true ? 'revoked' : 'policy_disabled' })) : [] };
-  const pendingDetails = (record.pending || []).map(item => ({ agent_id: item?.agent_id || null, state: eligible ? 'observation_pending' : record.revoked === true ? 'revoked' : 'policy_disabled', reason: item?.reason || 'identity_not_restorable' }));
-  return { ...result, details: [...(Array.isArray(result.details) ? result.details : []), ...pendingDetails], enabledAgents: Array.isArray(result.enabledAgents) ? result.enabledAgents : [], workspace_id: workspace, installation_id: state.installationId, revision: record.revision, observed_at: new Date().toISOString() };
+  const skipped = record?.revoked === true ? 'remembered_enablement_revoked' : record?.policy !== 'on' ? 'workspace_policy_disabled' : 'remembered_enablement_disabled';
+  const result = eligible
+    ? ZELLIJ.restoreRememberedAgents(grants, workspace, preferences)
+    : {
+      enabledAgents: [], restored: 0, skipped, present: unknownPresent(skipped),
+      details: grants.map(item => ({ agent_id: item?.agent_id || null, state: record?.revoked === true ? 'revoked' : 'policy_disabled', reason: record?.revoked === true ? 'remembered_enablement_revoked' : 'remembered_enablement_disabled', source: record?.revoked === true ? 'durable_revocation' : 'remembered_grant', observed_at: item?.revoked_at || null, recorded_at: item?.revoked_at || item?.observed_at || null, requires_rebind: true })),
+      preferences: preferences.map(item => ({ agent_id: item?.agent_id || null, state: record?.revoked === true ? 'revoked' : 'policy_disabled', reason: item?.pending_reason || (record?.revoked === true ? 'remembered_enablement_revoked' : 'remembered_enablement_disabled'), source: record?.revoked === true ? 'durable_revocation' : 'remembered_preference', observed_at: item?.revoked_at || null, recorded_at: item?.revoked_at || item?.observed_at || null, requires_rebind: true }))
+    };
+  // `details` stays the single operator-facing row list (grants first, then
+  // non-authorizing preferences); `preferences` exposes the same preference
+  // rows separately so a viewer can distinguish the two layers.
+  // `observed_at` is the evidence time of the underlying observation, so it is
+  // absent when nothing was observed; `generated_at` is only when this report
+  // was built and is never evidence about an agent.
+  const present = result.present || unknownPresent(result.skipped || 'observation_unavailable');
+  return { ...result, present, details: [...restoreDetails(result), ...(Array.isArray(result.preferences) ? result.preferences : [])], preferences: Array.isArray(result.preferences) ? result.preferences : [], enabledAgents: Array.isArray(result.enabledAgents) ? result.enabledAgents : [], ...rememberedIdentity(record, workspace, { ...layers, present, restored: result.enabledAgents, report: result }), observed_at: typeof present.observed_at === 'string' ? present.observed_at : null, generated_at: new Date().toISOString() };
+}
+function invalidateReplacedRegistrations(details = []) {
+  // A verified process-lifetime replacement invalidates any onboarding
+  // credential that was bound to the previous instance of this pane.
+  const replaced = new Set(details.filter(item => item && item.state === 'changed_identity' && ['verified_process_lifetime_changed', 'identity_changed'].includes(item.reason)).map(item => item.agent_id).filter(Boolean));
+  for (const agentId of replaced) { coordination.revoke({ agentId }); nativeTelemetry.invalidateAgent(agentId); }
+  return [...replaced];
 }
 function activateProject(project) {
   for (const agentId of state.enabledAgents) coordination.revoke({ agentId });
   const previousProject = state.projectRoot;
   setProject(project);
   const record = durableWorkspaceRecord();
-  state.workspaceGeneration = workspaceGenerationFor(record, currentWorkspace());
+  state.workspaceGeneration = activeWorkspaceGeneration(currentWorkspace());
   if (previousProject !== state.projectRoot) {
     state.nativeTelemetryActivationEpoch = crypto.randomUUID();
     nativeTelemetry.invalidateProject(previousProject);
@@ -147,6 +224,7 @@ function activateProject(project) {
   state.rememberEnabledAgents = record.policy === 'on' && record.revoked !== true;
   state.rememberedEnablementSessionOptIn = state.rememberEnabledAgents;
   state.enablementRestore = restoreWorkspace(record, currentWorkspace(), state.rememberedEnablementSessionOptIn);
+  invalidateReplacedRegistrations(state.enablementRestore.details);
   state.enabledAgents = state.enablementRestore.enabledAgents;
   state.rememberedAuthorizedAgents = [...state.enabledAgents];
   state.ephemeralAuthorizedAgents = [];
@@ -156,11 +234,12 @@ function activateProject(project) {
 const initialWorkspace = currentWorkspace();
 const currentBrowserWorkerWorkspace = () => browserFeed.workspaceId(state.projectRoot);
 const initialRecord = workspaceRecord(initialWorkspace);
-state.workspaceGeneration = workspaceGenerationFor(initialRecord, initialWorkspace);
+state.workspaceGeneration = activeWorkspaceGeneration(initialWorkspace);
 state.rememberedEnablementSessionOptIn = state.rememberEnabledAgents === true;
 if (state.rememberEnabledAgents) {
   state.rememberedAgents = initialRecord.grants;
   state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace, state.rememberedEnablementSessionOptIn);
+  invalidateReplacedRegistrations(state.enablementRestore.details);
   state.enabledAgents = state.enablementRestore.enabledAgents;
   state.rememberedAuthorizedAgents = [...state.enabledAgents];
   state.ephemeralAuthorizedAgents = [];
@@ -179,27 +258,32 @@ function reconcileRememberedWorkspace() {
   state.rememberedAgents = Array.isArray(record.grants) ? record.grants : [];
   const durableOptIn = record.policy === 'on' && record.revoked !== true;
   state.rememberEnabledAgents = durableOptIn;
-  state.workspaceGeneration = workspaceGenerationFor(record, workspace);
+  state.workspaceGeneration = activeWorkspaceGeneration(workspace);
+  const ephemeral = new Set(state.ephemeralAuthorizedAgents || []);
   // A record written by another process is a preference, not permission for
   // this process to change its live authorization. Only an explicit local
   // opt-in (or startup/workspace activation) may enable remembered grants.
-  if (state.rememberedEnablementSessionOptIn !== true) {
-    state.enablementRestore = restoreWorkspace(record, workspace, false);
-    return;
-  }
-  const ephemeral = new Set(state.ephemeralAuthorizedAgents || []);
   const sessionReport = state.ephemeralAuthorizationGrants?.length && ZELLIJ.available
     ? ZELLIJ.verifySessionAuthorizations(state.ephemeralAuthorizationGrants)
-    : { complete: true, retained: [...ephemeral], details: [] };
+    : { complete: true, evidence: 'no_session_grants', observed_at: null, retained: [...ephemeral], details: [] };
+  if (state.rememberedEnablementSessionOptIn !== true) {
+    // A memory-only session keeps its human selections, but it is still worth
+    // verifying identity read-only: an onboarding credential bound to a
+    // verified-replaced instance must stop being presented as live.
+    state.sessionAuthorization = { ...sessionReport, observed_at: sessionReport.observed_at ?? null };
+    invalidateReplacedRegistrations(Array.isArray(sessionReport.details) ? sessionReport.details : []);
+    state.enablementRestore = applyAuthorizationLayers(restoreWorkspace(record, workspace, false), { authorized: [...ephemeral], sessionAuthorized: [...ephemeral], restored: [] });
+    return;
+  }
   const sessionIds = sessionReport.complete ? new Set(sessionReport.retained) : ephemeral;
-  state.sessionAuthorization = { ...sessionReport, observed_at: new Date().toISOString() };
+  state.sessionAuthorization = { ...sessionReport, observed_at: sessionReport.observed_at ?? null };
   if (!durableOptIn) {
     state.rememberedAuthorizedAgents = [];
     const authorizationRevoked = record.revoked === true;
     state.enabledAgents = authorizationRevoked ? [] : [...sessionIds];
     if (rememberedRecordExists || record.revoked === true) state.rememberedEnablementSessionOptIn = false;
-    if (authorizationRevoked) { state.ephemeralAuthorizedAgents = []; state.ephemeralAuthorizationGrants = []; state.sessionAuthorization = { complete: true, retained: [], details: (state.sessionAuthorization?.details || []).map(item => ({ ...item, state: 'revoked', reason: 'external_durable_revocation' })), observed_at: new Date().toISOString() }; }
-    state.enablementRestore = restoreWorkspace(record, workspace, false);
+    if (authorizationRevoked) { state.ephemeralAuthorizedAgents = []; state.ephemeralAuthorizationGrants = []; state.sessionAuthorization = { complete: true, evidence: 'durable_revocation', observed_at: null, retained: [], details: (state.sessionAuthorization?.details || []).map(item => ({ ...item, state: 'revoked', reason: 'external_durable_revocation', observed_at: null })) }; }
+    state.enablementRestore = applyAuthorizationLayers(restoreWorkspace(record, workspace, false), { authorized: state.enabledAgents, sessionAuthorized: [...sessionIds], restored: [] });
     return;
   }
   if (!ZELLIJ.available) {
@@ -210,31 +294,53 @@ function reconcileRememberedWorkspace() {
       enabledAgents: [],
       restored: 0,
       skipped: 'zellij_unavailable',
+      present: unknownPresent('zellij_unavailable'),
+      // Transport loss is observation uncertainty, not evidence of absence or
+      // revocation: preferences survive and nothing is re-authorized.
       details: (Array.isArray(record.grants) ? record.grants : []).map(item => ({
         agent_id: item?.agent_id || null,
         state: 'observation_pending',
-        reason: 'zellij_unavailable'
+        reason: 'zellij_unavailable',
+        source: 'remembered_grant',
+        recorded_at: item?.observed_at || item?.revoked_at || null
       })),
-      workspace_id: workspace,
-      installation_id: state.installationId,
-      revision: record.revision,
-      observed_at: new Date().toISOString()
+      preferences: (Array.isArray(record.pending) ? record.pending : []).map(item => ({
+        agent_id: item?.agent_id || null,
+        state: 'observation_pending',
+        reason: 'zellij_unavailable',
+        source: 'remembered_preference',
+        recorded_at: item?.observed_at || item?.revoked_at || null
+      })),
+      ...rememberedIdentity(record, workspace, { restored: [], authorized: [...sessionIds], sessionAuthorized: [...sessionIds], present: unknownPresent('zellij_unavailable') }),
+      // No transport, no observation: `observed_at` stays null rather than
+      // pretending something was seen now.
+      observed_at: null,
+      generated_at: new Date().toISOString()
     };
     return;
   }
   const report = restoreWorkspace(record, workspace, true);
   state.enablementRestore = report;
+  // Preference rows are never evidence about a live process; only durable
+  // grant decisions compared against the fresh inventory can change authority.
+  const grantRows = (report.details || []).filter(item => item?.source !== 'remembered_preference');
+  // A verified replacement of a granted pane invalidates the credential that
+  // was bound to the previous process, not only the live enablement set.
+  invalidateReplacedRegistrations([...(Array.isArray(sessionReport.details) ? sessionReport.details : []), ...grantRows]);
   // An incomplete inventory is observation uncertainty, not evidence that an
   // agent is still the granted process. Complete observations may restore an
   // exact grant or remove missing, revoked, or replaced agents; incomplete
   // observations restore nothing.
-  const pending = Array.isArray(report.details) && report.details.some(item => item.state === 'observation_pending');
+  const pending = grantRows.some(item => item.state === 'observation_pending');
   // An incomplete inventory cannot prove that the current pane is still the
   // granted process. Fail closed instead of preserving an authorization that
   // may refer to a revoked or replaced identity.
   const restored = pending ? [] : report.enabledAgents;
   state.rememberedAuthorizedAgents = restored;
   state.enabledAgents = [...new Set([...sessionIds, ...restored])];
+  // The published report separates live authorization from the two ways it can
+  // arise: this session's human selection and a restored remembered grant.
+  applyAuthorizationLayers(report, { authorized: state.enabledAgents, sessionAuthorized: [...sessionIds], restored });
   // Keep the source sets bounded to the live authorization set.
   state.ephemeralAuthorizedAgents = [...sessionIds].filter(agentId => state.enabledAgents.includes(agentId));
 }
@@ -482,7 +588,8 @@ const server = http.createServer(async (req, res) => {
         port: PORT,
         token: TOKEN,
         version: VERSION,
-        zellij: ZELLIJ
+        zellij: ZELLIJ,
+        agentRegistrations: state.agentTaskReportingEnabled === true || state.nativeAgentInterfacesSupported === true ? coordination.listRegistrations() : []
       }));
     }
 
@@ -743,6 +850,24 @@ const server = http.createServer(async (req, res) => {
       }
       const workspace = currentWorkspace();
       const record = durableWorkspaceRecord(workspace);
+      const rememberedMutationRequested = Array.isArray(body.enabledAgents) || typeof body.rememberEnabledAgents === 'boolean' || body.forgetRememberedAgents === true;
+      if (rememberedMutationRequested) {
+        // A durable remembered write may only come from the exact control it
+        // was rendered for: same installation, same workspace, same revision.
+        // A stale or foreign control is rejected without any mutation, so a
+        // concurrent UI change or a copied request cannot overwrite a newer
+        // durable decision.
+        if (body.rememberedInstallation != null && String(body.rememberedInstallation) !== String(state.installationId)) {
+          return sendJson(res, 409, { success: false, error: 'REMEMBERED_SCOPE_INSTALLATION_MISMATCH', installation_id: state.installationId, workspace_id: workspace, revision: record.revision });
+        }
+        if (body.rememberedWorkspace != null && String(body.rememberedWorkspace) !== String(workspace)) {
+          return sendJson(res, 409, { success: false, error: 'REMEMBERED_SCOPE_WORKSPACE_MISMATCH', installation_id: state.installationId, workspace_id: workspace, revision: record.revision });
+        }
+        if (body.rememberedRevision !== undefined) {
+          if (!Number.isSafeInteger(body.rememberedRevision) || body.rememberedRevision < 0) return sendJson(res, 400, { success: false, error: 'REMEMBERED_REVISION_INVALID' });
+          if (body.rememberedRevision !== record.revision) return sendJson(res, 409, { success: false, error: 'REMEMBERED_AGENT_REVISION_CONFLICT', reason: 'stale_client_revision', revision: record.revision, installation_id: state.installationId, workspace_id: workspace });
+        }
+      }
       const selectionChanged = Array.isArray(body.enabledAgents);
       const rememberChanged = typeof body.rememberEnabledAgents === 'boolean';
       const forgetRequested = body.forgetRememberedAgents === true;
@@ -753,6 +878,8 @@ const server = http.createServer(async (req, res) => {
       }
       const sessionGrants = selectionChanged ? ZELLIJ.rememberedAgentGrants(nextEnabled, workspace) : (state.ephemeralAuthorizationGrants || []);
       const nextPolicy = rememberChanged ? body.rememberEnabledAgents : (record.policy === 'on' && !record.revoked);
+      const hadRememberedPolicy = record.policy === 'on' && record.revoked !== true;
+      const observedAt = new Date().toISOString();
       let nextGrants = record.grants;
       let nextPending = record.pending;
       if (selectionChanged && nextPolicy) {
@@ -763,20 +890,50 @@ const server = http.createServer(async (req, res) => {
         const desired = new Map();
         for (const grant of record.grants) if (nextEnabled.includes(grant?.agent_id)) desired.set(grant.agent_id, grant);
         for (const agentId of nextEnabled) if (fresh.has(agentId) && restorableRememberedGrant(fresh.get(agentId), workspace)) desired.set(agentId, fresh.get(agentId));
+        // A human deselection revokes the durable authorization but keeps the
+        // non-authorizing preference so the operator can rebind explicitly.
+        const remembered = new Map([...record.grants, ...record.pending].filter(item => item?.agent_id).map(item => [item.agent_id, item]));
+        const preferences = new Map();
+        for (const grant of fresh.values()) {
+          if (!restorableRememberedGrant(grant, workspace)) preferences.set(grant.agent_id, { ...grant, pending_reason: 'identity_not_restorable' });
+        }
+        for (const [agentId, previous] of remembered) {
+          if (desired.has(agentId) || preferences.has(agentId)) continue;
+          preferences.set(agentId, nextEnabled.includes(agentId)
+            ? { ...previous, pending_reason: 'not_currently_observed' }
+            : { ...previous, pending_reason: 'human_deselected', revoked_at: observedAt });
+        }
         nextGrants = [...desired.values()];
-        nextPending = [...fresh.values()].filter(grant => !restorableRememberedGrant(grant, workspace));
+        nextPending = [...preferences.values()];
       } else if (rememberChanged && nextPolicy) {
         const observed = ZELLIJ.rememberedAgentGrants(nextEnabled, workspace);
         const fresh = observed.filter(grant => restorableRememberedGrant(grant, workspace));
         const desired = new Map(record.grants.map(grant => [grant.agent_id, grant]));
         for (const grant of fresh) desired.set(grant.agent_id, grant);
+        const preferences = new Map();
+        for (const grant of observed) if (!restorableRememberedGrant(grant, workspace)) preferences.set(grant.agent_id, { ...grant, pending_reason: 'identity_not_restorable' });
+        for (const previous of [...record.grants, ...record.pending]) {
+          if (previous?.agent_id && !desired.has(previous.agent_id) && !preferences.has(previous.agent_id)) {
+            preferences.set(previous.agent_id, { ...previous, pending_reason: 'not_currently_observed' });
+          }
+        }
         nextGrants = [...desired.values()];
-        nextPending = observed.filter(grant => !restorableRememberedGrant(grant, workspace));
+        nextPending = [...preferences.values()];
       }
       if (forgetRequested) { nextGrants = []; nextPending = []; }
       const persistenceAction = selectionChanged || rememberChanged || forgetRequested;
       if (persistenceAction) {
-        const nextRecord = { version: 2, policy: nextPolicy ? 'on' : 'off', grants: nextPolicy ? nextGrants : [], pending: nextPolicy ? nextPending : [], revoked: rememberChanged && body.rememberEnabledAgents === false, revision: record.revision + 1 };
+        // Only turning an active remembered policy off is a revocation. A
+        // workspace that was never opted in must not gain a tombstone.
+        const optOut = rememberChanged && body.rememberEnabledAgents === false && hadRememberedPolicy;
+        // Opting out authorizes nothing, but the previous items stay recorded
+        // as bounded non-authorizing revocation evidence so a stale write can
+        // never be mistaken for a live grant and the operator sees why.
+        const revocationEvidence = [...record.grants, ...record.pending]
+          .filter(item => item && item.agent_id)
+          .slice(-256)
+          .map(item => ({ ...item, pending_reason: item.pending_reason || 'revocation_tombstone', revoked_at: item.revoked_at || observedAt }));
+        const nextRecord = { version: 2, policy: nextPolicy ? 'on' : 'off', grants: nextPolicy ? nextGrants : [], pending: nextPolicy ? nextPending : revocationEvidence, revoked: optOut, revision: record.revision + 1 };
         const persisted = saveWorkspaceRecord(workspace, record.revision, nextRecord);
         if (!persisted.ok) return sendJson(res, persisted.error === 'REMEMBERED_AGENT_REVISION_CONFLICT' ? 409 : 500, { success: false, error: persisted.error, revision: persisted.revision });
         state.rememberedAgentWorkspaces = persisted.config.rememberedAgentWorkspaces;
@@ -787,7 +944,16 @@ const server = http.createServer(async (req, res) => {
       }
       state.enabledAgents = nextEnabled;
       state.ephemeralAuthorizationGrants = sessionGrants;
-      state.sessionAuthorization = { complete: true, retained: [...nextEnabled], details: sessionGrants.map(grant => ({ agent_id: grant.agent_id, state: restorableRememberedGrant(grant, workspace) ? 'session_verified' : 'session_only', reason: restorableRememberedGrant(grant, workspace) ? 'current_identity_matches' : 'identity_not_restorable' })), observed_at: new Date().toISOString() };
+      // The session layer reports what this request actually observed. When the
+      // selection did not change, no new inventory was read, so the envelope
+      // keeps the previous evidence time instead of claiming a fresh one.
+      state.sessionAuthorization = {
+        complete: selectionChanged ? true : state.sessionAuthorization?.complete === true,
+        evidence: selectionChanged ? 'fresh_session_observation' : 'stored_session_grants',
+        retained: [...nextEnabled],
+        details: sessionGrants.map(grant => ({ agent_id: grant.agent_id, state: restorableRememberedGrant(grant, workspace) ? 'session_verified' : 'session_only', reason: restorableRememberedGrant(grant, workspace) ? 'current_identity_matches' : 'identity_not_restorable', observed_at: selectionChanged ? observedAt : (state.sessionAuthorization?.observed_at || grant.observed_at || null) })),
+        observed_at: selectionChanged ? observedAt : (state.sessionAuthorization?.observed_at || null)
+      };
       if (nextPolicy) {
         state.rememberedAuthorizedAgents = state.enablementRestore.enabledAgents.filter(agentId => nextEnabled.includes(agentId));
         state.ephemeralAuthorizedAgents = [...nextEnabled];
@@ -795,6 +961,13 @@ const server = http.createServer(async (req, res) => {
         state.rememberedAuthorizedAgents = [];
         state.ephemeralAuthorizedAgents = [...nextEnabled];
       }
+      // Published layers: live authorization equals the enabled set, while the
+      // session selection and the restored remembered grants stay separate.
+      applyAuthorizationLayers(state.enablementRestore, {
+        authorized: state.enabledAgents,
+        sessionAuthorized: [...nextEnabled],
+        restored: state.rememberedAuthorizedAgents
+      });
       if (selectionChanged) for (const agentId of previousEnabled) if (!nextEnabled.includes(agentId)) { coordination.revoke({ agentId }); nativeTelemetry.invalidateAgent(agentId); }
       notifyToolsChanged();
       return sendJson(res, 200, {
@@ -812,6 +985,7 @@ const server = http.createServer(async (req, res) => {
         sessionOnlyAgents: state.sessionAuthorization?.details?.filter(item => item.state === 'session_only').map(item => item.agent_id) || [],
         sessionAuthorization: state.sessionAuthorization,
         rememberEnabledAgents: state.rememberEnabledAgents,
+        rememberedEnablementSessionOptIn: state.rememberedEnablementSessionOptIn === true,
         installationId: state.installationId,
         workspaceId: currentWorkspace(),
         codexModelPromptPolicy: state.codexModelPromptPolicy,
