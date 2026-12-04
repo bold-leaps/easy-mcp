@@ -1,4 +1,5 @@
-node_modules/
+# Ignore dependencies in both directories and worktree symlinks.
+node_modules
 __pycache__/
 *.py[cod]
 *.log
