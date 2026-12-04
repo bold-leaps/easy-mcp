@@ -162,7 +162,26 @@ test('authoritative mutation rejects a stale binding revision even when the queu
 });
 
 test('production build uses an explicit allowlist and rejects unexpected or symlinked source files', () => {
-  const source = path.join(__dirname, '../integrations/browser/src'); const expected = ['background.js', 'content.js', 'control-center.html', 'control-center.js', 'core.js', 'icon.png.b64', 'manifest-chrome.json', 'manifest-firefox.json', 'popup.html', 'popup.js', 'ui.css'].sort(); assert.deepEqual(fs.readdirSync(source).sort(), expected);
-  const unexpected = path.join(source, '.unexpected-browser-source'); fs.symlinkSync('core.js', unexpected); try { assert.throws(() => execFileSync(process.execPath, ['integrations/browser/build.js'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }), /Unexpected or unsafe/); } finally { fs.unlinkSync(unexpected); }
-  execFileSync(process.execPath, ['integrations/browser/build.js'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+  const browserRoot = path.join(__dirname, '../integrations/browser');
+  const expected = ['background.js', 'content.js', 'control-center.html', 'control-center.js', 'core.js', 'icon.png.b64', 'manifest-chrome.json', 'manifest-firefox.json', 'popup.html', 'popup.js', 'ui.css'].sort();
+  assert.deepEqual(fs.readdirSync(path.join(browserRoot, 'src')).sort(), expected);
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-browser-build-'));
+  try {
+    fs.copyFileSync(path.join(browserRoot, 'build.js'), path.join(temporary, 'build.js'));
+    fs.cpSync(path.join(browserRoot, 'src'), path.join(temporary, 'src'), { recursive: true });
+    const unexpected = path.join(temporary, 'src', '.unexpected-browser-source');
+    fs.symlinkSync('core.js', unexpected);
+    assert.throws(() => execFileSync(process.execPath, ['build.js'], { cwd: temporary, encoding: 'utf8' }), /Unexpected or unsafe/);
+    fs.unlinkSync(unexpected);
+    execFileSync(process.execPath, ['build.js'], { cwd: temporary, encoding: 'utf8' });
+    for (const browser of ['chrome', 'firefox']) {
+      const actual = path.join(temporary, 'dist', browser);
+      const approved = path.join(browserRoot, 'dist', browser);
+      assert.deepEqual(fs.readdirSync(actual).sort(), fs.readdirSync(approved).sort());
+      assert.ok(fs.existsSync(path.join(actual, 'icon.png')));
+      for (const name of fs.readdirSync(actual)) {
+        assert.deepEqual(fs.readFileSync(path.join(actual, name)), fs.readFileSync(path.join(approved, name)));
+      }
+    }
+  } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
 });

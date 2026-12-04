@@ -5,22 +5,26 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const { APPROVED_SOURCE_SHA, assertApprovedTree, assertSafeTree } = require('../scripts/package-browser-manual');
 
 const root = path.resolve(__dirname, '..');
-const packager = path.join(root, 'scripts', 'package-browser-manual.js');
 const sourceSha = APPROVED_SOURCE_SHA;
 
 test('packaging rejects altered browser input even with the approved SHA', () => {
+  // Verify the real checkout against the existing pin without mutating it.
+  assertApprovedTree(root, sourceSha);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-packaging-negative-'));
-  const altered = path.join(root, 'integrations/browser/dist/chrome/core.js');
-  const original = fs.readFileSync(altered);
   try {
+    execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', '--', root, temporary], { encoding: 'utf8' });
+    execFileSync('git', ['-C', temporary, 'checkout', '--quiet', '--detach', sourceSha], { encoding: 'utf8' });
+    assertApprovedTree(temporary, sourceSha);
+    const altered = path.join(temporary, 'integrations/browser/dist/chrome/core.js');
+    const original = fs.readFileSync(altered);
     fs.writeFileSync(altered, Buffer.concat([original, Buffer.from('\n// altered fixture\n')]));
-    assert.throws(() => assertApprovedTree(root, sourceSha), /browser input drift from approved source tree/);
+    assert.throws(() => assertApprovedTree(temporary, sourceSha), /browser input drift from approved source tree/);
+    assertApprovedTree(root, sourceSha);
   } finally {
-    fs.writeFileSync(altered, original);
     fs.rmSync(temporary, { recursive: true, force: true });
   }
 });

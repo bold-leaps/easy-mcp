@@ -6,7 +6,7 @@ Supervisor serializes main integration. Workers use exclusive branches, preserve
 - [ ] R16-A1 (Agy): correct TUI x/b guarded atomic settings, targeted rebind, real nonempty server acceptance, and teardown. Prove stale controls do not mutate.
 - [ ] R16-A2 (Alice): review restoration acceptance against actual current main and Agy's controls; prove exact process grant, revocation and restart.
 - [ ] R16-J1 (Jin): finish and commit pending-Enter correction tests and real disposable acceptance matrix. Demonstrate exact receipt/no replay and negative cases.
-- [ ] R16-L1 (Liv): isolate browser packaging/build tests, preserve pin and archives; prove serial and parallel browser tests.
+- [x] R16-L1 (Liv/coordinator): isolate browser packaging/build tests, preserve pin and archives; prove serial and parallel browser tests. Liv reported 98/98 serial and five concurrent passes on 6f8f323/9803658/aa92841. Coordinator adapted the isolation to disposable source and Git trees, avoiding all shared source mutations and preserving the existing immutable pin; reran both suites and reproduced the checked-in archive SHA256SUMS.
 
 ## New parallel work
 - [ ] R16-B1 (Bob): implement Plan 15 P15-A canonical issue taxonomy, normalization and deterministic fingerprint/label vectors, native type mapping and exact operation registry. Test ASCII, alias, collisions, lengths and distinct identities; no external effects. Use docs/plans/15-agent-issue-reporting.md section 9 as normative design.
