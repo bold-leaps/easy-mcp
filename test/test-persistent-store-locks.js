@@ -41,6 +41,52 @@ test('stale lock recovery refuses the pathname TOCTOU interleaving', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('lock released immediately after EEXIST is ordinary contention, not stale recovery', () => {
+  const root = tempRoot(); const file = path.join(root, 'state.json'); const lock = file + '.lock';
+  const originalOpen = fs.openSync;
+  let released = false;
+  try {
+    fs.writeFileSync(lock, JSON.stringify({ token: 'other-owner', pid: process.pid, created_ms: Date.now() }), { mode: 0o600 });
+    fs.openSync = function (target, flags, ...args) {
+      try { return originalOpen.call(this, target, flags, ...args); }
+      catch (error) {
+        if (target === lock && flags === 'wx' && error.code === 'EEXIST' && !released) {
+          fs.unlinkSync(lock); released = true;
+        }
+        throw error;
+      }
+    };
+    assert.equal(withLock(file, () => 'acquired'), 'acquired');
+    assert.equal(released, true);
+    assert.equal(fs.existsSync(lock), false);
+    assert.equal(staleLock(lock), false);
+  } finally { fs.openSync = originalOpen; fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a replaced stale candidate does not classify the new lock as abandoned', () => {
+  const root = tempRoot(); const lock = path.join(root, 'state.json.lock');
+  const previous = lock + '.previous';
+  const originalRead = fs.readSync;
+  let replaced = false;
+  try {
+    fs.writeFileSync(lock, JSON.stringify({ token: 'dead-owner', pid: 99999999, created_ms: 1 }), { mode: 0o600 });
+    const old = fs.lstatSync(lock);
+    fs.readSync = function (fd, ...args) {
+      const current = fs.fstatSync(fd);
+      if (!replaced && current.dev === old.dev && current.ino === old.ino) {
+        fs.renameSync(lock, previous);
+        fs.writeFileSync(lock, JSON.stringify({ token: 'new-owner', pid: process.pid, created_ms: Date.now() }), { mode: 0o600 });
+        replaced = true;
+      }
+      return originalRead.call(this, fd, ...args);
+    };
+    assert.equal(staleLock(lock), false);
+    assert.equal(replaced, true);
+    assert.equal(JSON.parse(fs.readFileSync(lock)).token, 'new-owner');
+    assert.equal(fs.existsSync(previous), true);
+  } finally { fs.readSync = originalRead; fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('bounded metadata reads reject growth beyond the declared limit', () => {
   const root = tempRoot(); const file = path.join(root, 'state.json');
   try {
