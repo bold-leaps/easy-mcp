@@ -1,6 +1,6 @@
 # Ken R16-K1/K2 evidence — 2026-12-04
 
-Main integration HEAD under review: `9d67437` (Jin's evidence delta subsequently landed as `8f4089d`).
+Main integration HEAD under review: `488ea2d`.
 
 The selected continuation fix is `846d9bcb2dbfc4d0ab5a4580b804df834094bfb3`, cherry-picked onto main as `d1cbf0b`. `SupervisorPilotTransport.sendAsync()` now awaits the composed server adapter's asynchronous `freshContext` before receiver-fence admission. The regression test uses an async context provider through the composed pilot.
 
@@ -14,6 +14,7 @@ Validation before the lease-boundary increment:
 Integrated lease-boundary validation:
 
 - Commit `3e4ed8f` was independently reviewed and cherry-picked as `9d67437`. Its focused supervisor set passed 32/32, 0 failed, exit 0, including lease/runtime revocation and incomplete-context rejection before receiver persistence.
-- The same real Zellij continuation at `9d67437` did not pass: initial workers completed and were independently reviewed, but the dependent attempt remained durably `prepared` with `task_id: null`; no dependent effect was created and no replay was attempted. This is an unmet continuation gate, not evidence of restart readiness.
+- An earlier real Zellij continuation at `9d67437` did not pass: initial workers completed and were independently reviewed, but the dependent attempt remained durably `prepared` with `task_id: null`; no dependent effect was created and no replay was attempted. This was a safe transient refusal/diagnostic, not a basis for weakening the gate.
+- Re-run at integrated HEAD `488ea2d`: `EASY_MCP_RUN_ZELLIJ_ACCEPTANCE=1 node --test test/test-supervisor-runtime-zellij.js` — 1/1 passed, exit 0, approximately 83 seconds. It verified the dependent continuation, replacement takeover, no replay, and exactly three worker artifacts.
 
-This is diagnostic incremental evidence only. It does not claim `RESTART READY`: the integrated continuation gate is open, along with Agy's final TUI controls and the strict 1000-attempt Plan 14 gate. Jin's pending-Enter matrix is separate and green. No push, install, production restart, permission change or live-pane mutation was performed.
+This is incremental restart evidence. It does not claim `RESTART READY`: Agy's final TUI controls and the strict 1000-attempt Plan 14 gate remain open. Jin's pending-Enter matrix is separate and green. No push, install, production restart, permission change or live-pane mutation was performed.
