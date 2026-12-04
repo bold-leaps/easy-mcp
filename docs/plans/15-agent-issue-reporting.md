@@ -137,6 +137,7 @@ P15-D — catalog and operator integration (parallel A, integrates B/C): authent
 ### P15-C bounded admission budget
 
 - [ ] P15-C-budget-1: durable local rolling 24-hour report-admission budget, shared by cooperating reporters for the same tracker and separately limited per authenticated principal; opaque scope/operation digests, atomic cross-process admission, idempotent admission lookup, fail closed on unreadable/corrupt state, capacity or backward clock, no refunds for uncertain effects. Unit and subprocess contention/restart evidence required. This is a local bound, not a distributed GitHub guarantee.
+- [ ] P15-C-budget-lock: correct shared persistent-store contention when an observed lock is released/replaced before stale classification; retain explicit offline recovery for genuine stale locks and never unlink another owner. Deterministic disappearing-lock regression and concurrent admission regression required.
 - [ ] P15-C-budget-2: independent review and integrate the budget into the report service before external effects, using the current human-approved budget and fresh authority. Admission is not authorization or permission to replay. Test actual disabled/read-only/foreign-scope/revocation and exhausted-budget paths, with no external mutation.
 - [ ] P15-D3: bounded unexpected-error reporting hints on both wire transports without changing existing result/error semantics.
 - [ ] P15-D4: onboarding, task/bootstrap/handover, TUI/browser help and integrated catalog/config acceptance.
