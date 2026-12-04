@@ -125,3 +125,80 @@ test('disposable server gives identical reporting hints over streamable HTTP, SS
     assert.deepEqual(sse.messages[0],stream.body);
   } finally {sse?.close();await harness.stopServer(child);fs.rmSync(root,{recursive:true,force:true});}
 });
+
+// Review controls (P15-D3b).
+
+// Tools commonly reuse one sentinel Error instance. Binding the hint to the
+// single last writer made a concurrent request lose its hint non-deterministically.
+test('a shared sentinel error keeps both concurrent hints and never names an inner tool', async () => {
+  const shared = new Error('shared-fixture-sentinel');
+  const throwing = name => fake(name, { run: async () => { throw shared; } });
+  const tools = [throwing('alpha_fixture'), throwing('beta_fixture')];
+  const [alpha, beta] = await Promise.all([
+    handleRpc(rpc('alpha_fixture'), { tools, state }),
+    handleRpc(rpc('beta_fixture'), { tools, state }),
+  ]);
+  assert.equal(alpha.result._meta.easy_mcp_reporting_hint.tool, 'alpha_fixture',
+    'a concurrent request must not lose its hint because another tool threw the same object');
+  assert.equal(beta.result._meta.easy_mcp_reporting_hint.tool, 'beta_fixture');
+  assert.doesNotMatch(JSON.stringify(alpha.result._meta), /shared-fixture-sentinel/);
+
+  const inner = throwing('inner_fixture');
+  const outer = fake('outer_fixture', { run: async () => {
+    try { await callTool([inner], 'inner_fixture', {}, state); } catch (err) { throw err; }
+  } });
+  const nested = await handleRpc(rpc('outer_fixture'), { tools: [inner, outer], state });
+  const nestedHint = nested.result._meta.easy_mcp_reporting_hint;
+  assert.equal(nestedHint.tool, 'outer_fixture', 'the invoked tool is named, never its delegate');
+  assert.doesNotMatch(JSON.stringify(nestedHint), /inner_fixture|shared-fixture-sentinel/);
+});
+
+test('capability, supervisor-only and jail gates never carry a hint; the same tool failing does', async () => {
+  const boom = async () => { throw Error('fixture gate probe'); };
+  const tools = [
+    fake('git_fixture', { requiresGitCommit: true, run: boom }),
+    fake('task_fixture', { requiresAgentTaskReporting: true, run: boom }),
+    fake('native_fixture', { requiresNativeAgentInterfaces: true, run: boom }),
+    fake('sup_fixture', { requiresSupervisor: true, run: boom }),
+  ];
+  const gated = { ...state, gitCommitSupported: false, agentTaskReportingEnabled: false,
+    nativeAgentInterfacesSupported: false };
+  for (const [name, role] of [['git_fixture', 'supervisor'], ['task_fixture', 'supervisor'],
+    ['native_fixture', 'supervisor'], ['sup_fixture', 'agent']]) {
+    const refused = await handleRpc(rpc(name), { tools, state: gated, role });
+    assert.equal(refused.result.isError, true, `${name} must stay refused`);
+    assert.equal(refused.result._meta, undefined, `${name} gate rejection carries no hint`);
+  }
+  const open = { ...state, gitCommitSupported: true, agentTaskReportingEnabled: true,
+    nativeAgentInterfacesSupported: true };
+  for (const name of ['git_fixture', 'task_fixture', 'native_fixture', 'sup_fixture']) {
+    const failed = await handleRpc(rpc(name), { tools, state: name === 'sup_fixture' ? gated : open });
+    assert.equal(failed.result._meta.easy_mcp_reporting_hint.tool, name,
+      `${name} failing after the gate passes must carry the hint`);
+  }
+});
+
+test('a reporter hidden for the caller role is never offered as the hint action', async () => {
+  const fail = async () => { throw Error('fixture error'); };
+  const tools = [fake('read_fixture', { roles: ['supervisor', 'agent'], run: fail }),
+    fake('submit_issue_report', { roles: ['supervisor'], write: true, run: fail })];
+  const agent = await handleRpc(rpc('read_fixture'), { tools, state, role: 'agent' });
+  assert.equal(agent.result._meta.easy_mcp_reporting_hint.action, 'notify_supervisor',
+    'a role that cannot report is not told to report');
+  const supervisor = await handleRpc(rpc('read_fixture'), { tools, state, role: 'supervisor' });
+  assert.equal(supervisor.result._meta.easy_mcp_reporting_hint.action, 'submit_issue_report');
+});
+
+test('reporting tool failures never offer another report on either surface', async () => {
+  const fail = async () => { throw Error('reporter fixture error'); };
+  const tools = [fake('submit_issue_report', { write: true, run: fail }),
+    fake('issue_report_status', { run: fail })];
+  for (const name of ['submit_issue_report', 'issue_report_status']) {
+    const wire = await handleRpc(rpc(name), { tools, state });
+    const hint = wire.result._meta.easy_mcp_reporting_hint;
+    assert.equal(hint.kind, 'reporting_failure');
+    assert.notEqual(hint.action, 'submit_issue_report', 'no recursive report offer');
+    assert.match(hint.guidance, /Do not recursively report/);
+    assert.doesNotMatch(JSON.stringify(hint), /reporter fixture error/);
+  }
+});
