@@ -138,7 +138,7 @@ process.stdin.on('data', chunk => {
       assert.equal(fs.readFileSync(artifact, 'utf8'), `safe disposable change for ${result.task_id}\n`);
     }
     const initialTaskIds = taskFiles.map(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).task_id);
-    await run(process.execPath, ['-e', `const { verifyTask }=require('./lib/agent-tasks'); for (const id of ${JSON.stringify(initialTaskIds)}) verifyTask(id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'independent disposable review of the PTY-written result and project artifact', scope:'dag-v1', criteria_revision:1 });`], { cwd: process.cwd(), env: runtimeEnv });
+    await run(process.execPath, ['-e', `const { verifyTask }=require('./lib/agent-tasks'); const wait=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms); const verify=(id)=>{ for(let attempt=0;;attempt++){ try { return verifyTask(id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'independent disposable review of the PTY-written result and project artifact', scope:'dag-v1', criteria_revision:1 }); } catch(error) { if(!/Metadata store is busy/.test(String(error?.message)) || attempt>=40) throw error; wait(50); } } }; for (const id of ${JSON.stringify(initialTaskIds)}) verify(id);`], { cwd: process.cwd(), env: runtimeEnv });
     // The original supervisor must remain alive while the independent review
     // unlocks the dependent objective and the next recurring tick dispatches it.
     try {
@@ -160,7 +160,7 @@ process.stdin.on('data', chunk => {
       assert.equal(fs.readFileSync(artifact, 'utf8'), `safe disposable change for ${result.task_id}\n`);
     }
     const allTaskIds = continuationFiles.map(file => JSON.parse(fs.readFileSync(path.join(storage, 'tasks', file), 'utf8')).task_id);
-    await run(process.execPath, ['-e', `const { verifyTask }=require('./lib/agent-tasks'); for (const id of ${JSON.stringify(allTaskIds)}) verifyTask(id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'second independent review after replacement', scope:'dag-v1', criteria_revision:1 });`], { cwd: process.cwd(), env: runtimeEnv });
+    await run(process.execPath, ['-e', `const { verifyTask }=require('./lib/agent-tasks'); const wait=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms); const verify=(id)=>{ for(let attempt=0;;attempt++){ try { return verifyTask(id, ${JSON.stringify(project)}, null, null, { outcome:'verified', evidence:'second independent review after replacement', scope:'dag-v1', criteria_revision:1 }); } catch(error) { if(!/Metadata store is busy/.test(String(error?.message)) || attempt>=40) throw error; wait(50); } } }; for (const id of ${JSON.stringify(allTaskIds)}) verify(id);`], { cwd: process.cwd(), env: runtimeEnv });
     assert.equal(first.exitCode, null, 'original supervisor did not remain alive through dependent continuation');
     first.kill('SIGKILL');
     await waitForExit(first);
