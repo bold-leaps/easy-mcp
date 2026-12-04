@@ -16,9 +16,11 @@ Public URL continuity is mandatory: local/no-tunnel, explicit custom URL, funnel
 - [x] R17-04: verify real disposable managed launcher via MCP initialize/list/call, generation/pid change, same endpoint/auth/project/settings, repeated request idempotency, fresh catalog, refusal cases (wrong role, disabled, busy, unmanaged, read-only, stale generation, unsafe tunnel), ordinary shutdown, no orphan. Run adjacent catalog, reporting, transport and restoration regressions. Actual easy-mcp.js launcher (private HOME/storage/port, no old-instance kill), actual unmanaged and custom server, real SSE, and adversarial unit matrix: 10/10; combined isolated 17-file regression: 174/174, exit 0. No live process or tunnel was stopped. Three local replacements across HTTP/SSE verified changed PID/generation, matched receipt, and ordinary shutdown reaped the child.
 - [ ] R17-05: independent review of exact integrated main, live endpoint preservation (kept tunnel or custom), owner-authorized bootstrap and legitimate restart command on live instance. Do not mark live acceptance until actually proven.
   - [x] R17-05a: independent architecture review at 261f6de (Agy 1e958c1): require exact kept origin/port, durable authorization revalidation, no replay of unresolved terminal effects, no crash loop or unauthenticated/wrong-workspace fallback. Integrated review requirements into implementation and tests.
-  - [ ] R17-05b: independent review of exact integrated restart implementation (assign after commit).
+  - [x] R17-05b: exact integrated source `e07fce7` independently verified by Agy (`f2de8b0`, 10/10) and Hugo (`d301594`, 10/10) in isolated worktrees; actual launcher replacement, generation/receipt, HTTP/SSE reconnect, endpoint, settings, authorization, refusal and startup-failure gates passed. No source defect reported. Live bootstrap and remote endpoint continuity remain R17-05c.
   - [ ] R17-05c: owner-authorized live bootstrap of pre-feature launcher, verify live MCP status/discovery and legitimate generation-bound restart over retained endpoint. Current existing live launcher has no IPC restart authority; no unsupported workaround.
 - [ ] R17-06: integrate remaining Plan 16 agent authorization and Enter review evidence; coordinate other incomplete plans, inspect actual diffs and tests, commit verified increments with checklist changes.
+
+Tracked as [GitHub #3](https://github.com/bold-leaps/easy-mcp/issues/3), native Feature, canonical receipt `report-b5ce21797ac37ed740567cc3`.
 
 ## Operator and MCP usage
 
