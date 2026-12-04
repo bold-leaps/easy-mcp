@@ -143,10 +143,17 @@ P15-B — gh adapter and tracker capability (depends A): explicit tracker node i
     GraphQL variables and no shell interpolation.
   - [x] B5b: every typed effect verifies the discovered native issue type and
     exact repository identity on read-back before recording a receipt.
+  - [x] B5c: complete canonical search and duplicate decision are required
+    before any effect; incomplete search cannot create or edit an issue.
+  - [x] B5e: recurrence, resolution evidence, and issue hints reach duplicate
+    decisions; optional validated evidence is preserved without undefined
+    fields.
 - [ ] P15-B6: implement safe label setup, role/read-only/disabled gates,
   mutation failure reconciliation, and authorized disposable tracker proof.
   - [x] B6a: label mutation uses verified label IDs and verifies requested
     label names on exact-issue read-back.
+  - [x] B6d: locked, closed, native-type-conflicting, and ambiguous existing
+    candidates refuse mutation during adversarial fake-gh preflight.
   - [ ] B6b: role, configuration, disabled-tracker, and safe label setup gates.
   - [ ] B6c: authorized disposable tracker proof and external acceptance.
 
@@ -174,6 +181,11 @@ later durable/authorization packages.
   gates, and approved tracker receipts.
   - [x] C6a: local typed effects use durable operation intent, reservation,
     receipt, and verified-readback transitions.
+  - [x] C6c: one report orchestration service holds one reservation across
+    multiple effects and stops on an uncertain or non-verified receipt.
+  - [x] C6f: unchanged matches require complete read-back metadata before
+    verified status; public receipts expose sanitized references, type, labels,
+    fingerprint, and search completeness.
   - [ ] C6b: reporting-service integration, role/configuration gates, and
     approved tracker receipts.
 

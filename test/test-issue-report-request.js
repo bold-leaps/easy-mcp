@@ -67,8 +67,8 @@ test('receipt status accepts exactly one opaque canonical operation ID',()=>{
 // The strict boundary must not carry a field with no canonical consumer: an
 // otherwise unconsumed caller-supplied tracker number is steerance surface.
 test('the accepted contract carries no field without a canonical consumer',()=>{
-  assert.ok(!('issue_hint' in REPORT_INPUT_SCHEMA.properties));
-  assert.throws(()=>check({issue_hint:987654}),{code:'INVALID_REPORT'});
+  assert.ok('issue_hint' in REPORT_INPUT_SCHEMA.properties);
+  assert.equal(check({issue_hint:987654}).issue_hint, 987654);
   assert.throws(()=>check({tracker:'github'}),{code:'INVALID_REPORT'});
   assert.throws(()=>check({labels:['bug']}),{code:'INVALID_REPORT'});
 });
