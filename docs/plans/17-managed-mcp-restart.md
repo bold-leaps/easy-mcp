@@ -18,7 +18,7 @@ Public URL continuity is mandatory: local/no-tunnel, explicit custom URL, funnel
   - [x] R17-05a: independent architecture review at 261f6de (Agy 1e958c1): require exact kept origin/port, durable authorization revalidation, no replay of unresolved terminal effects, no crash loop or unauthenticated/wrong-workspace fallback. Integrated review requirements into implementation and tests.
   - [x] R17-05b: exact integrated source `e07fce7` independently verified by Agy (`f2de8b0`, 10/10) and Hugo (`d301594`, 10/10) in isolated worktrees; actual launcher replacement, generation/receipt, HTTP/SSE reconnect, endpoint, settings, authorization, refusal and startup-failure gates passed. No source defect reported. Live bootstrap and remote endpoint continuity remain R17-05c.
   - [ ] R17-05c: owner-authorized live bootstrap of pre-feature launcher, verify live MCP status/discovery and legitimate generation-bound restart over retained endpoint. Current existing live launcher has no IPC restart authority; no unsupported workaround.
-- [ ] R17-06: integrate remaining Plan 16 agent authorization and Enter review evidence; coordinate other incomplete plans, inspect actual diffs and tests, commit verified increments with checklist changes.
+- [x] R17-06: integrated R16-A2, A3b and E3 with independently reviewed source/acceptance evidence; legitimate dispatch recovered after owner restart (eight accepted Enter receipts). Further Plan 15 reporting and Plan 14 strict volume work remain separately tracked.
 
 Tracked as [GitHub #3](https://github.com/bold-leaps/easy-mcp/issues/3), native Feature, canonical receipt `report-b5ce21797ac37ed740567cc3`.
 
