@@ -30,7 +30,6 @@ const { PORT, TOKEN, ADMIN_SECRET, state, setProject, loadConfig, saveConfig, sa
 const {
   safeEqual,
   isPublicPath,
-  authorized,
   isLoopbackHost,
   isLocalAdminRequest,
   hostAllowed,
@@ -57,7 +56,6 @@ const {
 const {
   handleRpc,
   sseSessions,
-  sseSessionTokens,
   mcpSessions,
   notifyToolsChanged,
   CATALOG_REVISION
@@ -73,6 +71,7 @@ const { createGoalController } = require('./lib/native-goals');
 const browserWorker = require('./lib/browser-worker-inbox');
 const { storageRoot } = require('./lib/persistent-store');
 const { SupervisorRuntime } = require('./lib/supervisor-runtime');
+const { createSseAuthority } = require('./lib/sse-authority');
 
 let VERSION = '2.3.1';
 try {
@@ -100,6 +99,20 @@ state.nativeTelemetryForAgent = agentId => nativeTelemetry.snapshotForAgent(agen
 // without a target until a later asynchronous refresh completes.
 if (ZELLIJ.available) ZELLIJ.listPanes(true);
 const currentWorkspace = () => workspaceId(state.projectRoot);
+function authenticateCoordinationPrincipal(credential) {
+  let principal = coordination.authenticate(credential, TOKEN, oauthTokens);
+  if (principal && ['agent', 'observer'].includes(principal.role) && state.agentTaskReportingEnabled !== true) principal = null;
+  if (principal?.role === 'agent' && principal.target) {
+    try {
+      if (!coordination.continuityMatches(principal, ZELLIJ.authorizationTarget(principal.agent_id, state.enabledAgents))) {
+        coordination.revoke({ agentInstanceId: principal.agent_instance_id });
+        principal = null;
+      }
+    } catch { coordination.revoke({ agentInstanceId: principal.agent_instance_id }); principal = null; }
+  }
+  return principal;
+}
+const sseAuthority = createSseAuthority({ authenticate: authenticateCoordinationPrincipal, workspace: currentWorkspace });
 // A preference reason is now explicit and stable. Records written by the
 // earlier shape stored the same information under `reason`; migrating it on
 // read keeps those preferences honestly labelled instead of silently
@@ -404,15 +417,18 @@ const server = http.createServer(async (req, res) => {
   // the worker-role MCP facade. The bearer token is the credential for both
   // paths; it is never accepted as a tool argument or returned in MCP data.
   if (browserWorkerPrincipal && !browserWorkerRoute && url.pathname !== '/mcp') return sendJson(res, 403, { error: 'browser_worker_endpoint_only' });
-  let principal = browserPrincipal || browserWorkerPrincipal || coordination.authenticate(bearerOf(req, url), TOKEN, oauthTokens);
-  if (principal && ['agent', 'observer'].includes(principal.role) && state.agentTaskReportingEnabled !== true) principal = null;
-  if (principal?.role === 'agent' && principal.target) {
-    try {
-      if (!coordination.continuityMatches(principal, ZELLIJ.authorizationTarget(principal.agent_id, state.enabledAgents))) {
-        coordination.revoke({ agentInstanceId: principal.agent_instance_id });
-        principal = null;
-      }
-    } catch { coordination.revoke({ agentInstanceId: principal.agent_instance_id }); principal = null; }
+  const requestCredential = bearerOf(req, url);
+  const legacySessionId = url.searchParams.get('sessionId');
+  const legacyPost = url.pathname === '/messages' ||
+    (url.pathname === '/mcp' && req.method === 'POST' && legacySessionId !== null);
+  let principal;
+  if (legacyPost) {
+    principal = !browserPrincipal && !browserWorkerPrincipal && sseSessions.has(legacySessionId)
+      ? sseAuthority.authorize({ id: legacySessionId, credential: requestCredential, endpoint: url.pathname, method: req.method })
+      : null;
+    if (!principal) return sendJson(res, 401, { error: 'Unauthorized' });
+  } else {
+    principal = browserPrincipal || browserWorkerPrincipal || authenticateCoordinationPrincipal(requestCredential);
   }
 
   // Browser-to-localhost hardening: block Private Network Access preflights,
@@ -523,7 +539,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname.startsWith('/api/') && !safeEqual(req.headers['x-easy-mcp-admin'] || '', ADMIN_SECRET)) {
         return sendJson(res, 401, { error: 'Unauthorized' });
       }
-    } else if (!isPublicPath(url.pathname) && !principal && !authorized(req, url, TOKEN, sseSessionTokens, oauthTokens)) {
+    } else if (!isPublicPath(url.pathname) && !principal) {
       if (url.pathname === '/mcp') {
         const base = state.publicUrl || `http://${req.headers.host || '127.0.0.1:' + PORT}`;
         res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"`);
@@ -1041,7 +1057,7 @@ const server = http.createServer(async (req, res) => {
         return res.end();
       }
       const payload = Array.isArray(parsed) ? outs : outs[0];
-      const sseId = url.searchParams.get('sessionId') || sessionId;
+      const sseId = legacyPost ? legacySessionId : null;
       const sseRes = sseId && sseSessions.get(sseId);
       if (sseRes) {
         try { sseRes.write(`event: message\ndata: ${JSON.stringify(payload)}\n\n`); } catch {}
@@ -1066,7 +1082,10 @@ const server = http.createServer(async (req, res) => {
           tools: toolList(TOOLS, state.skipJail, state, principal?.role || 'supervisor').map(t => t.name)
         });
       }
-      // Legacy SSE transport: pad to flush proxy buffers, then send the endpoint event.
+      // Legacy SSE transport: bind the endpoint to the actual authenticated
+      // principal before opening the stream.
+      const binding = sseAuthority.open({ principal, credential: requestCredential, endpoint: '/mcp' });
+      if (!binding) return sendJson(res, 403, { error: 'sse_role_unavailable' });
       if (req.socket) { req.socket.setKeepAlive(true, 10000); req.socket.setNoDelay(true); }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -1076,9 +1095,7 @@ const server = http.createServer(async (req, res) => {
       });
       const proto = req.headers['x-forwarded-proto'] || 'https';
       const host = req.headers['x-forwarded-host'] || req.headers.host;
-      const sseId = crypto.randomBytes(16).toString('hex');
-      const sseToken = crypto.randomBytes(16).toString('hex');
-      sseSessionTokens.set(sseId, sseToken);
+      const { id: sseId, token: sseToken } = binding;
       const endpointUri = `${proto}://${host}/mcp?sessionId=${sseId}&token=${sseToken}`;
       res.write(`: ${' '.repeat(4096)}\n\n`);
       res.write(`event: endpoint\ndata: ${endpointUri}\n\n`);
@@ -1092,7 +1109,7 @@ const server = http.createServer(async (req, res) => {
       const cleanup = () => {
         clearInterval(ping);
         sseSessions.delete(sseId);
-        sseSessionTokens.delete(sseId);
+        sseAuthority.close(sseId);
       };
       req.on('close', cleanup);
       res.on('close', cleanup);
@@ -1107,19 +1124,21 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && url.pathname === '/sse') {
-      const sessionId = crypto.randomBytes(8).toString('hex');
+      const binding = sseAuthority.open({ principal, credential: requestCredential, endpoint: '/messages' });
+      if (!binding) return sendJson(res, 403, { error: 'sse_role_unavailable' });
+      const { id: sessionId, token: sseToken } = binding;
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       sseSessions.set(sessionId, res);
-      const sseToken = crypto.randomBytes(16).toString('hex');
-      sseSessionTokens.set(sessionId, sseToken);
       const q = TOKEN ? `?token=${sseToken}&sessionId=${sessionId}` : `?sessionId=${sessionId}`;
       res.write(`event: endpoint\ndata: /messages${q}\n\n`);
       const ping = setInterval(() => res.write(': ping\n\n'), 25000);
-      req.on('close', () => {
+      const cleanup = () => {
         clearInterval(ping);
         sseSessions.delete(sessionId);
-        sseSessionTokens.delete(sessionId);
-      });
+        sseAuthority.close(sessionId);
+      };
+      req.on('close', cleanup);
+      res.on('close', cleanup);
       return;
     }
 

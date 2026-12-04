@@ -48,6 +48,11 @@ Persist completion event before reply and publication. Event fields: event_id, c
 
 Add role-aware auth/pairing module, adapter registry, agent registry, event journal, role-filtered MCP catalog/dispatch in `server.js`, `lib/mcp.js`, `lib/tools.js`; integrate durable stores and TUI onboarding. Existing auth/session/tunnel logic remains compatible. Implement version negotiation, schema discovery and revocation tests. Isolated tests: approved/denied/expired pairing, stolen/replayed challenge, mismatched project/pane/session, duplicate registration, unknown version/manual fallback, existing client config preserved, offline reconnect, role escalation attempts, revoked token, event ordering, oversized summaries, display unknown, run vs task completion, existing file result reconciliation. Wire tests for each role and observer isolation; no live credentials in fixtures.
 
+### Bounded wire-authority acceptance
+
+- [x] P02-SSE-1: preserve the authenticated role and exact stream ownership on both legacy SSE endpoint forms; reauthenticate on every POST, reject revoked/stale credentials, cross-stream injection and endpoint-token use on unrelated routes. Preserve direct streamable HTTP and legitimate supervisor compatibility. Test disposable actual HTTP and registered agent/observer credentials. On base 9a63c07, the disposable regression reproduced a role escalation (agent endpoint was classified as supervisor, exit 1); fixed role/path/session binding and reauthentication, then focused 19/19 and expanded 29/29 passed (exit 0). No live credential or pane used. Independent review/main integration remain P02-SSE-2.
+- [ ] P02-SSE-2: independent review and main integration, including P15-D2 role/capability compatibility.
+
 Acceptance: enabling a tab can guide approved configuration and register a supported client without granting supervisor privileges; an agent can explicitly report its own progress and final displayed summary; the server persists it and the supervisor can retrieve it once.
 
 ## Reference starting points
