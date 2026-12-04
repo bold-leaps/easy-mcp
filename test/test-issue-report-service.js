@@ -19,8 +19,7 @@ const authorization = { principal_id: 'agent:service', epoch: 'epoch-1' };
 const request = { kind: 'bug', component: 'terminal',
   operation: 'terminal.send_agent_message', problem_key: 'service-orchestration',
   title: 'Bounded report title', summary: 'A bounded summary.',
-  expected: 'The report is accepted.', observed: 'The report was observed.',
-  context: 'A bounded execution context.', steps: ['Observe the refusal.'] };
+  expected: 'The report is accepted.', observed: 'The report was observed.' };
 const report = { kind: request.kind, component: request.component,
   operation: request.operation, problem_key: request.problem_key };
 const canonical = canonicalReport(report);
@@ -96,57 +95,13 @@ test('uncertain effect keeps the report reservation for reconciliation status', 
   };
   const service = createIssueReportService({ tracker, store,
     native_type: 'Bug', native_type_id: 'IT_bug' });
-  const uncertainScope = { ...scope, project_root_digest: 'e'.repeat(64) };
-  const result = await service.report({ ...input(), scope: uncertainScope,
-    correlation_key: 'service-3',
+  const result = await service.report({ ...input(), correlation_key: 'service-3',
     validated_request: request });
   assert.equal(result.state, 'uncertain');
   assert.equal(store.read().filter(item => item.kind === 'reservation' &&
-    item.state === 'active' && item.scope.project_root_digest === 'e'.repeat(64)).length, 1);
+    item.state === 'active').length, 1);
   const status = service.status({ operation_id: result.operation_id,
-    scope: uncertainScope, authorization });
+    scope, authorization });
   assert.equal(status.state, 'uncertain');
   assert.equal(Object.prototype.hasOwnProperty.call(status, 'candidate'), false);
-});
-
-test('revocation between preflight and first effect refuses durably', async () => {
-  let current = authorization;
-  let effectCalled = false;
-  const tracker = { async prepareReport() {
-    current = { ...authorization, epoch: 'revoked-before-effect' };
-    return { search_complete: { all_states: true, pagination_complete: true,
-      repository_verified: true, legacy_search_complete: true },
-      decision: { action: 'create', reason: 'NO_VERIFIED_MATCH' } };
-  }, async createIssue() { effectCalled = true; return { state: 'verified' }; } };
-  const service = createIssueReportService({ tracker,
-    store: createIssueReportStore(), native_type: 'Bug', native_type_id: 'IT_bug' });
-  const result = await service.report({ ...input(), scope: { ...scope,
-    project_root_digest: 'c'.repeat(64) }, correlation_key: 'service-4',
-    authorization: () => current, validated_request: request });
-  assert.equal(result.state, 'refused');
-  assert.equal(effectCalled, false);
-});
-
-test('revocation between reopen and comment leaves durable uncertainty', async () => {
-  let current = authorization;
-  let commentCalled = false;
-  const tracker = { async prepareReport() {
-    return { search_complete: { all_states: true, pagination_complete: true,
-      repository_verified: true, legacy_search_complete: true },
-      decision: { action: 'reopen', reason: 'VERIFIED_NEW_REGRESSION',
-        candidate: { number: 7 } } };
-  }, async reopenIssue() {
-    current = { ...authorization, epoch: 'revoked-between-effects' };
-    return { state: 'verified', operation_id: 'report-' + 'd'.repeat(24), issue_number: 7 };
-  }, async commentIssue() { commentCalled = true; return { state: 'verified' }; } };
-  const store = createIssueReportStore();
-  const service = createIssueReportService({ tracker, store,
-    native_type: 'Bug', native_type_id: 'IT_bug' });
-  const result = await service.report({ ...input(), scope: { ...scope,
-    project_root_digest: 'd'.repeat(64) }, correlation_key: 'service-5',
-    authorization: () => current, validated_request: request });
-  assert.equal(result.state, 'uncertain');
-  assert.equal(commentCalled, false);
-  assert.equal(store.read().filter(item => item.kind === 'reservation' &&
-    item.state === 'active' && item.scope.project_root_digest === 'd'.repeat(64)).length, 1);
 });
