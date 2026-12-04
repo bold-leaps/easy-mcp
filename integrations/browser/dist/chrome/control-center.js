@@ -71,7 +71,8 @@ function render(data) {
   for (const item of data.queue || []) { const row = document.createElement('article'); const text = document.createElement('textarea'); text.value = item.message_text; text.maxLength = 16384; text.setAttribute('aria-label', 'Queued message'); const binding = data.bindings.find(entry => entry.binding_id === item.binding_id); const details = conversationDetails(item.conversation_key || binding?.conversation_key); const label = document.createElement('small'); label.textContent = `${binding?.target_title || `Conversation ${details.id}`} · ${details.profile} · ${item.delivery_state} · ${item.task_id || 'manual'} · binding ${item.binding_id} · revision ${item.revision}`; row.append(label, text); const common = { surface: 'control', bindingId: item.binding_id, bindingRevision: binding?.revision, queueId: item.queue_id, revision: item.revision }; row.append(button('Save', () => runMutation({ ...common, type: 'queue_edit', text: text.value }, label, row)), button(item.paused ? 'Resume' : 'Pause', () => runMutation({ ...common, type: 'queue_state', action: item.paused ? 'resume' : 'pause' }, label, row)), button('Cancel', () => runMutation({ ...common, type: 'queue_state', action: 'cancel' }, label, row)), button('Mark handled', () => runMutation({ ...common, type: 'queue_handled' }, label, row)), button('Archive', () => runMutation({ ...common, type: 'queue_archive' }, label, row)), button('Move up', () => runMutation({ ...common, type: 'queue_reorder', direction: 'up' }, label, row)), button('Move down', () => runMutation({ ...common, type: 'queue_reorder', direction: 'down' }, label, row))); queue.append(row); }
   if (!data.queue?.length) queue.innerHTML = '<p class="empty-state">No pending completion notifications.</p>';
 }
-function renderWorkers(assignments = []) {
+function renderWorkers(assignments = [], health = null) {
+  const healthNode = document.querySelector('#worker-health'); if (healthNode) { healthNode.textContent = health?.state === 'capacity_exhausted' ? `Worker retention is full (${health.unresolved || 0} unresolved). Reconcile terminal history before accepting more work.` : `Worker bridge health: ${health?.state || 'not polled'}`; healthNode.className = `status-message ${health?.state === 'capacity_exhausted' ? 'error' : ''}`; }
   const section = document.querySelector('#worker-assignments'); if (!section) return; section.innerHTML = '';
   if (!assignments.length) { section.innerHTML = '<p class="empty-state">No worker assignments available.</p>'; return; }
   for (const assignment of assignments) {
@@ -79,7 +80,8 @@ function renderWorkers(assignments = []) {
     const title = document.createElement('strong'); title.textContent = `${assignment.assignment_id} · ${assignment.state} · revision ${assignment.revision}`;
     const detail = document.createElement('p'); detail.textContent = `Role ${assignment.role_intent} · worker ${assignment.worker_id} · task ${assignment.task_id} · target ${assignment.target?.binding_id || 'unknown'} / ${assignment.target?.conversation_key || 'unknown'} · ${assignment.scope.server_id}/${assignment.scope.workspace_id} · scope ${assignment.scope_key || 'legacy/ambiguous'}`;
     const payload = document.createElement('pre'); payload.textContent = JSON.stringify(assignment.payload, null, 2); payload.className = 'worker-payload';
-    row.append(title, detail, payload);
+    const outcome = document.createElement('p'); outcome.textContent = assignment.state === 'unavailable' ? `Action unavailable: ${assignment.unavailable_reason || 'scope revoked or forgotten'}` : assignment.result ? 'Terminal result recorded for independent review.' : assignment.acknowledgement ? 'Acknowledgement recorded; awaiting terminal result.' : 'Awaiting explicit worker acknowledgement.';
+    row.append(title, detail, outcome, payload);
     const exact = { assignment_key: assignment.assignment_key, scope_key: assignment.scope_key, assignment_id: assignment.assignment_id, revision: assignment.revision, attempt_id: assignment.attempt_id, target: assignment.target };
     if (assignment.state === 'queued') row.append(button('Acknowledge exact assignment', () => workerMutation({ type: 'worker_ack', ...exact }, row)));
     if (['acknowledged', 'running'].includes(assignment.state)) row.append(button('Mark completed', () => workerMutation({ type: 'worker_result', ...exact, outcome: 'completed', summary: window.prompt('Result summary (optional):') || '' }, row)), button('Mark failed', () => workerMutation({ type: 'worker_result', ...exact, outcome: 'failed', summary: window.prompt('Failure summary:') || '' }, row)));
@@ -88,7 +90,7 @@ function renderWorkers(assignments = []) {
   }
 }
 function workerMutation(message, row) { Array.from(row.querySelectorAll('button')).forEach(item => { item.disabled = true; }); return invoke(message).then(refreshWorkers).catch(error => { setStatus('worker-status', `Worker update rejected: ${error.message}`, 'error'); }); }
-function refreshWorkers() { return invoke({ type: 'worker_snapshot', surface: 'control' }).then(result => { renderWorkers(result.assignments); return result; }); }
+function refreshWorkers() { return invoke({ type: 'worker_snapshot', surface: 'control' }).then(result => { renderWorkers(result.assignments, result.health); return result; }); }
 function bindWorkerFlow() {
   const form = document.querySelector('#worker-form'); if (!form) return;
   document.querySelector('#refresh-workers').onclick = () => refreshWorkers().catch(error => setStatus('worker-status', error.message, 'error'));
