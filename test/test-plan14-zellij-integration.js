@@ -56,7 +56,7 @@ test('real upstream Zellij delivers inert Unicode paste and Enter to the selecte
     result = run(['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], env);
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const panes = JSON.parse(result.stdout);
-    const receiver = panes.find(item => String(item.pane_command || '').includes('plan14-receiver'));
+    const receiver = panes.find(item => !item.is_plugin && !item.exited && String(item.pane_command || item.terminal_command || '').includes('plan14-receiver'));
     assert.ok(receiver, result.stdout);
     const paneId = String(receiver.id);
 
