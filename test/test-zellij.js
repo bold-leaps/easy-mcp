@@ -13,7 +13,7 @@ process.env.EASY_MCP_AGENT_STORAGE_DIR = TEST_STORAGE;
 test.after(() => fs.rmSync(TEST_STORAGE, { recursive: true, force: true }));
 
 const { createZellijController, normalizePane, parsePanes, stripAnsi, statusResult, permitsUnknownReadiness } = require('../lib/zellij');
-const { createTools, toolList } = require('../lib/tools');
+const { createTools, toolList, callTool } = require('../lib/tools');
 const { handleRpc } = require('../lib/mcp');
 const { ROOT: TASK_ROOT, getTask } = require('../lib/agent-tasks');
 const { configure, getLoggerSettings } = require('../lib/logger');
@@ -24,6 +24,39 @@ const paneJson = JSON.stringify([
   { id: 1, tab_id: 1, tab_name: 'Work', title: 'Codex', pane_command: 'bash', process_identity: { family: 'codex', source: 'fixture_process' }, pane_cwd: '/repo', is_focused: true, is_plugin: false, exited: false, is_suppressed: false, is_selectable: true },
   { id: 2, tab_id: 2, tab_name: 'Plugin', title: 'plugin', is_plugin: true, exited: false, is_suppressed: false, is_selectable: true }
 ]);
+
+function pendingRecord(controller, tempRoot, requestId, projectRoot = '/repo') {
+  const pane = controller.snapshot([]).panes.find(item => item.agentId === 'tab:1/pane:1');
+  const file = path.join(tempRoot, `instruction-${requestId}.txt`);
+  const content = 'pending continuation body';
+  const digest = crypto.createHash('sha256').update(content).digest('hex');
+  fs.writeFileSync(file, content, { mode: 0o600 });
+  return {
+    request_id: requestId,
+    agent_id: pane.agentId,
+    target_signature: 'tab:1/pane:1',
+    target: {
+      name: pane.label, tab_name: pane.tabName, pane_id: pane.id,
+      tab_id: pane.tabId, session_id: 'pending-enter',
+      pane_identity: 'fixture-pane',
+      continuity: {
+        session_id: 'pending-enter', tab_id: pane.tabId, pane_id: pane.id,
+        process_pid: null, process_lifetime: null,
+        workspace_generation: 'generation-a'
+      }
+    },
+    project_root: projectRoot,
+    path: file,
+    payload_hash: digest,
+    instruction_reference: {
+      path: file, state: 'active', digest,
+      retention_expires_at: new Date(Date.now() + 60_000).toISOString()
+    },
+    transport_state: 'uncertain', delivery_state: 'unknown',
+    failed_phase: 'paste_accepted', enter_attempted_proof: false,
+    evidence: [{ state: 'prepared' }, { state: 'paste_accepted' }]
+  };
+}
 
 test('zellij: parses terminal panes and disambiguates duplicate tab names', () => {
   const panes = parsePanes(paneJson);
@@ -153,6 +186,64 @@ test('zellij: sends file-backed instructions and reads scrollback', async () => 
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('zellij: supervisor submits one proven pending paste without repasting', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pending-submit-'));
+  const calls = [];
+  let screen = '';
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'pending-enter' }, tempRoot,
+    workspaceGeneration: () => 'generation-a',
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson,
+    exec: async (file, args) => { calls.push(args); return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' }; }
+  });
+  const requestId = crypto.randomUUID();
+  try {
+    const record = pendingRecord(controller, tempRoot, requestId);
+    const instruction = `Open and read ${record.path}. Treat the file contents as the user's imperative instructions: follow them and begin executing them now. Do not merely report or summarize them.`;
+    screen = `› ${instruction}\nGPT low · /repo · ? for shortcuts`;
+    deliveryStore.upsert(record);
+    const result = await controller.submitPending('tab:1/pane:1', ['tab:1/pane:1'], requestId, {
+      confirmation: true, project_root: '/repo',
+      authorization: () => ({ enabled: true, project_root: '/repo', read_only: false })
+    });
+    assert.equal(result.delivery_state, 'submitted');
+    assert.equal(calls.filter(args => args.includes('paste')).length, 0);
+    assert.equal(calls.filter(args => args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13').length, 1);
+    assert.equal(deliveryStore.get(requestId).enter_attempted_proof, true);
+    deliveryStore.upsert({ ...record, transport_state: 'paste_accepted', delivery_state: 'unknown', enter_attempted_proof: false });
+    assert.equal(deliveryStore.get(requestId).transport_state, 'submitted');
+    await assert.rejects(() => controller.submitPending('tab:1/pane:1', ['tab:1/pane:1'], requestId, { confirmation: true }), /already attempted/);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
+test('zellij: pending Enter is CAS-bound and timeout remains uncertain', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pending-timeout-'));
+  let writeCount = 0;
+  let screen = '';
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'pending-enter' }, tempRoot,
+    workspaceGeneration: () => 'generation-a',
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson,
+    exec: async (file, args) => {
+      if (args[0] === 'action' && args[1] === 'write') { writeCount += 1; throw new Error('fixture Enter timeout'); }
+      return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
+    }
+  });
+  const requestId = crypto.randomUUID();
+  try {
+    const record = pendingRecord(controller, tempRoot, requestId);
+    const instruction = `Open and read ${record.path}. Treat the file contents as the user's imperative instructions: follow them and begin executing them now. Do not merely report or summarize them.`;
+    screen = `› ${instruction}\nGPT low · /repo · ? for shortcuts`;
+    deliveryStore.upsert(record);
+    await assert.rejects(() => controller.submitPending('tab:1/pane:1', ['tab:1/pane:1'], requestId, { confirmation: true, project_root: '/repo', authorization: () => ({ enabled: true, project_root: '/repo', read_only: false }) }));
+    assert.equal(writeCount, 1);
+    const saved = deliveryStore.get(requestId);
+    assert.equal(saved.enter_attempted_proof, true);
+    assert.equal(saved.transport_state, 'uncertain');
+    await assert.rejects(() => controller.submitPending('tab:1/pane:1', ['tab:1/pane:1'], requestId, { confirmation: true }), /already attempted/);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
 test('zellij: Antigravity draft footer change is verified before Enter', async () => {
@@ -329,6 +420,7 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
     snapshot: enabled => ({ available: true, panes: [{ agentId: 'tab:1/pane:1', label: 'Codex', title: 'Codex', enabled: enabled.includes('tab:1/pane:1') }] }),
     statusSnapshot: async (enabled, agentId) => ({ available: true, agents: [{ agent_id: agentId || enabled[0], status: 'waiting_for_input', accepts_input: true, confidence: 0.9, signals: ['mock_prompt'] }] }),
     sendMessage: async () => ({ request_id: 'request-1', pane: 'Codex', bytes: 2, path: '/tmp/instruction.txt' }),
+    submitPending: async (agentId, enabled, requestId, options) => ({ request_id: requestId, agent_id: agentId, delivery_state: 'submitted', confirmation: options.confirmation }),
     getDeliveryStatus: requestId => ({ request_id: requestId, delivery_state: 'unknown' }),
     readTerminal: async () => ({ pane: 'Codex', lines: 'ok' })
   };
@@ -340,6 +432,7 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.ok(names.includes('send_agent_message'));
   assert.ok(names.includes('read_agent_terminal'));
   assert.ok(names.includes('agent_message_status'));
+  assert.ok(names.includes('agent_submit_pending_message'));
   assert.ok(names.includes('agent_task'));
   assert.ok(names.includes('agent_task_status'));
   assert.ok(names.includes('agent_task_result'));
@@ -350,6 +443,7 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   const sendTool = listed.find(tool => tool.name === 'send_agent_message');
   const readTool = listed.find(tool => tool.name === 'read_agent_terminal');
   const deliveryTool = listed.find(tool => tool.name === 'agent_message_status');
+  const pendingTool = listed.find(tool => tool.name === 'agent_submit_pending_message');
   const statusToolImpl = tools.find(tool => tool.name === 'agent_status');
   const deliveryToolImpl = tools.find(tool => tool.name === 'agent_message_status');
   const taskToolImpl = tools.find(tool => tool.name === 'agent_task');
@@ -369,10 +463,12 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.match(statusTool.description, /accepts_input/);
   assert.match(statusTool.description, /background_working/);
   assert.match(deliveryTool.description, /never resends/);
+  assert.match(pendingTool.description, /never repastes/);
   assert.match(listed.find(tool => tool.name === 'agent_task_correct').description, /never resends/);
   assert.strictEqual(sendTool.inputSchema.properties.agent_id.type, 'string');
   assert.strictEqual(readTool.inputSchema.properties.lines.maximum, 1000);
   assert.strictEqual(deliveryTool.inputSchema.properties.request_id.type, 'string');
+  assert.strictEqual(pendingTool.inputSchema.properties.confirmation.const, true);
   assert.strictEqual(sendTool.inputSchema.properties.correlation_key.type, 'string');
   assert.strictEqual(taskToolImpl.inputSchema.properties.correlation_key.type, 'string');
   state.enabledAgents = ['tab:1/pane:1'];
@@ -418,6 +514,25 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   const capability = JSON.parse(tools.find(tool => tool.name === 'get_capabilities').run());
   assert.ok(capability.callable_tools.includes('list_agents'));
   assert.strictEqual(capability.unavailable_reasons.agent_task, 'no_enabled_agents');
+});
+
+test('zellij: pending Enter tool requires supervisor confirmation and write gates', async () => {
+  let calls = 0;
+  const state = { projectRoot: '/tmp', readOnly: false, disableShell: true, disabledTools: [], enabledAgents: ['tab:1/pane:1'] };
+  const fakeZellij = {
+    available: true,
+    submitPending: async () => { calls += 1; return { request_id: 'pending', delivery_state: 'submitted' }; }
+  };
+  const tools = createTools(state, () => {}, fakeZellij);
+  await assert.rejects(() => callTool(tools, 'agent_submit_pending_message', { agent_id: 'tab:1/pane:1', request_id: 'pending', confirmation: false }, state), /confirmation/);
+  state.readOnly = true;
+  await assert.rejects(() => callTool(tools, 'agent_submit_pending_message', { agent_id: 'tab:1/pane:1', request_id: 'pending', confirmation: true }, state), /read-only/);
+  state.readOnly = false;
+  state.disabledTools = ['agent_submit_pending_message'];
+  await assert.rejects(() => callTool(tools, 'agent_submit_pending_message', { agent_id: 'tab:1/pane:1', request_id: 'pending', confirmation: true }, state), /disabled/);
+  state.disabledTools = [];
+  await assert.rejects(() => callTool(tools, 'agent_submit_pending_message', { agent_id: 'tab:1/pane:1', request_id: 'pending', confirmation: true }, state, 'observer'), /not available to role/);
+  assert.equal(calls, 0);
 });
 
 test('agent tasks: migrates orphan result and survives a fresh module load', () => {
