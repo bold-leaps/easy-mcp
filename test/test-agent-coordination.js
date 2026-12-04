@@ -23,6 +23,12 @@ test('pairing, registration, scoped reports, replay, observer filtering, and rev
   const agentId = 'tab:21/pane:22';
   const pairing = coordination.createPairing({ role: 'agent', agentId, projectRoot: project, target: { agent_id: agentId, session_id: 'fixture-session', pane_identity: 'fixture-pane' }, clientFamily: 'fixture' });
   const registration = coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project, clientFamily: 'fixture', clientVersion: '0.0-test', capabilities: { progress: true }, protocolVersion: '1' });
+  for (const guidance of [pairing.reporting_guidance, registration.reporting_guidance]) {
+    assert.match(guidance, /submit_issue_report only if your authenticated connection discovers and permits it/);
+    assert.match(guidance, /do not recursively report/);
+    assert.ok(!guidance.includes(registration.token));
+    assert.ok(!guidance.includes(pairing.pairing_code));
+  }
   const principal = coordination.authenticate(registration.token, 'different-master');
   assert.equal(principal.role, 'agent');
   assert.equal(principal.agent_instance_id, registration.agent_instance_id);
@@ -31,6 +37,7 @@ test('pairing, registration, scoped reports, replay, observer filtering, and rev
   assert.throws(() => coordination.registerWithPairing({ pairingCode: pairing.pairing_code, agentId, projectRoot: project }), /invalid|expired|revoked|used/);
   const session = coordination.registerSession(principal, { agent_instance_id: registration.agent_instance_id, session_id: registration.session_id, capabilities: { completion: true } });
   assert.equal(session.session_generation, 1);
+  assert.equal(session.reporting_guidance, registration.reporting_guidance);
   const heartbeat = coordination.heartbeat(principal, 1, 'working');
   assert.equal(heartbeat.accepted, true);
   assert.throws(() => coordination.heartbeat(principal, 0), /positive/);
@@ -68,6 +75,10 @@ test('pairing, registration, scoped reports, replay, observer filtering, and rev
 
   const observerPairing = coordination.createPairing({ role: 'observer', projectRoot: project, scopes: { agent_instance_id: registration.agent_instance_id } });
   const observerRegistration = coordination.registerWithPairing({ pairingCode: observerPairing.pairing_code, projectRoot: project });
+  assert.match(observerPairing.reporting_guidance, /not authorized to submit issue reports/);
+  assert.match(observerRegistration.reporting_guidance, /Notify the supervisor/);
+  assert.doesNotMatch(observerRegistration.reporting_guidance, /submit_issue_report/);
+  assert.ok(!observerRegistration.reporting_guidance.includes(observerRegistration.token));
   const observer = coordination.authenticate(observerRegistration.token, 'different-master');
   const feed = events.list(observer, { cursor: 0, include_summary: false });
   assert.ok(feed.events.some(event => event.event_id === completion.event_id));
@@ -167,6 +178,7 @@ test('adapter manifests stay explicitly unverified and provide manual fallback',
   const fallback = adapters.manualFallback('unknown-family');
   assert.equal(fallback.verified, false);
   assert.ok(fallback.instructions.some(line => line.includes('does not install') || line.includes('client family')));
+  assert.ok(fallback.instructions.some(line => /submit_issue_report only if your authenticated connection discovers and permits it/.test(line)));
 });
 
 test('native goal routes are present only behind the existing native capability gate', () => {

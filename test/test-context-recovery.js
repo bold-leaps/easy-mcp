@@ -173,11 +173,12 @@ it('recovery reserves actions durably, marks thrown transport uncertain, and bin
 
   const record = store.begin({ fault, idempotencyKey: 'successful', ...scope });
   let currentBinding = { session_id: 'old-session', agent_id: 'agent', pane_identity: 'pane', workspace: '/tmp/project' };
+  let bootstrapInput;
   const adapter = {
     capabilities: () => ({ compaction: true, new_session: true, bootstrap: true, session_binding: currentBinding }),
     compact() { return { state: 'succeeded', receipt: 'compact-1' }; },
     newSession() { currentBinding = { session_id: 'new-session', agent_id: 'agent', pane_identity: 'pane', workspace: '/tmp/project' }; return { state: 'confirmed', receipt: 'session-2', session_binding: currentBinding }; },
-    bootstrap() { return { state: 'acknowledged', receipt: 'bootstrap-1' }; }
+    bootstrap(input) { bootstrapInput = input; return { state: 'acknowledged', receipt: 'bootstrap-1' }; }
   };
   const controller = createRecoveryActionController({ store, consent: () => true, adapter });
   store.transition(record.recovery_id, 'diagnosed');
@@ -190,6 +191,12 @@ it('recovery reserves actions durably, marks thrown transport uncertain, and bin
   assert.equal(session.state, 'confirmed');
   const handover = store.get(record.recovery_id).handover;
   assert.equal(controller.bootstrap(record.recovery_id, { handover, idempotencyKey: 'bootstrap' }).state, 'acknowledged');
+  assert.deepEqual(bootstrapInput.handover, handover);
+  assert.deepEqual(store.get(record.recovery_id).handover, handover);
+  assert.equal(Object.prototype.hasOwnProperty.call(handover, 'reporting_guidance'), false);
+  assert.match(bootstrapInput.reporting_guidance, /submit_issue_report only if your authenticated connection discovers and permits it/);
+  assert.match(bootstrapInput.reporting_guidance, /do not recursively report/);
+  assert.ok(!bootstrapInput.reporting_guidance.includes(scope.workspace));
   assert.equal(store.get(record.recovery_id).stage, 'recovered');
   fs.rmSync(dir, { recursive: true, force: true });
 });
