@@ -8,6 +8,7 @@ const {
   markerForReport,
   normalizeProblemKey,
   observationMarker,
+  operationForId,
   renderEvidence,
   resolveNativeType,
   sanitizeEvidence,
@@ -265,4 +266,16 @@ test('same fingerprint with a conflicting marker tuple refuses mutation', () => 
       state: 'open'
     }]
   }).reason, 'FINGERPRINT_METADATA_CONFLICT');
+});
+
+test('internal operations and exact operation components canonicalize directly', () => {
+  const operation = operationForId('recovery.context');
+  assert.equal(operation.component, 'recovery');
+  const result = canonicalReport({ kind: 'maintenance', component: 'recovery',
+    operation: 'recovery.context', problem_key: 'context-recovery' });
+  assert.deepEqual(result.canonical_tuple, ['easy-mcp-issue-v1',
+    'maintenance', 'recovery', 'recovery.context', 'context-recovery']);
+  assert.throws(() => canonicalReport({ kind: 'maintenance', component: 'git',
+    operation: 'recovery.context', problem_key: 'context-recovery' }),
+  { code: 'CANONICAL_METADATA_CONFLICT' });
 });
