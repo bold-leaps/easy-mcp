@@ -204,6 +204,15 @@ test('zellij: supervisor submits one proven pending paste without repasting', as
     const instruction = `Open and read ${record.path}. Treat the file contents as the user's imperative instructions: follow them and begin executing them now. Do not merely report or summarize them.`;
     screen = `› ${instruction}\nGPT low · /repo · ? for shortcuts`;
     deliveryStore.upsert(record);
+    // The requested agent, authorization check, lock and actual delivery
+    // must all name the same target, even when both panes are enabled.
+    const beforeWrongTarget = calls.length;
+    await assert.rejects(() => controller.submitPending('tab:0/pane:0', ['tab:0/pane:0', 'tab:1/pane:1'], requestId, {
+      confirmation: true, project_root: '/repo',
+      authorization: () => ({ enabled: true, project_root: '/repo', read_only: false })
+    }), /bound to a different agent/);
+    assert.equal(calls.length, beforeWrongTarget);
+    assert.equal(deliveryStore.getCurrent(requestId).enter_attempted_proof, false);
     const result = await controller.submitPending('tab:1/pane:1', ['tab:1/pane:1'], requestId, {
       confirmation: true, project_root: '/repo',
       authorization: () => ({ enabled: true, project_root: '/repo', read_only: false })
@@ -215,6 +224,45 @@ test('zellij: supervisor submits one proven pending paste without repasting', as
     deliveryStore.upsert({ ...record, transport_state: 'paste_accepted', delivery_state: 'unknown', enter_attempted_proof: false });
     assert.equal(deliveryStore.get(requestId).transport_state, 'submitted');
     await assert.rejects(() => controller.submitPending('tab:1/pane:1', ['tab:1/pane:1'], requestId, { confirmation: true }), /already attempted/);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
+test('zellij: pending Enter refuses a changed durable reference, invalid expiry and unsafe file', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pending-record-race-'));
+  const requestId = crypto.randomUUID();
+  let screen = '', writeCount = 0, changeDuringCapture = false;
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'pending-enter' }, tempRoot,
+    workspaceGeneration: () => 'generation-a',
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson,
+    exec: async (file, args) => {
+      if (args.includes('write')) writeCount++;
+      if (args.includes('dump-screen') && changeDuringCapture) {
+        const current = deliveryStore.getCurrent(requestId);
+        deliveryStore.upsert({ ...current, transport_state: 'expired', instruction_reference: { ...current.instruction_reference, state: 'expired' } });
+        changeDuringCapture = false;
+      }
+      return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
+    }
+  });
+  const submit = () => controller.submitPending('tab:1/pane:1', ['tab:1/pane:1'], requestId, {
+    confirmation: true, project_root: '/repo',
+    authorization: () => ({ enabled: true, project_root: '/repo', read_only: false })
+  });
+  try {
+    const record = pendingRecord(controller, tempRoot, requestId);
+    screen = `› Open and read ${record.path}. Treat the file contents as the user's imperative instructions: follow them and begin executing them now. Do not merely report or summarize them.\nGPT low · /repo · ? for shortcuts`;
+    deliveryStore.upsert({ ...record, instruction_reference: { ...record.instruction_reference, retention_expires_at: 'invalid' } });
+    await assert.rejects(submit, /missing, expired, or out of scope/);
+    deliveryStore.upsert(record);
+    fs.chmodSync(record.path, 0o644);
+    await assert.rejects(submit, /private file/);
+    fs.chmodSync(record.path, 0o600);
+    changeDuringCapture = true;
+    await assert.rejects(submit, /record changed before Enter/);
+    assert.equal(writeCount, 0);
+    assert.equal(deliveryStore.getCurrent(requestId).transport_state, 'expired');
+    assert.equal(deliveryStore.getCurrent(requestId).enter_attempted_proof, false);
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
