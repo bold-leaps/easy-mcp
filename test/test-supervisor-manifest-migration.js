@@ -143,3 +143,29 @@ test('v2 adds exactly five criteria and blocks a previously accepted release unt
   assert.deepEqual(after.eligible.map(item => item.id), ['p15-taxonomy']);
   assert.deepEqual(next.acceptance, []);
 });
+
+test('v3 adds the missing transport/native/restart/reliability gates without erasing evidence', t => {
+  const v3 = require('../docs/plans/acceptance-backlog-v3.json');
+  const store = fixture(t);
+  const old = store.seedManifest(v2).state;
+  const attempts = old.work_items.map(item => {
+    const binding = { scope, work_item_id: item.id, attempt_id: 'attempt:' + item.id,
+      task_id: 'task:' + item.id, criteria_revision: item.criteria_revision,
+      acceptance_scope: item.acceptance_scope };
+    return { ...binding, state: 'completed', result: { ...binding, state: 'completed', digest: 'a'.repeat(64) },
+      review: { ...binding, independent: true, outcome: 'accepted', evidence: 'Fixture independent review', result_digest: 'a'.repeat(64) } };
+  });
+  const project = state => projectBacklog({ scope, inventory_complete: true, policy_revision: state.policy_revision,
+    items: state.work_items.map(item => ({ ...item, scope, objective: item.text })), attempts });
+  assert.equal(project(old).state, 'complete');
+  const next = store.migrateManifest({ previous_manifest: v2, next_manifest: v3, expected_revision: 0 }).state;
+  assert.equal(next.policy_revision, 3);
+  assert.equal(next.work_items.length, old.work_items.length + 10);
+  const fresh = next.work_items.filter(item => !old.work_items.some(prior => prior.id === item.id));
+  assert.ok(fresh.every(item => item.state === 'pending'));
+  assert.ok(fresh.some(item => item.id === 'p14-delivery'));
+  assert.ok(fresh.some(item => item.id === 'p-native-first-dispatch'));
+  assert.notEqual(project(next).state, 'complete');
+  assert.equal(project(next).items.find(item => item.id === 'p-release-evidence').state, 'reconcile');
+  assert.equal(store.seedManifest(v3).idempotent, true);
+});
