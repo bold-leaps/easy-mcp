@@ -73,29 +73,33 @@ or focus fallback.
 - [x] P14-FORCE-20.4: unconditional first Enter regardless of composer/readiness; observe after each; early stop or maximum three attempts, with bounded receipts.
 - [x] P14-FORCE-20.5: disposable Linux and Windows tests for unknown/wrapped composer, three attempts, early stop, observation/transport uncertainty, repeat call, revocation, replacement and journal failures; do not run unsafe Windows home-mutating fixtures until GH-19 is addressed.
 - [x] P14-FORCE-20.6: independent review, required integration tests, main integration and task branch retirement.
-- [ ] P14-FORCE-20.7: separately authorized deployment and harmless live acceptance; distinguish transport, observed submission and agent acknowledgment.
+- [x] P14-FORCE-20.7: separately authorized deployment and harmless live acceptance; distinguish transport, observed submission and agent acknowledgment.
+- [x] P14-FORCE-20.8: correct live Windows missing optional process-lifetime evidence: matching session/tab/pane/workspace still required; positively detected replacement or loss of previously known lifetime refused. Native Windows focused suite 12/12 passed twice, including absent PID/lifetime and changed workspace regressions. Independent review, committed integration and live acceptance are complete.
 
-Verification to date: the Windows force-submit/catalog/policy lane passes 22
+Verification to date: the Windows force-submit/catalog/policy lane passes 25
 tests, including the GH-19 `HOME`/`USERPROFILE` and `os.homedir()` isolation
-assertion. The dedicated force-submit tests pass 9/9, covering three bounded
+assertion. The dedicated force-submit tests pass 12/12 twice, covering three bounded
 attempts, early positive observation, authorization revocation, process
 replacement, concurrent callers, restart fencing, transport timeout and
-journal failure and post-Enter replacement. The Windows Zellij lane passes 54/54 with one existing
-`/proc` fixture skip; pending-enter corrections pass 6/6, the live acceptance
-lane is skipped unless explicitly enabled, coordination passes 8/8, and
+journal failure, post-Enter replacement, and missing optional process lifetime.
+The Windows Zellij lane passes 54 tests with one existing `/proc` fixture
+skip; pending-enter corrections pass 6/6, coordination passes 8/8, and
 locking plus retention passes 22/22. The Linux force/catalog/policy lane
-passes 22/22 and its Zellij lane has the same 54-pass/one-skip result. These
-are bounded lanes; the unsafe full-suite invocation was not run. Clean-machine,
-live-delivery, crash/power-loss and deployment acceptance remain open until
-separately verified.
+passes 25/25 and its Zellij lane has the same 54-pass/one-skip result. These
+are bounded lanes; the unsafe full-suite invocation was not run. The
+owner-authorized live canary used prior request
+`499624e7-27e2-4ff5-9746-e6a08f3d9dae`: one Enter was accepted, the result was
+`submitted_observed`, and independent terminal readback returned the exact
+harmless reply `RF-WIN-FORCE-7084860-OK`. This proves transport and observed
+terminal response, not agent acknowledgement. Clean-machine, power-loss and
+managed-restart acceptance remain open.
 
 Integration verification: the corrected commits were independently reviewed
 with an approved-for-integration verdict, fast-forwarded into local `main` at
 `d3283c4bfd2ec8cd59912f922e75de9cb9d7e555`, and rerun there in the same
-bounded lanes. The force-submit task worktree and branch are retired after
-this verification. P14-FORCE-20.7 remains open because no controlled
-deployment, live canary, clean-machine acceptance or power-loss test was
-authorized or claimed.
+bounded lanes. The owner-authorized live canary then passed independently.
+The force-submit task worktree and branch are retired after this verification.
+Clean-machine, power-loss and managed-restart acceptance remain open.
 
 ## 4. Version discovery and upgrade runbook
 

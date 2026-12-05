@@ -9,6 +9,7 @@ const path = require('node:path');
 const storageParent = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-force-submit-'));
 const storage = path.join(storageParent, 'storage');
 process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
+process.env.EASY_MCP_LEGACY_DELIVERY_FILE = path.join(storageParent, 'legacy.json');
 
 const deliveryStore = require('../lib/delivery-store');
 const { createZellijController } = require('../lib/zellij');
@@ -45,12 +46,12 @@ function makePane() {
   };
 }
 
-function seed(requestId) {
+function seed(requestId, expectedTarget = target) {
   deliveryStore.upsert({
     request_id: requestId,
     agent_id: AGENT_ID,
     target_signature: 'tab:1/pane:2',
-    target,
+    target: expectedTarget,
     project_root: PROJECT,
     path: path.join(storage, `${requestId}.txt`),
     payload_hash: 'payload-hash',
@@ -124,6 +125,47 @@ test('force submit stops early after a positive post-Enter observation', async (
   assert.equal(writes.length, 1);
   assert.equal(result.force_submit_status, 'observed_submitted');
   assert.equal(result.delivery_state, 'submitted');
+});
+
+test('Windows-shaped pane with no PID or lifetime sends Enter without composer proof', async () => {
+  const requestId = 'force-no-process-proof';
+  seed(requestId, { ...target, continuity: { ...target.continuity, process_pid: null, process_lifetime: null } });
+  const pane = makePane();
+  delete pane.process_identity;
+  const writes = [];
+  const result = await controller({ writes, pane }).forceSubmit(AGENT_ID, [AGENT_ID], requestId, {
+    confirmation: true, project_root: PROJECT,
+    authorization: () => ({ enabled: true, read_only: false, project_root: PROJECT })
+  });
+  assert.equal(writes.length, 3);
+  assert.deepEqual(writes.map(values => values.at(-1)), ['13', '13', '13']);
+  assert.equal(result.force_submit_status, 'unconfirmed');
+});
+
+test('loss of previously verified lifetime still refuses before Enter', async () => {
+  const requestId = 'force-known-lifetime-lost';
+  seed(requestId);
+  const pane = makePane();
+  delete pane.process_identity;
+  const writes = [];
+  await assert.rejects(() => controller({ writes, pane }).forceSubmit(AGENT_ID, [AGENT_ID], requestId, {
+    confirmation: true, project_root: PROJECT,
+    authorization: () => ({ enabled: true, read_only: false, project_root: PROJECT })
+  }), /continuity is not verified/);
+  assert.equal(writes.length, 0);
+});
+
+test('missing lifetime does not waive workspace generation', async () => {
+  const requestId = 'force-workspace-changed-no-process';
+  seed(requestId, { ...target, continuity: { ...target.continuity, process_pid: null, process_lifetime: null, workspace_generation: 'old-generation' } });
+  const pane = makePane();
+  delete pane.process_identity;
+  const writes = [];
+  await assert.rejects(() => controller({ writes, pane }).forceSubmit(AGENT_ID, [AGENT_ID], requestId, {
+    confirmation: true, project_root: PROJECT,
+    authorization: () => ({ enabled: true, read_only: false, project_root: PROJECT })
+  }), /continuity is not verified/);
+  assert.equal(writes.length, 0);
 });
 
 test('force submit stops before another Enter when authorization is revoked', async () => {
