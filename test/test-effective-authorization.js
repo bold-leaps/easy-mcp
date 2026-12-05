@@ -49,7 +49,7 @@ echo '[{"id":0,"tab_id":0,"tab_name":"Fixture","title":"codex","pane_command":"c
 }
 
 function envFor(home, port, admin, bin, project, modeFile) {
-  return { ...process.env, HOME: home, EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: project, EASY_MCP_TOKEN: 'fixture-token', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage'), ZELLIJ: '1', PATH: `${bin}:${process.env.PATH}`, FAKE_ZELLIJ_MODE_FILE: modeFile };
+  return { ...process.env, HOME: home, EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: project, EASY_MCP_TOKEN: 'fixture-token', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage'), ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'fixture-effective-auth', EASY_MCP_ZELLIJ_SESSION: 'fixture-effective-auth', PATH: `${bin}:${process.env.PATH}`, FAKE_ZELLIJ_MODE_FILE: modeFile };
 }
 
 test('disposable server preserves ephemeral grants and does not adopt external remembered policy', async () => {

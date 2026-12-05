@@ -24,7 +24,7 @@ function fixture(t, { family='codex', stream='silent', after='exact' } = {}) {
   const footer='GPT-5 medium · /fixture · ? for shortcuts';
   const empty=family==='antigravity'?['─'.repeat(240),'>','─'.repeat(240),'? for shortcuts    accept-edits · Gemini 4 Hydrogen · low'].join('\n'):'› Ask Codex to do anything\n'+footer;
   const draft=instruction=>family==='antigravity'?['─'.repeat(240),'> '+instruction,'─'.repeat(240),'accept-edits · Gemini 4 Hydrogen · low'].join('\n'):'› '+instruction+'\n'+footer;
-  let screen=empty,observer,pasted=false,authorized=true;
+  let screen=empty,observer,pasted=false,authorized=true,postPasteInventories=0,prePasteInventories=0;
   let entered, release;
   const inventoryEntered = new Promise(resolve => { entered=resolve; });
   const inventoryReleased = new Promise(resolve => { release=resolve; });
@@ -34,15 +34,17 @@ function fixture(t, { family='codex', stream='silent', after='exact' } = {}) {
     env:{ZELLIJ:'1',ZELLIJ_SESSION_NAME:'fixture-enter-fallback'},tempRoot,
     workspaceGeneration:()=> 'generation',
     execSync:(_file,args)=>args[0]==='--version'?'zellij 0.44.1':panes(),
-    ...(after==='revoke_during_inventory'?{inventoryExec:async()=>{
-      if(pasted){entered();await inventoryReleased;}
+    ...(['revoke_during_inventory','edit_during_final_inventory','edit_during_final_pre_paste_inventory'].includes(after)?{inventoryExec:async()=>{
+      if(!pasted)prePasteInventories++;
+      if ((after==='edit_during_final_pre_paste_inventory' && !pasted && prePasteInventories===6) ||
+          (after!=='edit_during_final_pre_paste_inventory' && pasted && (++postPasteInventories === (after==='edit_during_final_inventory'?2:1)))){entered();await inventoryReleased;}
       return {stdout:panes()};
     }}:{}),
     observationObserverFactory:()=>{
       observer=new EventEmitter();
       observer.start=()=>{
         starts++;
-        observer.emit('observation',{epoch:1,value:{pane_id:'terminal_1',is_initial:true,viewport:pasted&&snapshotRows?snapshotRows:empty.split('\n')}});
+        observer.emit('observation',{epoch:1,value:{pane_id:'terminal_1',is_initial:true,viewport:pasted?(snapshotRows||screen.split('\n')):empty.split('\n')}});
       };
       observer.stop=()=>{};
       return observer;
@@ -72,7 +74,7 @@ function fixture(t, { family='codex', stream='silent', after='exact' } = {}) {
   t.after(()=>controller.close());
   const send=()=>controller.sendMessage(agentId,[agentId],'Fixture task',{request_id:requestId,project_root:'/fixture',
     correlation_key:requestId,authorization:()=>({enabled:authorized,read_only:false,project_root:'/fixture'})});
-  return {send,effects,captures,requestId,starts:()=>starts,inventoryEntered,release,revoke:()=>{authorized=false;}};
+  return {send,effects,captures,requestId,starts:()=>starts,inventoryEntered,release,revoke:()=>{authorized=false;},edit:()=>{screen=draft('An unrelated human draft');observer.emit('observation',{epoch:1,value:{pane_id:'terminal_1',viewport:screen.split('\n')}});}};
 }
 
 for(const stream of ['silent','disconnect','render']){
@@ -129,7 +131,7 @@ test('lossy flattened capture uses one new physical snapshot and durable single 
   const f=fixture(t,{after:'lossy'});
   const result=await f.send();
   assert.equal(result.delivery_state,'submitted');
-  assert.equal(f.starts(),2);
+  assert.equal(f.starts(),3);
   assert.deepEqual(f.effects,['paste','enter']);
   assert.equal(store.getCurrent(f.requestId).evidence.find(e=>e.state==='composer_verified').observation_source,'fresh_structured_snapshot');
 });
@@ -163,4 +165,30 @@ test('revocation while a fresh asynchronous post-paste inventory is pending prev
   assert.equal(receipt.enter_attempted_proof,false);
   assert.equal(receipt.failed_phase,'paste_accepted');
   assert.deepEqual(f.effects,['paste']);
+});
+
+test('a human edit during final asynchronous inventory must prevent Enter', {timeout:5000}, async t=>{
+  const f=fixture(t,{stream:'render',after:'edit_during_final_inventory'});
+  const sending=f.send();
+  const outcome=sending.then(value=>({value}),error=>({error}));
+  await f.inventoryEntered;
+  assert.deepEqual(f.effects,['paste']);
+  f.edit();f.release();
+  const result=await outcome;
+  assert.ok(result.error,'must refuse the new human draft');
+  assert.deepEqual(f.effects,['paste']);
+  assert.equal(store.getCurrent(f.requestId).enter_attempted_proof,false);
+});
+
+test('a human draft appearing during final pre-paste inventory prevents paste', {timeout:5000}, async t=>{
+  const f=fixture(t,{stream:'render',after:'edit_during_final_pre_paste_inventory'});
+  const sending=f.send();
+  const outcome=sending.then(value=>({value}),error=>({error}));
+  await f.inventoryEntered;
+  assert.deepEqual(f.effects,[]);
+  f.edit();f.release();
+  const result=await outcome;
+  assert.match(result.error?.message||'',/unsafe before paste/);
+  assert.deepEqual(f.effects,[]);
+  assert.equal(store.getCurrent(f.requestId).enter_attempted_proof,false);
 });

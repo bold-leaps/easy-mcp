@@ -377,7 +377,7 @@ test('zellij: wrapped Codex draft after a delayed redraw submits exactly once wi
     assert.equal(sent.delivery_state, 'submitted');
     assert.equal(calls.filter(args => args.includes('paste')).length, 1);
     assert.equal(calls.filter(args => args.includes('write') && args.at(-1) === '13').length, 1);
-    assert.equal(afterPasteCaptures, 2);
+    assert.equal(afterPasteCaptures, 3); // redraw, exact proof, final recheck
     const status = controller.getDeliveryStatus(sent.request_id);
     assert.equal(status.enter_attempted, true);
     assert.ok(status.evidence.some(event => event.state === 'composer_verified'));

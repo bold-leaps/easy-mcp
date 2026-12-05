@@ -154,8 +154,31 @@ P15-B — gh adapter and tracker capability (depends A): explicit tracker node i
     label names on exact-issue read-back.
   - [x] B6d: locked, closed, native-type-conflicting, and ambiguous existing
     candidates refuse mutation during adversarial fake-gh preflight.
-  - [ ] B6b: role, configuration, disabled-tracker, and safe label setup gates (blocked on live approved-tracker label discovery/identity verification proof).
-  - [ ] B6c: authorized disposable tracker proof and external acceptance.
+  - [x] B6e: fresh read-only label and mutation-capability discovery inside the
+    fixed adapter. `labelDiscovery()` sends one pinned query (`LABELS_QUERY`)
+    through the same shell-free bounded `gh` path, refuses an unpinned
+    repository node ID, an identity override, a returned identity mismatch,
+    incomplete label pagination, duplicate label names and malformed label node
+    IDs, and returns only discovered `LA_` node IDs plus three capability
+    booleans that stay false when GitHub does not declare them. `probe()` still
+    reports `write_capability: read_only_adapter`, so discovery is never a write
+    claim. Local evidence on `campaign/r16-bob-recovered-20261205` from main
+    `1e9cf8e`: hermetic fake-`gh` fixture only, 10/10 tracker controls, exit 0,
+    no real tracker access.
+  - [x] B6f: server-owned short-lived capability proof and a trusted destination
+    factory, both inactive. `lib/github-issue-proof.js` performs fresh read-only
+    `probe()` + `labelDiscovery()` only under an enabled, mapped and budgeted
+    policy, emits exactly the evidence shape `reportingCapability` accepts, binds
+    it to the policy revision, and clamps its own TTL to the gate's 30-second
+    staleness bound. `lib/github-issue-report-service.js` re-proves identity,
+    native issue type and every canonical label node ID immediately before a
+    durable writer is constructed, and refuses otherwise. Neither module is
+    wired into `server.js`: `getProof` and `createService` stay unwired, so
+    writes remain unavailable. Local evidence: 4/4 proof and 5/5 factory
+    controls, exit 0, stub tracker, disposable temporary journal, zero remote
+    calls.
+  - [ ] B6b: role, configuration, disabled-tracker, and safe label setup gates (blocked on live approved-tracker label discovery/identity verification proof). B6e supplies the adapter call and B6f the gate ordering, but the exact field spelling `viewerMutationCapabilities{createIssue,updateIssue,labelIssue}` is unverified against a live API; a rejected field fails closed as an unavailable tracker instead of becoming a permission.
+  - [ ] B6c: authorized disposable tracker proof and external acceptance. Still blocked: no owner-approved disposable tracker identity exists in this environment, so no live capability proof, label bootstrap, or effect acceptance is claimed.
 
 P15-B1–B4 are verified only against the hermetic fake `gh` fixture; no real
 tracker capability or external mutation is claimed. P15-B5–B6 remain blocked
@@ -232,6 +255,24 @@ main lineage as one increment (the service, tracker, taxonomy and store
 revisions produced fixture/API failures when layered together). The
 incompatible layer was removed from main; Alice's reviewed request and error
 hint boundaries, plus the existing local budget/lock work, remain preserved.
+
+Branch disposition 2026-12-05 (independent read-only review against exact main
+`1e9cf8e`, see `docs/evidence/r16-bob-recovery-2026-12-05.md`):
+`campaign/r16-bob-20261204` (`7c5f3c1`) is fully superseded. Every file it adds
+already exists on main in a newer revision (tracker, policy, request, service,
+store, budget, taxonomy and their suites); its 13 branch-only commits landed
+only in rewritten form, and its one unique test intent — direct
+tool-less/internal-operation canonicalization — was recovered into
+`test/test-issue-reporting.js`. `campaign/r16-bob-proof-20261204` (`85444b8`)
+is stale but useful: its four Plan 15 files (`lib/github-issue-proof.js`,
+`lib/github-issue-report-service.js` and the two matching suites) are absent
+from main and were recovered onto `campaign/r16-bob-recovered-20261205`,
+adapted to main's newer service API (role gate, policy gate, durable admission
+budget, sanitized public projection) and moved to a separate read-only
+`labelDiscovery()` call instead of changing `probe()`. The tip's loosening of
+the `LA_` label ID pattern and its removal of the label-kind preflight were
+deliberately not recovered; main's stricter revisions are preserved. Both old
+tips remain untouched, unmerged and undeleted.
 
 P15-E — independent integration and activation review (depends A–D): exact main review, full sequential regression and production API fixture, verified native types and real search/comment/reopen/create behavior in authorized disposable GitHub repository, durable restart and unchanged task/delivery state, explicit operator setup, rollback, rate limit and privacy review. Record exact SHA, actual exit codes, native type IDs and sanitized issue receipts from disposable tracker. No live tracker mutations for testing, no actual live activation without owner decision. If real external capability unavailable, document exact blocker; never label a mocked test as full production acceptance.
 
