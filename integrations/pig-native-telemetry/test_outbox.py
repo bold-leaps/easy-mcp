@@ -226,6 +226,80 @@ for _ in range(8):
             self.assertEqual(len(json.loads(Path(directory, "outbox.json").read_text())["pending"]), 1)
 
 
+    def test_rejected_credential_does_not_automatically_repair_or_drop_head(self):
+        calls = []
+        def sender(kind, route, body, token):
+            calls.append((kind, route))
+            if kind == "post":
+                return {"token": "fixture-token", "instance_id": "instance",
+                        "session_id": "session", "epoch": 1}
+            return SendResult(False, ambiguous=False, error="HTTP 401")
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = self.env(directory)
+            for key in ("TELEMETRY_TOKEN", "INSTANCE_ID", "EPOCH"):
+                env.pop("EASY_MCP_NATIVE_" + key)
+            env["EASY_MCP_NATIVE_PAIRING_CODE"] = "fixture-pairing"
+            outbox = Outbox(directory, env=env, sender=sender)
+            self.assertTrue(outbox.emit("turn_start", Context("session"))["delivery_rejected"])
+            self.assertTrue(outbox.emit("turn_end", Context("session"))["delivery_rejected"])
+            self.assertEqual(calls, [
+                ("post", "/native-telemetry/v1/register"),
+                ("event", "/native-telemetry/v1/events"),
+            ])
+            state = json.loads(Path(directory, "outbox.json").read_text())
+            self.assertEqual([row["status"] for row in state["pending"]], ["rejected", "pending"])
+            self.assertEqual(state["registration"]["token"], "fixture-token")
+
+    def test_http_request_and_exact_receipt_contract_matches_native_routes(self):
+        requests = []
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append((self.path, dict(self.headers), body))
+                if self.path.endswith("/register"):
+                    receipt = {"token": "fixture-token", "instance_id": "instance",
+                               "session_id": body["client_session_id"], "epoch": 3}
+                else:
+                    receipt = {key: body[key] for key in
+                               ("instance_id", "session_id", "epoch", "sequence", "idempotency_key")}
+                    receipt["event_id"] = "fixture-receipt"
+                raw = json.dumps(receipt).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            def log_message(self, *_args):
+                pass
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                env = self.env(directory)
+                for key in ("TELEMETRY_TOKEN", "INSTANCE_ID", "EPOCH"):
+                    env.pop("EASY_MCP_NATIVE_" + key)
+                env["EASY_MCP_NATIVE_PAIRING_CODE"] = "fixture-pairing"
+                env["EASY_MCP_NATIVE_PROJECT_ROOT"] = "/tmp/project"
+                env["EASY_MCP_NATIVE_TELEMETRY_URL"] = f"http://127.0.0.1:{httpd.server_port}/ignored"
+                outbox = Outbox(directory, env=env)
+                self.assertTrue(outbox.emit("turn_start", Context("session"))["sent"])
+                self.assertEqual([r[0] for r in requests], [
+                    "/native-telemetry/v1/register", "/native-telemetry/v1/events"])
+                self.assertEqual(requests[0][1]["Content-Type"], "application/json")
+                self.assertEqual(requests[1][1]["Authorization"], "Bearer fixture-token")
+                event = requests[1][2]
+                self.assertTrue({"protocol_version", "instance_id", "session_id", "epoch",
+                                 "event_type", "sequence", "idempotency_key", "fields"}.issubset(event))
+                self.assertEqual((event["instance_id"], event["session_id"], event["epoch"], event["sequence"]),
+                                 ("instance", "session", 3, 1))
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=2)
+
     def test_definite_rejection_blocks_later_sequences(self):
         with tempfile.TemporaryDirectory() as directory:
             calls = []
