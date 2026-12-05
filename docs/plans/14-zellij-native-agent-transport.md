@@ -397,8 +397,11 @@ fail closed rather than being repaired in place.
   p95 36.21 ms, max 41.29 ms on this host.
 - [ ] P14-WJ-LIVE: native installed-agent delivery, Windows crash/power-loss
   testing, and managed restart continuity remain outstanding.
-- [ ] P14-WJ-INTEGRATION: independent review of this follow-up, current-main
-  synchronization, main integration, and managed restart remain outstanding.
+- [x] P14-WJ-INTEGRATION: independent review accepted engineering integration
+  for the bounded single-user threat model; the branch synchronized with
+  current main and fast-forwarded main to `01bfd46`.
+- [ ] P14-WJ-DEPLOYMENT: controlled local deployment, managed restart and live
+  delivery canary remain pending explicit deployment approval.
 
 - [x] P14-NARROW-FOOTER: preserve measured physical wrap boundaries in merged Codex footer proof (`38d313f`); the 48-column disposable Zellij 0.44.1 snapshot split `shortcuts` over two rows. Exact instruction matching and unsafe-footer checks remain required. Captured regression and 8/8 capability tests passed; the actual merged observation-manager test passed after the correction. Additional opt-in production-controller cases passed individually across runs but were not consistently green: intermittent disposable inventory/session disappearance refused delivery before authorization could be established. Do not mark the full live acceptance, rollback or 1,000-attempt release gate complete on this evidence.
 
