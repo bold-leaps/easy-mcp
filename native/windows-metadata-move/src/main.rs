@@ -206,6 +206,12 @@ fn move_metadata(source: &Path, destination: &Path) -> bool {
     {
         return false;
     }
+    if !private_acl(source) {
+        return false;
+    }
+    if is_reparse(destination).is_some() && !private_acl(destination) {
+        return false;
+    }
     let source_wide = wide(source);
     let destination_wide = wide(destination);
     unsafe {

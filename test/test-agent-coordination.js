@@ -7,7 +7,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-coordination-'));
+const storageParent = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-coordination-'));
+const storage = path.join(storageParent, 'storage');
 process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
 const coordination = require('../lib/agent-coordination');
 const events = require('../lib/agent-events');
@@ -16,7 +17,7 @@ const { createTools, toolList, callTool } = require('../lib/tools');
 const { handleRpc } = require('../lib/mcp');
 const { createTask, getTask, recordAgentReport, initializeTaskAuthority } = require('../lib/agent-tasks');
 
-test.after(() => fs.rmSync(storage, { recursive: true, force: true }));
+test.after(() => fs.rmSync(storageParent, { recursive: true, force: true }));
 
 test('pairing, registration, scoped reports, replay, observer filtering, and revocation', async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-project-'));

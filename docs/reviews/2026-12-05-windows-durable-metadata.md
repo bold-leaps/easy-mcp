@@ -113,3 +113,32 @@ The final independent review also found that pathname-based cleanup after a
 failed private write could delete a replacement pathname. That cleanup was
 removed; failed files remain private and are left for the existing bounded
 instruction cleanup, avoiding an unsafe second pathname operation.
+
+## Bounded threat model and journal privacy
+
+The engineering scope is a controlled, single-user Windows development
+installation. The server account, configured durable-storage root, instruction
+root, and installed package directory are trusted boundaries; SYSTEM and local
+Administrators are trusted principals. Other local users are untrusted and
+must not read or modify journal or instruction contents. Same-user interference,
+administrator compromise, a writable package directory, and equivalent-user
+malware are outside this bounded acceptance and remain production concerns.
+
+`persistent-store` now creates configured storage directories through the
+native private-DACL path on Windows, protects newly-created lock files before
+writing lock metadata, creates journal temporary files privately before
+writing JSON, and rejects an existing journal destination that does not already
+have a private ACL. The journal privacy regression passes. POSIX directory
+fsync and permission behavior remain unchanged.
+
+The managed-server restart lane was run bounded on both this branch and clean
+`main`; both fail the same existing real-server case, but at different
+pre-existing assertions. It is recorded as a baseline integration failure,
+not a regression from this correction.
+
+The final bounded combined lane reports 100 tests, 99 passed, 0 failed and one
+Windows `/proc` fixture skip. The opt-in live matrix was not run. Concurrent
+lock writers passed 9/9; retention crash/recovery passed 5/5. The managed
+restart lane passed 9/10 on the branch, and the same real-server test failed
+on clean main, so it remains a baseline failure rather than a branch
+regression.

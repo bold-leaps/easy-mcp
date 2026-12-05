@@ -59,6 +59,27 @@ test('Windows private creation rejects hardlink substitution and reparse ancesto
   } finally { fs.rmSync(container, { recursive: true, force: true }); }
 });
 
+test('Windows journal storage and existing journal destinations require private ACLs', { skip: process.platform !== 'win32' }, () => {
+  const container = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-journal-private-'));
+  const storage = path.join(container, 'storage');
+  const file = path.join(storage, 'journal.json');
+  const previous = process.env.EASY_MCP_AGENT_STORAGE_DIR;
+  try {
+    process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
+    store.writeJson(file, { phase: 'prepared' }, 4096);
+    assert.doesNotThrow(() => move.assertWindowsPrivateFile(storage));
+    assert.doesNotThrow(() => move.assertWindowsPrivateFile(file));
+    const unsafe = path.join(storage, 'unsafe.json');
+    fs.writeFileSync(unsafe, '{}');
+    assert.throws(() => move.replaceWindowsMetadata(file, unsafe), error =>
+      error.code === 'WINDOWS_METADATA_PUBLICATION_UNCONFIRMED');
+  } finally {
+    if (previous === undefined) delete process.env.EASY_MCP_AGENT_STORAGE_DIR;
+    else process.env.EASY_MCP_AGENT_STORAGE_DIR = previous;
+    fs.rmSync(container, { recursive: true, force: true });
+  }
+});
+
 test('Windows metadata publication creates and replaces literal Unicode paths, and survives fresh process reads', { skip: process.platform !== 'win32' }, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "easy-mcp-move-'ș-"));
   const file = path.join(root, "agent's journal.json");

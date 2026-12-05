@@ -344,13 +344,24 @@ Independent review evidence (2026-12-05): Node 24.18.0 on native Windows reprodu
 
 P14-WINDOWS-JOURNAL follow-up (2026-12-05, issue #18):
 
+Threat model for controlled single-user Windows development: the Easy MCP
+server account, its configured storage root, its instruction root, and the
+installed package directory are trusted installation boundaries. SYSTEM and
+local Administrators are trusted host principals. Other local users are
+untrusted and must not read or modify journal/instruction contents. Same-user
+interference, administrator compromise, a writable package installation, and
+malware with equivalent user privileges are outside this bounded engineering
+acceptance; they remain production-security concerns. No Windows ACL is
+weakened by this change, and existing unsafe storage/instruction directories
+fail closed rather than being repaired in place.
+
 - [x] P14-WJ-SOURCE: checked-in Rust source and lockfile build the helper with
   no third-party crates on native Windows.
 - [x] P14-WJ-DISTRIBUTION: the release executable is packaged at a fixed
   package-relative path, so end users do not need Rust.
 - [ ] P14-WJ-PROVENANCE: runtime rejects missing, symlinked, non-regular, or
   SHA-256-mismatched helpers; two clean builds produced the identical pinned
-  hash `9302ba0c7e9fc6123b1265210a824f649f7ca1f31abaa9186a72419d21d0e501`.
+  hash `acee552c5beefa59b495a96f47923c6192d8925d12a64609de98ce65860a9484`.
   Toolchain pinning and static CRT packaging are implemented, but the pinned
   Windows SDK/MSVC build environment still needs a maintained clean-machine
   acceptance gate.
@@ -369,12 +380,19 @@ P14-WINDOWS-JOURNAL follow-up (2026-12-05, issue #18):
   their private DACL through native security attributes before creation/write;
   unsafe existing directories are rejected. The maintained creation test
   passes.
+- [x] P14-WJ-JOURNAL-ACL: configured Windows durable storage roots are created
+  with private ACLs, journal temporary files are private before content is
+  written, and existing journal destinations must already pass private ACL
+  verification. The maintained journal privacy test passes.
 - [ ] P14-WJ-HANDLES: ACL checks use the opened handle and native handle
   reparse metadata, but adversarial hardlink, substitution and concurrent-race
   tests remain open.
 - [x] P14-WJ-REGRESSION: metadata, locking, delivery, pending-Enter and
-  Zellij focused lanes pass 98 tests with two documented skips (one opt-in
-  live matrix and one Windows `/proc` fixture).
+  Zellij focused lanes pass 100 tests with one documented skip (the Windows
+  `/proc` fixture; the opt-in live matrix is reported separately).
+- [x] P14-WJ-RECOVERY: bounded concurrent lock writers pass 9/9, retention
+  crash/recovery lanes pass 5/5, and managed restart/crash scenarios pass 9/10
+  with the one real-server failure reproduced on clean main as a baseline.
 - [x] P14-WJ-LATENCY: complete journal writes measured 20/20, median 30.43 ms,
   p95 36.21 ms, max 41.29 ms on this host.
 - [ ] P14-WJ-LIVE: native installed-agent delivery, Windows crash/power-loss

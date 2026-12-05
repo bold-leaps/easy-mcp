@@ -16,9 +16,10 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
-const TEST_STORAGE = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pending-correct-'));
+const TEST_STORAGE_PARENT = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pending-correct-'));
+const TEST_STORAGE = path.join(TEST_STORAGE_PARENT, 'storage');
 process.env.EASY_MCP_AGENT_STORAGE_DIR = TEST_STORAGE;
-test.after(() => fs.rmSync(TEST_STORAGE, { recursive: true, force: true }));
+test.after(() => fs.rmSync(TEST_STORAGE_PARENT, { recursive: true, force: true }));
 
 const { createZellijController } = require('../lib/zellij');
 const deliveryStore = require('../lib/delivery-store');
