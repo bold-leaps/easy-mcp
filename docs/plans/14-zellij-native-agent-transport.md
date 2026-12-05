@@ -243,6 +243,7 @@ Classify failures: precheck refused, paste IPC error, paste not received by fixt
   effect; transient retry and complete replacement refusal are regression-tested.
 - [x] One bounded strict one-worker production trial completed with exact
   fixture receipts and no duplicate terminal effects.
+- [x] P14-PI-05 ([#5](https://github.com/bold-leaps/easy-mcp/issues/5)): recognize the current Pi/Pig editor footer outside Git repositories. Preserve strict current footer adjacency and draft, active work, menu, partial-frame and contradictory-evidence refusals. Add sanitized branchless idle and draft fixtures, negative controls and run the observation and Zellij controller regressions before independent review and main integration.
 - [ ] p14-delivery 1,000-attempt release campaign remains outstanding; no
   resource-intensive volume run is authorized while the restart matrix is
   active.
