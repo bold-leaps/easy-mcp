@@ -350,7 +350,7 @@ P14-WINDOWS-JOURNAL follow-up (2026-12-05, issue #18):
   package-relative path, so end users do not need Rust.
 - [ ] P14-WJ-PROVENANCE: runtime rejects missing, symlinked, non-regular, or
   SHA-256-mismatched helpers; two clean builds produced the identical pinned
-  hash `1b3f350a3881b3a67c46bb73f374e252c580db6e302b168884af3cc4d2fd8775`.
+  hash `453fb3d62001311e9037a88bacfac6a83ae202d328bbdfec99dd916500b332be`.
   Toolchain pinning and static CRT packaging are implemented, but the pinned
   Windows SDK/MSVC build environment still needs a maintained clean-machine
   acceptance gate.

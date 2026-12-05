@@ -107,6 +107,7 @@ unsafe extern "system" {
         written: *mut Dword,
         overlapped: Pvoid,
     ) -> Bool;
+    fn DeleteFileW(path: *const u16) -> Bool;
 }
 
 #[link(name = "advapi32")]
@@ -217,7 +218,7 @@ fn move_metadata(source: &Path, destination: &Path) -> bool {
     }
 }
 
-fn token_user_sid() -> Option<(Handle, Vec<u8>, Pvoid)> {
+fn token_user_sid() -> Option<(Handle, Vec<u64>, Pvoid)> {
     let mut token = std::ptr::null_mut();
     let opened = unsafe { OpenProcessToken(GetCurrentProcess(), 0x0008, &mut token) };
     if opened == 0 {
@@ -231,13 +232,13 @@ fn token_user_sid() -> Option<(Handle, Vec<u8>, Pvoid)> {
         unsafe { CloseHandle(token) };
         return None;
     }
-    let mut buffer = vec![0_u8; size as usize];
+    let mut buffer = vec![0_u64; (size as usize + 7) / 8];
     let read = unsafe {
         GetTokenInformation(
             token,
             TOKEN_USER,
             buffer.as_mut_ptr().cast(),
-            size,
+            (buffer.len() * std::mem::size_of::<u64>()) as Dword,
             &mut size,
         )
     };
@@ -284,6 +285,16 @@ fn acl_is_private(owner: Pvoid, dacl: Pvoid) -> bool {
             }
             if header.AceType != ACCESS_ALLOWED_ACE_TYPE
                 && header.AceType != ACCESS_DENIED_ACE_TYPE
+            {
+                allowed_only_to_owner_or_privileged = false;
+                break;
+            }
+            let dacl_start = dacl as usize;
+            let ace_start = ace as usize;
+            if ace_start < dacl_start + 8
+                || ace_start - dacl_start > acl_size.AclBytesInUse as usize
+                || ace_start - dacl_start + header.AceSize as usize
+                    > acl_size.AclBytesInUse as usize
             {
                 allowed_only_to_owner_or_privileged = false;
                 break;
@@ -383,9 +394,9 @@ fn private_acl_handle(handle: Handle) -> bool {
 
 fn private_security_attributes() -> Option<(
     Handle,
-    Vec<u8>,
-    Vec<u8>,
-    Vec<u8>,
+    Vec<u64>,
+    Vec<u32>,
+    Vec<u32>,
     SecurityAttributes,
 )> {
     let (token, token_buffer, owner) = token_user_sid()?;
@@ -412,7 +423,7 @@ fn private_security_attributes() -> Option<(
         + ((8 + owner_size + 3) & !3)
         + ((8 + system_size + 3) & !3)
         + ((8 + admins_size + 3) & !3);
-    let mut acl = vec![0_u8; acl_size];
+    let mut acl = vec![0_u32; (acl_size + 3) / 4];
     let initialized = unsafe {
         InitializeAcl(acl.as_mut_ptr().cast(), acl_size as Dword, ACL_REVISION) != 0
     };
@@ -445,7 +456,7 @@ fn private_security_attributes() -> Option<(
         unsafe { CloseHandle(token) };
         return None;
     }
-    let mut descriptor = vec![0_u8; 64];
+    let mut descriptor = vec![0_u32; 16];
     let descriptor_ready = unsafe {
         InitializeSecurityDescriptor(
             descriptor.as_mut_ptr().cast(),
@@ -553,6 +564,9 @@ fn write_private_file(path: &Path, contents: &[u8]) -> bool {
     if handle != INVALID_HANDLE_VALUE {
         unsafe { CloseHandle(handle) };
     }
+    if !valid {
+        unsafe { DeleteFileW(path_wide.as_ptr()) };
+    }
     drop(attributes);
     drop(_acl);
     drop(token_buffer);
@@ -608,7 +622,7 @@ fn protect_private(path: &Path) -> bool {
         + ((8 + owner_size + 3) & !3)
         + ((8 + system_size + 3) & !3)
         + ((8 + admins_size + 3) & !3);
-    let mut acl = vec![0_u8; acl_size];
+    let mut acl = vec![0_u32; (acl_size + 3) / 4];
     let initialized = unsafe {
         InitializeAcl(acl.as_mut_ptr().cast(), acl_size as Dword, ACL_REVISION) != 0
     };

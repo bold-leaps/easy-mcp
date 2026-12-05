@@ -15,7 +15,7 @@ Get-FileHash -Algorithm SHA256 native/windows-metadata-move.exe
 The runtime accepts only the package-relative executable and verifies this
 SHA-256 before every invocation:
 
-`1b3f350a3881b3a67c46bb73f374e252c580db6e302b168884af3cc4d2fd8775`
+`453fb3d62001311e9037a88bacfac6a83ae202d328bbdfec99dd916500b332be`
 
 The repository root `.cargo/config.toml` selects the MSVC target, enables
 static CRT linking, and passes `/Brepro` while disabling PDB emission.
