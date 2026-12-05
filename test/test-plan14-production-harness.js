@@ -19,7 +19,7 @@ test('harness uses nearest-rank percentiles and preserves missing, duplicate, an
 });
 
 test('strict release gate rejects smoke, latency failure, missing negatives, and baseline override', () => {
-  const base = { count: 1000, eligible: 1000, submitted: 1000, receiver: { exact_receipts: true, received: 1000, pasted: 1000, entered: 1000, read: 1000, enter_count: 1000, independent_enter_count: true }, latencyMs: { p95: 500, p99: 2000 }, negativeCases: passedNegativeCases, executionCompleted: true };
+  const base = { count: 1000, eligible: 1000, confirmed: 1000, submitted: 1000, receiver: { exact_receipts: true, received_count: 1000, consumed: 1000, confirmed: 1000, pasted: 1000, entered: 1000, read: 1000, enter_count: 1000, independent_enter_count: true, independent_receipts: true }, latencyMs: { p95: 500, p99: 2000 }, negativeCases: passedNegativeCases, executionCompleted: true };
   assert.equal(evaluateReleaseGate({ ...base, profile: 'baseline-unknown-readiness' }).pass, false);
   assert.equal(evaluateReleaseGate({ ...base, profile: 'strict', count: 10 }).pass, false);
   assert.equal(evaluateReleaseGate({ ...base, profile: 'strict', latencyMs: { p95: 1001, p99: 3001 } }).pass, false);

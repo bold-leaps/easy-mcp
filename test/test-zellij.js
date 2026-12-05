@@ -974,6 +974,58 @@ test('zellij: branchless Pi/Pig editor admits one verified delivery and refuses 
   }
 });
 
+test('zellij: issue #5 repro is field-name invariant - terminal_command-only PiG panes classify identically', async () => {
+  // The installed Zellij 0.44.1 that produced the original #5 report emits
+  // terminal_command rather than pane_command. Every existing #5 control fed
+  // pane_command only, so a field-name regression could pass them. This lane
+  // reruns the PiG readiness decisions against terminal_command-only pane
+  // records and pins parity with the pane_command shape, deterministically
+  // through injected command surfaces (no installed Zellij).
+  const agentId = 'tab:1/pane:1';
+  const divider = '\u2500'.repeat(80);
+  const footer = '0.0%/262k (auto) (fixture-provider) fixture-model \u2022 medium';
+  const editor = content => [divider, content, divider, '~/workspace', footer].join('\n');
+  for (const scenario of ['idle', 'draft', 'busy', 'menu']) {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pi05-termcmd-'));
+    const calls = [];
+    const paneRow = { id: 1, tab_id: 1, tab_name: 'pig', title: 'pig', terminal_command: 'pig',
+      pane_cwd: '/tmp', exited: false, is_suppressed: false, is_selectable: true };
+    const panes = JSON.stringify([paneRow]);
+    let screen = scenario === 'draft' ? editor('human draft') :
+      scenario === 'busy' ? '\u2827 Working\n' + editor('') :
+      scenario === 'menu' ? 'Select a model:\n' + editor('') : editor('');
+    const controller = createZellijController({
+      env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'pi05-term-' + scenario },
+      tempRoot,
+      execSync: (file, args) => args[0] === '--version' ? 'zellij 0.44.1' : panes,
+      exec: async (file, args) => {
+        calls.push(args);
+        if (args.includes('paste')) screen = editor(args.at(-1));
+        if (args.includes('write') && args.at(-1) === '13') screen = editor('');
+        return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
+      }
+    });
+    const options = { project_root: '/tmp', correlation_key: 'pi05-term-' + scenario,
+      authorization: () => ({ enabled: true, project_root: '/tmp', allow_unknown_readiness: false, read_only: false }) };
+    const effects = () => calls.filter(args => args.includes('write') && args.at(-1) === '13').length;
+    try {
+      if (scenario === 'idle') {
+        const sent = await controller.sendMessage(agentId, [agentId], 'fixture instruction', options);
+        assert.equal(sent.delivery_state, 'submitted', 'terminal_command-only PiG idle pane must be admitted exactly like the pane_command shape');
+        assert.equal(effects(), 1);
+      } else {
+        await assert.rejects(() => controller.sendMessage(agentId, [agentId], 'fixture instruction', options),
+          `terminal_command-only PiG ${scenario} pane must refuse before effects`);
+        assert.equal(effects(), 0);
+        assert.equal(calls.filter(args => args.includes('paste')).length, 0, 'refusal must happen before any paste in the non-idle shapes');
+      }
+    } finally {
+      controller?.close?.();
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  }
+});
+
 test('zellij: statusSnapshot returns structured live status', async () => {
   let screen = '› Ask Codex to do anything';
   const controller = createZellijController({
