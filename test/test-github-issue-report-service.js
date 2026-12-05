@@ -122,6 +122,17 @@ test('fresh proof requires explicit capability booleans before any effect', asyn
     assert.equal(effectCalled, false);
     assert.equal(tracker.effects.length, 0);
   }
+
+  // A real discovery response on the verified 2026-12-05 schema declares only
+  // create, so update/label arrive undeclared: the writer is refused outright
+  // rather than assuming ADMIN or WRITE permission is enough.
+  let undeclaredEffect = false;
+  const liveShape = trackerStub({ discovery: { mutation_capabilities:
+    { create_issue: true, update_issue: null, label_issue: null } } });
+  liveShape.createIssue = async () => { undeclaredEffect = true; };
+  await assert.rejects(() => service(liveShape).report(inputFor(identity)),
+    { code: 'TRACKER_CAPABILITY_UNDECLARED' });
+  assert.equal(undeclaredEffect, false);
 });
 
 test('unverified identity, native type, and labels refuse before any effect', async () => {

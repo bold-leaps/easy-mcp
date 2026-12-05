@@ -159,10 +159,12 @@ P15-B — gh adapter and tracker capability (depends A): explicit tracker node i
     through the same shell-free bounded `gh` path, refuses an unpinned
     repository node ID, an identity override, a returned identity mismatch,
     incomplete label pagination, duplicate label names and malformed label node
-    IDs, and returns only discovered `LA_` node IDs plus three capability
-    booleans that stay false when GitHub does not declare them. `probe()` still
-    reports `write_capability: read_only_adapter`, so discovery is never a write
-    claim. Local evidence on `campaign/r16-bob-recovered-20261205` from main
+    IDs, and returns only discovered `LA_` node IDs plus a tri-state capability
+    map: a capability declared by the API is the remote boolean, an undeclared
+    one is `null` with `capability_provenance: undeclared_field`, and
+    `permission_ceiling` (the `viewerPermission` enum value) is diagnosis only
+    and never a capability. `probe()` still reports
+    `write_capability: read_only_adapter`, so discovery is never a write claim. Local evidence on `campaign/r16-bob-recovered-20261205` from main
     `1e9cf8e`: hermetic fake-`gh` fixture only, 10/10 tracker controls, exit 0,
     no real tracker access.
   - [x] B6f: server-owned short-lived capability proof and a trusted destination
@@ -177,8 +179,34 @@ P15-B — gh adapter and tracker capability (depends A): explicit tracker node i
     writes remain unavailable. Local evidence: 4/4 proof and 5/5 factory
     controls, exit 0, stub tracker, disposable temporary journal, zero remote
     calls.
-  - [ ] B6b: role, configuration, disabled-tracker, and safe label setup gates (blocked on live approved-tracker label discovery/identity verification proof). B6e supplies the adapter call and B6f the gate ordering, but the exact field spelling `viewerMutationCapabilities{createIssue,updateIssue,labelIssue}` is unverified against a live API; a rejected field fails closed as an unavailable tracker instead of becoming a permission.
-  - [ ] B6c: authorized disposable tracker proof and external acceptance. Still blocked: no owner-approved disposable tracker identity exists in this environment, so no live capability proof, label bootstrap, or effect acceptance is claimed.
+  - [x] B6g: live schema verification and correction of the invented capability
+    field. Authorized read-only `gh api graphql` introspection on 2026-12-05
+    (gh 2.45.0, account with `repo` scope) proved the earlier
+    `viewerMutationCapabilities{createIssue,updateIssue,labelIssue}` selection
+    was invented: GraphQL has no `MutationCapabilities` type and `Repository`
+    declares no `viewerCanUpdateIssues`/`viewerCanLabelIssues` field, so that
+    query would have been rejected wholesale. `LABELS_QUERY` now selects only
+    fields verified to exist (`viewerPermission viewerCanCreateIssues`), and
+    `CAPABILITY_FIELDS` maps each Plan 15 capability to the field that would
+    declare it, so an absent field becomes
+    `PROOF_CAPABILITY_UNDECLARED` / `TRACKER_CAPABILITY_UNDECLARED` instead of
+    an assumed or permission-inferred capability. Same introspection verified
+    the adapter's mutation surface: `createIssue`, `addComment`, `updateIssue`
+    and `addLabelsToLabelable` exist, `UpdateIssueInput` has
+    `state: IssueState` (`OPEN`, `CLOSED`), `AddLabelsToLabelableInput` takes
+    `labelableId`/`labelIds`, `CreateIssueInput` also accepts `labelIds` (the
+    adapter still labels as a separate verified effect), and
+    `RepositoryPermission` is `ADMIN|MAINTAIN|WRITE|MODERATE|TRIAGE|READ`.
+    Read-only discovery against the owner-designated tracker confirmed the
+    pinned identity `bold-leaps/easy-mcp` = `R_kgDOWBUbhg`, issues enabled,
+    `viewerPermission: ADMIN`, `viewerCanCreateIssues: true`, native issue types
+    `Task IT_kwDOFQdxgM43cond`, `Bug IT_kwDOFQdxgM43cone`,
+    `Feature IT_kwDOFQdxgM43conf` with complete pagination, and 42 labels with
+    complete pagination including the existing `emcp:*` labels under opaque
+    `LA_kwDO...` node IDs. No mutation, no configuration change and no
+    activation were performed; evidence counts are recorded in the commit.
+  - [ ] B6b: role, configuration, disabled-tracker, and safe label setup gates (blocked on live approved-tracker label discovery/identity verification proof). B6e supplies the adapter call and B6f the gate ordering; the field-spelling half of this blocker is resolved by B6g.
+  - [ ] B6c: authorized disposable tracker proof and external acceptance. Exact current blocker after B6g: the GitHub read-only schema declares only `viewerCanCreateIssues`, so `update_issue` and `label_issue` cannot be proven without performing an effect, and no read-only `viewerPermission` ceiling may substitute for that proof. `write_verified` is therefore unreachable and reporting stays unavailable until the owner approves a bounded verified-effect acceptance procedure on a disposable tracker (P15-E). No live tracker mutation, no disposable-repository creation, and no configuration activation were performed here; no approved disposable repository identity exists in this environment.
 
 P15-B1–B4 are verified only against the hermetic fake `gh` fixture; no real
 tracker capability or external mutation is claimed. P15-B5–B6 remain blocked

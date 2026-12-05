@@ -206,6 +206,9 @@ test('adapter maps bounded gh failures without exposing raw output', async () =>
   await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: fixture([timeout]).execFile }).version(), { code: 'GH_TIMEOUT' });
 });
 
+// Fixture shaped to the schema verified on 2026-12-05: Repository declares
+// viewerPermission and viewerCanCreateIssues only, and label node IDs are
+// opaque (LA_kwDO...), exactly as the live repository returns them.
 function labelsPayload(overrides = {}) {
   const { labels, capabilities, pageInfo, ...repository } = overrides;
   return {
@@ -213,14 +216,15 @@ function labelsPayload(overrides = {}) {
       repository: {
         id: 'R_kgDOWBUbhg',
         nameWithOwner: 'bold-leaps/easy-mcp',
-        viewerMutationCapabilities: { createIssue: true, updateIssue: true,
-          labelIssue: true, ...capabilities },
+        viewerPermission: 'ADMIN',
+        viewerCanCreateIssues: true,
+        ...capabilities,
         labels: {
           nodes: labels ?? [
-            { id: 'LA_0001', name: 'emcp:report:v1' },
-            { id: 'LA_0002', name: 'emcp:area:terminal' },
-            { id: 'LA_0003', name: 'emcp:op:send-agent-message' },
-            { id: 'LA_0004', name: 'emcp:key:22ad1d6c374c0ab830203a60a006f570' }
+            { id: 'LA_kwDOWBUbhs8AAAADG4UReg', name: 'emcp:report:v1' },
+            { id: 'LA_kwDOWBUbhs8AAAADG4US1Q', name: 'emcp:area:terminal' },
+            { id: 'LA_kwDOWBUbhs8AAAADG4UTlg', name: 'emcp:op:send-agent-message' },
+            { id: 'LA_kwDOWBUbhs8AAAADG4UUmw', name: 'emcp:key:22ad1d6c374c0ab830203a60a006f570' }
           ],
           pageInfo: pageInfo || { hasNextPage: false }
         },
@@ -230,12 +234,17 @@ function labelsPayload(overrides = {}) {
   };
 }
 
-test('label discovery uses one fixed read-only query and returns verified label node IDs', async () => {
+test('label discovery selects only schema-verified fields and returns opaque label node IDs', async () => {
   const fake = fixture([labelsPayload()]);
   const tracker = createGithubIssueTracker({ identity: IDENTITY, exec_file: fake.execFile });
   const result = await tracker.labelDiscovery();
+  // create_issue is declared by the live API; update_issue and label_issue are
+  // not, so they stay undeclared rather than becoming an assumed permission.
   assert.deepEqual(result.mutation_capabilities, { create_issue: true,
-    update_issue: true, label_issue: true });
+    update_issue: null, label_issue: null });
+  assert.deepEqual(result.capability_provenance, { create_issue: 'declared_field',
+    update_issue: 'undeclared_field', label_issue: 'undeclared_field' });
+  assert.equal(result.permission_ceiling, 'ADMIN');
   assert.deepEqual(result.labels.map(label => label.name), ['emcp:report:v1',
     'emcp:area:terminal', 'emcp:op:send-agent-message',
     'emcp:key:22ad1d6c374c0ab830203a60a006f570']);
@@ -245,16 +254,18 @@ test('label discovery uses one fixed read-only query and returns verified label 
   assert.deepEqual(fake.calls[0].args.slice(-4),
     ['-F', 'owner=bold-leaps', '-F', 'name=easy-mcp']);
   assert.equal(fake.calls[0].options.shell, false);
-  assert.equal(fake.calls[0].options.shell, false);
   assert.equal(fake.calls[0].args.every(arg => typeof arg === 'string'), true);
-  // The query selects capability booleans only; no GraphQL mutation operation
-  // and no mutation field call may appear, so an unsupported field makes gh
-  // fail instead of granting permission.
+  // No GraphQL mutation operation and no mutation field call may appear, and
+  // the capability fields the live schema does not declare must not be
+  // selected: such a query would be rejected wholesale.
   assert.equal(/(^|[^A-Za-z])mutation\s*\(/.test(LABELS_QUERY), false);
   assert.equal(/(createIssue|updateIssue|addComment|addLabelsToLabelable)\s*\(/.test(LABELS_QUERY), false);
+  assert.equal(LABELS_QUERY.includes('viewerMutationCapabilities'), false);
+  assert.equal(LABELS_QUERY.includes('viewerCanUpdateIssues'), false);
+  assert.equal(LABELS_QUERY.includes('viewerCanLabelIssues'), false);
 });
 
-test('label discovery fails closed on unpinned identity, redirect, incomplete pages, and unknown permissions', async () => {
+test('label discovery fails closed on unpinned identity, redirect, incomplete pages, and undeclared permissions', async () => {
   const unpinned = fixture([]);
   await assert.rejects(() => createGithubIssueTracker({ exec_file: unpinned.execFile })
     .labelDiscovery({ ...IDENTITY, repository_id: undefined }),
@@ -269,24 +280,31 @@ test('label discovery fails closed on unpinned identity, redirect, incomplete pa
     .labelDiscovery(), { code: 'LABEL_DISCOVERY_INCOMPLETE' });
 
   const duplicate = fixture([labelsPayload({ labels: [
-    { id: 'LA_0001', name: 'emcp:report:v1' }, { id: 'LA_0009', name: 'emcp:report:v1' } ] })]);
+    { id: 'LA_kwDOWBUbhs8AAAADG4UReg', name: 'emcp:report:v1' },
+    { id: 'LA_kwDOWBUbhs8AAAADG4US1Q', name: 'emcp:report:v1' } ] })]);
   await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: duplicate.execFile })
     .labelDiscovery(), { code: 'LABEL_DISCOVERY_AMBIGUOUS' });
 
-  const unknown = fixture([labelsPayload({ capabilities: { createIssue: undefined } })]);
-  const unknownResult = await createGithubIssueTracker({ identity: IDENTITY, exec_file: unknown.execFile })
+  const refused = fixture([labelsPayload({ capabilities: { viewerCanCreateIssues: false } })]);
+  const refusedResult = await createGithubIssueTracker({ identity: IDENTITY, exec_file: refused.execFile })
     .labelDiscovery();
-  assert.equal(unknownResult.mutation_capabilities.create_issue, false);
+  assert.equal(refusedResult.mutation_capabilities.create_issue, false);
+  assert.equal(refusedResult.capability_provenance.create_issue, 'declared_field');
+
+  const unpermissioned = fixture([labelsPayload({ capabilities: { viewerPermission: null } })]);
+  assert.equal((await createGithubIssueTracker({ identity: IDENTITY, exec_file: unpermissioned.execFile })
+    .labelDiscovery()).permission_ceiling, 'UNKNOWN');
 
   const malformed = fixture([labelsPayload({ labels: [
     { id: 'not-a-node-id', name: 'emcp:report:v1' },
-    { id: 'LA_0001', name: 'emcp:area:terminal' },
-    { id: 'LA_0002', name: 'x'.repeat(60) } ] })]);
+    { id: 'LA_kwDOWBUbhs8AAAADG4US1Q', name: 'emcp:area:terminal' },
+    { id: 'LA_kwDOWBUbhs8AAAADG4UTlg', name: 'x'.repeat(60) } ] })]);
   const malformedResult = await createGithubIssueTracker({ identity: IDENTITY, exec_file: malformed.execFile })
     .labelDiscovery();
-  assert.deepEqual(malformedResult.labels, [{ id: 'LA_0001', name: 'emcp:area:terminal' }]);
+  assert.deepEqual(malformedResult.labels,
+    [{ id: 'LA_kwDOWBUbhs8AAAADG4US1Q', name: 'emcp:area:terminal' }]);
 
-  const rejected = fixture([{ errors: [{ message: 'Field viewerMutationCapabilities is not a valid field' }] }]);
+  const rejected = fixture([{ errors: [{ message: "Field 'viewerCanUpdateIssues' doesn't exist on type 'Repository'" }] }]);
   await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: rejected.execFile })
     .labelDiscovery(), { code: 'GH_API_ERROR' });
 
