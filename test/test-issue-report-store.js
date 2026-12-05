@@ -129,3 +129,72 @@ test('report receipts are durable, bounded, and scope protected', () => {
   assert.throws(() => store.getReport(report.id,
     { ...SCOPE, principal_id: 'agent:other' }), { code: 'SCOPE_MISMATCH' });
 });
+
+
+function intentFixture(key, intent = effect()) {
+  const store = createIssueReportStore();
+  const operation = store.createOperation({ scope: SCOPE, correlation_key: key,
+    payload_digest: FINGERPRINT, fingerprint: FINGERPRINT, authorization: AUTH });
+  store.transition({ operation_id: operation.id, state: 'searched', authorization: AUTH });
+  store.transition({ operation_id: operation.id, state: 'mutation_intent', authorization: AUTH, effect: intent });
+  return { store, operation, transition: (state, extra = {}) => store.transition({
+    operation_id: operation.id, state, authorization: AUTH, ...extra
+  }) };
+}
+
+test('GH-8: wrong issue receipt and unverified readback cannot be promoted by either entry point', () => {
+  const f = intentFixture('gh8-issue-mismatch');
+  assert.throws(() => f.transition('receipt', { receipt: { ...receipt(), issue_number: 43, verified_readback: false } }),
+    { code: 'RECEIPT_MISMATCH' });
+  assert.equal(f.store.getOperation(f.operation.id).state, 'mutation_intent');
+  f.transition('receipt', { receipt: { ...receipt(), verified_readback: false } });
+  for (const promote of [
+    () => f.store.verifyReceipt({ operation_id: f.operation.id, authorization: AUTH, receipt: { ...receipt(), verified_readback: false } }),
+    () => f.transition('verified'),
+    () => f.transition('verified', { receipt: { ...receipt(), issue_number: 43 } }),
+    () => f.transition('verified', { receipt: receipt() })
+  ]) assert.throws(promote, { code: 'RECEIPT_MISMATCH' });
+  assert.equal(f.store.getOperation(f.operation.id).state, 'receipt');
+});
+
+test('GH-8: effect intent is immutable and uncertain cannot bypass readback', () => {
+  const f = intentFixture('gh8-immutable');
+  assert.throws(() => f.transition('receipt', { effect: { ...effect(), issue_number: 43 },
+    receipt: { ...receipt(), issue_number: 43 } }), { code: 'RECEIPT_MISMATCH' });
+  f.transition('uncertain');
+  assert.throws(() => f.transition('verified', { receipt: receipt() }), { code: 'ILLEGAL_TRANSITION' });
+  f.transition('receipt', { receipt: receipt() });
+  assert.equal(f.transition('verified').state, 'verified');
+});
+
+test('GH-8: a create receipt establishes a new issue number and cannot substitute it at verification', () => {
+  const f = intentFixture('gh8-create', { ...effect(), kind: 'create', issue_number: null });
+  f.transition('receipt', { receipt: { ...receipt(), issue_number: 77 } });
+  assert.throws(() => f.transition('verified', { receipt: { ...receipt(), issue_number: 78 } }), { code: 'RECEIPT_MISMATCH' });
+  assert.equal(f.transition('verified').receipt.issue_number, 77);
+});
+
+
+test('GH-8: prior malformed verified records are refused and not silently replayed', () => {
+  const f = intentFixture('gh8-legacy-corrupt');
+  f.transition('receipt', { receipt: receipt() });
+  f.transition('verified');
+  const file = STORAGE + '/issue-reporting/journal.json';
+  const records = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const entry = records.find(r => r.id === f.operation.id);
+  entry.receipt.issue_number = 43;
+  entry.receipt.verified_readback = false;
+  fs.writeFileSync(file, JSON.stringify(records));
+  assert.throws(() => f.store.getOperation(f.operation.id), { code: 'RECEIPT_MISMATCH' });
+  assert.throws(() => f.store.verifyReceipt({ operation_id: f.operation.id,
+    authorization: AUTH, receipt: receipt() }), { code: 'RECEIPT_MISMATCH' });
+});
+
+test('GH-8: uncertain receipt may be reconciled only via a newly verified read-back for the same issue', () => {
+  const f = intentFixture('gh8-reconcile');
+  f.transition('receipt', { receipt: { ...receipt(), verified_readback: false } });
+  f.transition('uncertain');
+  assert.throws(() => f.transition('receipt', { receipt: { ...receipt(), issue_number: 43 } }), { code: 'RECEIPT_MISMATCH' });
+  f.transition('receipt', { receipt: receipt() });
+  assert.equal(f.store.verifyReceipt({ operation_id: f.operation.id, authorization: AUTH, receipt: receipt() }).state, 'verified');
+});
