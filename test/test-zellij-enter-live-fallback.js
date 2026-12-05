@@ -48,7 +48,7 @@ for(const mode of ['normal','merged']){
           return rows.find(p=>!p.is_plugin&&!p.exited&&paneCommand(p).includes('plan14-codex-worker'));
         });
         const agentId='tab:'+pane.tab_id+'/pane:'+pane.id;
-        const options={env:controllerEnv,tempRoot:instructions,workspaceGeneration:()=>session};
+        const options={env:controllerEnv,tempRoot:instructions,workspaceGeneration:()=>session,asyncInventoryOnly:true};
         let baselineCount=0;
         if(fault==='silent'){
           options.observationObserverFactory=id=>{

@@ -18,7 +18,7 @@ function configure() {
 }
 async function main() {
   configure();
-  const zellij = createZellijController({ workspaceGeneration: () => state.workspaceGeneration || `runtime:${state.supervisorScope}` });
+  const zellij = createZellijController({ asyncInventoryOnly: true, workspaceGeneration: () => state.workspaceGeneration || `runtime:${state.supervisorScope}` });
   if (command === 'init') {
     const file = value('--manifest', ''); if (!file) throw new Error('init requires --manifest PATH');
     const manifest = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8'));

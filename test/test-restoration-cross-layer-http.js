@@ -170,7 +170,7 @@ test('disable-all survives a delayed reconciliation tick without new authorizati
     // revoked grant must not come back because the pane is still visible.
     const settled = await harness.waitForAsync(async () => {
       const snapshot = await context.dashboard(running.port);
-      return snapshot.body.enablementRestore.revision === revokedAt ? snapshot.body.enablementRestore : null;
+      return snapshot.body.enablementRestore.revision === revokedAt && Array.isArray(snapshot.body.enablementRestore.present_agent_ids) ? snapshot.body.enablementRestore : null;
     }, 20000, 'a reconciliation tick after disable-all');
     assert.deepEqual(settled.authorized_agent_ids, [], 'nothing re-authorizes itself');
     assert.deepEqual(settled.remembered_grant_agent_ids, []);
