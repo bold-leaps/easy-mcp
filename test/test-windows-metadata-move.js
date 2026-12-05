@@ -1,0 +1,93 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const store = require('../lib/persistent-store');
+const move = require('../lib/windows-metadata-move');
+
+test('Windows metadata publication creates and replaces literal Unicode paths, and survives fresh process reads', { skip: process.platform !== 'win32' }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "easy-mcp-move-'ș-"));
+  const file = path.join(root, "agent's journal.json");
+  try {
+    store.writeJson(file, { phase: 'prepared' }, 4096);
+    assert.deepEqual(store.updateJson(file, 4096, null, old => {
+      assert.equal(old.phase, 'prepared');
+      return { phase: 'enter_attempted' };
+    }), { phase: 'enter_attempted' });
+    const child = spawnSync(process.execPath, ['-e',
+      'const s=require(process.argv[1]); process.stdout.write(JSON.stringify(s.readJson(process.argv[2],4096,null)));',
+      require.resolve('../lib/persistent-store'), file
+    ], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(child.status, 0, child.stderr);
+    assert.deepEqual(JSON.parse(child.stdout), { phase: 'enter_attempted' });
+    assert.deepEqual(fs.readdirSync(root), [path.basename(file)]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Windows native move refusal does not fall back or overwrite an existing journal', { skip: process.platform !== 'win32' }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-move-refusal-'));
+  const file = path.join(root, 'journal.json');
+  try {
+    fs.writeFileSync(file, '{"phase":"prepared"}');
+    const before = fs.readFileSync(file);
+    assert.throws(() => move.replaceWindowsMetadata(path.join(root, 'missing.tmp'), file),
+      error => error.code === 'WINDOWS_METADATA_PUBLICATION_UNCONFIRMED');
+    assert.deepEqual(fs.readFileSync(file), before);
+    assert.throws(() => move.replaceWindowsMetadata(file, path.join(root, 'nested', 'journal.json')),
+      /same-directory/);
+    assert.deepEqual(fs.readFileSync(file), before);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('temporary-file flush failure propagates before publication', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-move-flush-'));
+  const file = path.join(root, 'journal.json');
+  const original = fs.fsyncSync;
+  let calls = 0;
+  try {
+    fs.writeFileSync(file, '{"phase":"prepared"}');
+    const before = fs.readFileSync(file);
+    fs.fsyncSync = fd => {
+      if (++calls === 2) throw new Error('injected temporary-file flush failure');
+      return original(fd);
+    };
+    assert.throws(() => store.writeJson(file, { phase: 'enter_attempted' }, 4096),
+      /injected temporary-file flush failure/);
+    assert.equal(calls, 2);
+    assert.deepEqual(fs.readFileSync(file), before);
+    assert.deepEqual(fs.readdirSync(root), [path.basename(file)]);
+  } finally {
+    fs.fsyncSync = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('native helper failures never fall back to rename or report publication', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-move-failure-'));
+  const source = path.join(root, 'journal.tmp');
+  const destination = path.join(root, 'journal.json');
+  const cases = [
+    { result: { status: 1, signal: null }, label: 'native failure' },
+    { result: { status: null, signal: 'SIGTERM' }, label: 'termination' },
+    { error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }), result: { status: null, signal: 'SIGTERM' }, label: 'timeout' },
+    { result: { status: null, signal: null }, label: 'completed without confirmation' }
+  ];
+  try {
+    fs.writeFileSync(source, 'new');
+    fs.writeFileSync(destination, 'old');
+    for (const testCase of cases) {
+      assert.throws(() => move.replaceWindowsMetadata(source, destination, {
+        env: { SystemRoot: process.env.SystemRoot },
+        platform: 'win32',
+        spawnSync: () => ({ error: testCase.error, ...testCase.result })
+      }), error => error.code === 'WINDOWS_METADATA_PUBLICATION_UNCONFIRMED', testCase.label);
+      assert.equal(fs.readFileSync(destination, 'utf8'), 'old');
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

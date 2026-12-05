@@ -1,0 +1,74 @@
+# Independent review: Windows durable metadata publication
+
+## Verdict
+
+Request changes for release integration. The candidate corrects the observed
+native Windows `fsync` failure and preserves fail-closed journal admission, but
+the measured PowerShell startup cost is substantial and pending-Enter still
+contains a separate Windows incompatibility. No live native terminal delivery
+or power-loss test was available in this review.
+
+## Findings
+
+### Required: per-update helper startup exceeds the latency target
+
+`lib/windows-metadata-move.js:35-76` starts Windows PowerShell for every
+metadata publication. Ten writes on Node 24.18.0 took 1.14–1.42 seconds each.
+Plain `renameSync` is not an equivalent replacement because it omits the
+documented write-through request. A native, packaged Win32 helper or another
+carefully designed native binding could amortize startup, but this repository's
+zero-dependency distribution has no equally safe, already-supported option.
+The limitation must remain a release-gate item; do not optimize it by removing
+write-through or by replaying uncertain effects.
+
+### Required: pending-Enter is not Windows-compatible
+
+`lib/zellij.js:1505` rejects a valid pending instruction when POSIX permission
+bits are unavailable or meaningless on Windows. The related recovery tests
+also assume that `chmod` changes those bits. This is outside the metadata
+publication fix, but it prevents a claim of full Windows `send_agent_message`
+recovery compatibility and needs a separately reviewed ACL-aware change.
+
+### Informational: MoveFileExW durability is bounded by Microsoft's contract
+
+The helper uses same-directory replacement with
+`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` and never sets
+`MOVEFILE_COPY_ALLOWED`. Microsoft's documentation says write-through waits
+until the move is flushed to disk before return and documents copy-and-delete
+behavior for cross-volume moves. Same-directory operation therefore avoids
+that cross-volume path. The API documentation does not establish a universal
+transactional or power-loss guarantee for every filesystem, storage device,
+cache, or failure point; this review makes no stronger claim.
+
+### Informational: failure handling is fail-closed
+
+Helper failure, timeout, termination, and a missing process completion status
+raise `WINDOWS_METADATA_PUBLICATION_UNCONFIRMED`. `persistent-store` performs
+no fallback rename, and its temporary-file cleanup cannot turn an uncertain
+publication into a new journal reservation. The durable journal remains
+unresolved for recovery rather than permitting paste or Enter.
+
+## Security review
+
+Paths are passed as environment data to fixed encoded PowerShell code; they are
+not interpolated into shell or C# source. The executable path is absolute,
+profiles are disabled, `shell` is false, and copy-across-volume behavior is
+not enabled. Temporary names use exclusive creation and random material under
+the existing locked directory. Existing directory validation and lock fencing
+remain in place. Windows ACL ownership/private-mode parity is not established
+by Node's POSIX mode argument and remains an explicit limitation.
+
+## Verification
+
+- Original sequence independently reproduced as `EPERM` on native Windows,
+  Node 24.18.0.
+- Focused Windows metadata plus locking lane: 13/13 passed.
+- Unicode replacement and fresh-process readback: passed.
+- File-backed delivery and post-paste recovery lanes: passed in the existing
+  relevant tests; terminal calls were fixtures, not a live agent acceptance.
+- Full `npm test`: not completed; it hung after reporting unrelated existing
+  failures, including POSIX permission assumptions and browser/archive lanes.
+- GitHub duplicate search found no matching issue. No issue was created because
+  the available connector could not verify/set the required native issue type;
+  labels-only creation would violate the repository's canonical reporting
+  policy.
