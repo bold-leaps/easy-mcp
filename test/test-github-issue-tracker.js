@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   GithubIssueTrackerError,
+  LABELS_QUERY,
   createGithubIssueTracker,
   validateIdentity
 } = require('../lib/github-issue-tracker');
@@ -203,4 +204,94 @@ test('adapter maps bounded gh failures without exposing raw output', async () =>
   });
   const timeout = Object.assign(new Error('timed out'), { killed: true, code: 'ETIMEDOUT' });
   await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: fixture([timeout]).execFile }).version(), { code: 'GH_TIMEOUT' });
+});
+
+function labelsPayload(overrides = {}) {
+  const { labels, capabilities, pageInfo, ...repository } = overrides;
+  return {
+    data: {
+      repository: {
+        id: 'R_kgDOWBUbhg',
+        nameWithOwner: 'bold-leaps/easy-mcp',
+        viewerMutationCapabilities: { createIssue: true, updateIssue: true,
+          labelIssue: true, ...capabilities },
+        labels: {
+          nodes: labels ?? [
+            { id: 'LA_0001', name: 'emcp:report:v1' },
+            { id: 'LA_0002', name: 'emcp:area:terminal' },
+            { id: 'LA_0003', name: 'emcp:op:send-agent-message' },
+            { id: 'LA_0004', name: 'emcp:key:22ad1d6c374c0ab830203a60a006f570' }
+          ],
+          pageInfo: pageInfo || { hasNextPage: false }
+        },
+        ...repository
+      }
+    }
+  };
+}
+
+test('label discovery uses one fixed read-only query and returns verified label node IDs', async () => {
+  const fake = fixture([labelsPayload()]);
+  const tracker = createGithubIssueTracker({ identity: IDENTITY, exec_file: fake.execFile });
+  const result = await tracker.labelDiscovery();
+  assert.deepEqual(result.mutation_capabilities, { create_issue: true,
+    update_issue: true, label_issue: true });
+  assert.deepEqual(result.labels.map(label => label.name), ['emcp:report:v1',
+    'emcp:area:terminal', 'emcp:op:send-agent-message',
+    'emcp:key:22ad1d6c374c0ab830203a60a006f570']);
+  assert.deepEqual(fake.calls.map(call => call.args[0]), ['api']);
+  assert.equal(fake.calls[0].args.includes('graphql'), true);
+  assert.equal(fake.calls[0].args.includes(`query=${LABELS_QUERY}`), true);
+  assert.deepEqual(fake.calls[0].args.slice(-4),
+    ['-F', 'owner=bold-leaps', '-F', 'name=easy-mcp']);
+  assert.equal(fake.calls[0].options.shell, false);
+  assert.equal(fake.calls[0].options.shell, false);
+  assert.equal(fake.calls[0].args.every(arg => typeof arg === 'string'), true);
+  // The query selects capability booleans only; no GraphQL mutation operation
+  // and no mutation field call may appear, so an unsupported field makes gh
+  // fail instead of granting permission.
+  assert.equal(/(^|[^A-Za-z])mutation\s*\(/.test(LABELS_QUERY), false);
+  assert.equal(/(createIssue|updateIssue|addComment|addLabelsToLabelable)\s*\(/.test(LABELS_QUERY), false);
+});
+
+test('label discovery fails closed on unpinned identity, redirect, incomplete pages, and unknown permissions', async () => {
+  const unpinned = fixture([]);
+  await assert.rejects(() => createGithubIssueTracker({ exec_file: unpinned.execFile })
+    .labelDiscovery({ ...IDENTITY, repository_id: undefined }),
+  { code: 'TRACKER_IDENTITY_UNPINNED' });
+
+  const redirect = fixture([labelsPayload({ nameWithOwner: 'other/easy-mcp' })]);
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: redirect.execFile })
+    .labelDiscovery(), { code: 'TRACKER_IDENTITY_MISMATCH' });
+
+  const incomplete = fixture([labelsPayload({ labels: [], pageInfo: { hasNextPage: true } })]);
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: incomplete.execFile })
+    .labelDiscovery(), { code: 'LABEL_DISCOVERY_INCOMPLETE' });
+
+  const duplicate = fixture([labelsPayload({ labels: [
+    { id: 'LA_0001', name: 'emcp:report:v1' }, { id: 'LA_0009', name: 'emcp:report:v1' } ] })]);
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: duplicate.execFile })
+    .labelDiscovery(), { code: 'LABEL_DISCOVERY_AMBIGUOUS' });
+
+  const unknown = fixture([labelsPayload({ capabilities: { createIssue: undefined } })]);
+  const unknownResult = await createGithubIssueTracker({ identity: IDENTITY, exec_file: unknown.execFile })
+    .labelDiscovery();
+  assert.equal(unknownResult.mutation_capabilities.create_issue, false);
+
+  const malformed = fixture([labelsPayload({ labels: [
+    { id: 'not-a-node-id', name: 'emcp:report:v1' },
+    { id: 'LA_0001', name: 'emcp:area:terminal' },
+    { id: 'LA_0002', name: 'x'.repeat(60) } ] })]);
+  const malformedResult = await createGithubIssueTracker({ identity: IDENTITY, exec_file: malformed.execFile })
+    .labelDiscovery();
+  assert.deepEqual(malformedResult.labels, [{ id: 'LA_0001', name: 'emcp:area:terminal' }]);
+
+  const rejected = fixture([{ errors: [{ message: 'Field viewerMutationCapabilities is not a valid field' }] }]);
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: rejected.execFile })
+    .labelDiscovery(), { code: 'GH_API_ERROR' });
+
+  const override = fixture([]);
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY, exec_file: override.execFile })
+    .labelDiscovery({ ...IDENTITY, owner: 'other' }), { code: 'TRACKER_IDENTITY_OVERRIDE' });
+  assert.equal(override.calls.length, 0);
 });
