@@ -205,6 +205,31 @@ test('tui: argument previews are allowlisted, bounded, inert, and exact-width', 
   assert.ok(!unicodeRow.includes('…') && !unicodeRow.includes('\n'));
 });
 
+test('tui: owner sees bounded actual shell commands rather than omission', async () => {
+  for (const name of ['execute_command', 'start_job']) {
+    const command = 'git status --short';
+    const preview = buildToolArgumentPreview(name, { command });
+    assert.deepEqual(preview, { preview: `command=${command}`, truncated: false });
+    const row = { ts: '2026-11-30T20:00:00.000Z', tool: name, ok: true, ms: 158, preview: preview.preview };
+    assert.ok(stripAnsi(renderActivityRow(row, 100)).includes(`command=${command}`));
+    assert.ok(!stripAnsi(renderActivityRow(row, 100, false)).includes(command));
+    const long = buildToolArgumentPreview(name, { command: 'echo ' + 'x'.repeat(10000) });
+    assert.ok(long.preview.startsWith('command=echo '));
+    assert.equal(long.truncated, true);
+    assert.ok(Buffer.byteLength(long.preview) <= 512);
+    const inert = buildToolArgumentPreview(name, { command: 'echo a\n\u001b[31mecho b' });
+    assert.equal(inert.preview, 'command=echo a echo b');
+  }
+  const tools = [
+    { name: 'execute_command', run: async () => 'ok' },
+    { name: 'start_job', run: async () => { throw new Error('fixture failure'); } }
+  ];
+  await callTool(tools, 'execute_command', { command: 'git status --short' }, {});
+  await assert.rejects(() => callTool(tools, 'start_job', { command: 'echo failure' }, {}), /fixture failure/);
+  assert.ok(getStats().recentCalls.some(c => c.tool === 'execute_command' && c.ok && c.preview === 'command=git status --short'));
+  assert.ok(getStats().recentCalls.some(c => c.tool === 'start_job' && !c.ok && c.preview === 'command=echo failure'));
+});
+
 test('tui: recent-call previews are optional bounded in-memory fields', () => {
   const before = getStats().recentCalls.length;
   const safePreview = buildToolArgumentPreview('write_file', { path: 'docs/plan.md', content: 'private content' });

@@ -49,7 +49,7 @@ function harness(tempRoot, { screen = '', mutateLate = null, lateAfterExecCalls 
   return {
     controller,
     calls,
-    enterWrites: () => calls.filter(args => args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13').length,
+    enterWrites: () => calls.filter(args => args.includes('action') && args.includes('write') && args.at(-1) === '13').length,
     pastes: () => calls.filter(args => args.includes('paste')).length
   };
 }

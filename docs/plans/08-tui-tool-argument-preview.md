@@ -58,12 +58,12 @@ Generate a compact per-tool allowlisted summary before calling tool.run, and rec
 | agent_status / agent_task / send_agent_message | agent=tab:7/pane:7 mode=auto text=[1240 bytes] |
 | agent_task_status | task=<bounded ID> |
 | binary tools | path=assets/icon.png data=[base64 omitted] |
-| execute_command / start_job | command=[omitted] |
+| execute_command / start_job | command=git status --short (bounded owner-visible preview) |
 | fetch_url | host=example.org (only verified safe public hostname, no path/query/token) |
 | get_capabilities | no arguments; blank preview |
 | new or unclassified tools | args=N or no preview; no raw values |
 
-Paths may themselves reveal sensitive data. Use project-relative paths when safe; suppress protected/credential-like paths, external absolute paths and suspicious secret-bearing values. Explicitly redact passwords, tokens, authorization headers, cookies, credentials, private keys, signed URLs, full prompts, instructions, command strings, file contents, agent summaries, pairing secrets and base64. Future role/registration/observer tools and Git commit tools must have their own allowlist or safe default; never reveal token, pairing proof or commit message by default. Display placeholders/lengths where useful. Bound recursive processing, large arrays, invalid input and malformed values. Unknown arguments never become visible just because their name is not on a blacklist. Preview generation must never alter argument values or cause an otherwise valid tool call to fail; on formatter failure use no preview.
+Paths may themselves reveal sensitive data. Use project-relative paths when safe; suppress protected/credential-like paths, external absolute paths and suspicious secret-bearing values. Explicitly redact passwords, tokens, authorization headers, cookies, credentials, private keys, signed URLs, full prompts, instructions, file contents, agent summaries, pairing secrets and base64. Future role/registration/observer tools and Git commit tools must have their own allowlist or safe default; never reveal token, pairing proof or commit message by default. Display placeholders/lengths where useful. Bound recursive processing, large arrays, invalid input and malformed values. Unknown arguments never become visible just because their name is not on a blacklist. Owner correction (2026-12-05): show actual shell command text in the authenticated local management activity preview, including for failed calls. This supersedes blanket command omission. Command previews can contain sensitive text; do not copy them into persistent audit logs or public/MCP responses. Keep existing terminal-control sanitization, size bounds and visibility toggle. Preview generation must never alter argument values or cause an otherwise valid tool call to fail; on formatter failure use no preview.
 
 ## Data flow and configuration
 
@@ -93,3 +93,8 @@ Paths may themselves reveal sensitive data. Use project-relative paths when safe
 - Full Node suite and syntax/diff checks. Manual TUI smoke with safe fixture calls in narrow and wide terminal sizes.
 
 Acceptance: the operator can tell what each tool was operating on from a useful bounded single-line argument preview, with literal three-dot truncation, minimum two-cell interior padding on both sides, no loss of existing metadata at ordinary widths, and no secret disclosure.
+
+## Owner correction — shell command visibility (2026-12-05)
+
+- [ ] P08-CMD-01: Display bounded actual command text for execute_command and start_job, preserve inert single-line rendering and truncation; verify success/failure, visibility toggle, and local-admin-only delivery.
+- [ ] P08-CMD-02: Verify focused and integrated regression tests and independent review before live restart.

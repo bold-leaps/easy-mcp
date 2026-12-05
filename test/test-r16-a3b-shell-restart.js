@@ -20,6 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const harness = require('./disposable-agent-harness');
 
@@ -81,7 +82,7 @@ function findPidByCmdline(matchers, session) {
   return null;
 }
 
-test('R16-A3b: shell-launched foreground identity, durable restart, replacement refusal and legacy-preference protection in an isolated real Zellij session', { skip: RUN ? false : 'opt-in: set EASY_MCP_RUN_ZELLIJ_ACCEPTANCE=1', timeout: 240_000 }, async () => {
+for (const managed of [false, true]) test(`R16-A3b/R17: shell-launched foreground identity and ${managed ? 'MCP-managed' : 'direct'} restart in an isolated real Zellij session`, { skip: RUN ? false : 'opt-in: set EASY_MCP_RUN_ZELLIJ_ACCEPTANCE=1', timeout: 240_000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-r16-a3b-'));
   const home = path.join(root, 'home');
   const project = path.join(root, 'project');
@@ -111,7 +112,7 @@ test('R16-A3b: shell-launched foreground identity, durable restart, replacement 
     EASY_MCP_ZELLIJ_SESSION: session, EASY_MCP_ZELLIJ_BIN: ZELLIJ_BIN,
     EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: project,
     EASY_MCP_TOKEN: 'fixture-supervisor-token', EASY_MCP_ADMIN_SECRET: ADMIN,
-    EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage') };
+    EASY_MCP_TUNNEL: 'none', EASY_MCP_ENABLE_SHELL: '1', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage') };
   const quote = value => "'" + String(value).replace(/'/g, "'" + '"' + "'" + '"' + "'") + "'";
   const z = args => {
     const result = spawnSync(ZELLIJ_BIN, args, { env: tEnv, cwd: project, encoding: 'utf8', timeout: 20000 });
@@ -122,13 +123,15 @@ test('R16-A3b: shell-launched foreground identity, durable restart, replacement 
   const listPanes = () => JSON.parse(z(['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json']))
     .filter(pane => !pane.is_plugin && !pane.exited && !pane.is_suppressed);
   const serverSh = path.join(binDir, 'server.sh');
+  const entrypoint = managed ? 'easy-mcp.js' : 'server.js';
+  const extraArgs = managed ? ['--enable-self-restart', '--enable-shell', '--no-open', '--no-update-check'] : [];
   fs.writeFileSync(serverSh, '#!/bin/sh\nexec env -i ' +
     Object.entries(serverEnv).map(([key, value]) => key + '=' + quote(value)).join(' ') +
-    ' ' + [process.execPath, path.join(REPO, 'server.js'), '--no-tunnel', '--port', String(port), '--project', project].map(quote).join(' ') + '\n',
+    ' ' + [process.execPath, path.join(REPO, entrypoint), '--no-tunnel', '--port', String(port), '--project', project, ...extraArgs].map(quote).join(' ') + '\n',
     { mode: 0o700 });
 
   const stopServerProcess = async () => {
-    const pid = findPidByCmdline([process.execPath, 'server.js', `--port ${port}`], session);
+    const pid = findPidByCmdline([process.execPath, path.join(REPO, entrypoint), `--port ${port}`], session);
     if (!pid) return;
     try { process.kill(pid, 'SIGTERM'); } catch {}
     await waitFor(() => !fs.existsSync(`/proc/${pid}`), 8000, 'old server process gone');
@@ -136,6 +139,29 @@ test('R16-A3b: shell-launched foreground identity, durable restart, replacement 
   const bootServer = () => {
     runPane(serverSh);
     return waitFor(async () => (await request(port, 'GET', '/api/status')).status === 200, 60000, 'server http ready');
+  };
+  const rpc = async (method, params = {}) => {
+    const response = await request(port, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method, params },
+      { Authorization: 'Bearer fixture-supervisor-token' });
+    assert.equal(response.status, 200);
+    assert.equal(response.body?.result?.isError, false);
+    return response.body.result.structuredContent || JSON.parse(response.body.result.content[0].text);
+  };
+  const restartServer = async () => {
+    if (!managed) { await stopServerProcess(); await bootServer(); return; }
+    const status = () => rpc('tools/call', { name: 'server_restart_status', arguments: {} });
+    const before = await waitFor(async () => { const s = await status(); return s.ready && s.restart_available && s; }, 10000, 'managed restart ready');
+    const parent = findPidByCmdline([process.execPath, path.join(REPO, entrypoint), `--port ${port}`], session);
+    assert.ok(parent && before.pid !== parent, 'separate managed launcher and server');
+    const requestId = 'zellij-restart-' + randomUUID();
+    const result = await rpc('tools/call', { name: 'server_restart', arguments: { confirmation: true, expected_generation: before.generation, request_id: requestId } });
+    assert.equal(result.state, 'accepted');
+    const after = await waitFor(async () => { const s = await status(); return s.ready && s.generation !== before.generation && s; }, 15000, 'managed replacement ready');
+    assert.notEqual(after.pid, before.pid);
+    assert.equal(after.last_restart.request_id, requestId);
+    assert.equal(after.last_restart.state, 'replaced');
+    assert.equal(findPidByCmdline([process.execPath, path.join(REPO, entrypoint), `--port ${port}`], session), parent, 'launcher remains in its pane');
+    assert.ok(!fs.existsSync(`/proc/${before.pid}`), 'old child reaped');
   };
   try {
     z(['attach', '--create-background', session]);
@@ -173,8 +199,7 @@ test('R16-A3b: shell-launched foreground identity, durable restart, replacement 
 
     // --- Phase D: REAL server restart — same agent process must survive and
     // the durable grant must be restored by the fresh server process.
-    await stopServerProcess();
-    await bootServer();
+    await restartServer();
     const afterRestart = await waitFor(async () => {
       const dash = await request(port, 'GET', '/api/dashboard', null);
       const entry = (dash.body?.zellij?.panes || []).find(item => item.agentId === agentId);
@@ -201,8 +226,7 @@ test('R16-A3b: shell-launched foreground identity, durable restart, replacement 
       const entry = (dash.body?.agents || [])[0];
       return entry && entry.client_identity_source === 'verified_process' ? entry : null;
     }, 20000, 'replacement identity verified process');
-    await stopServerProcess();
-    await bootServer();
+    await restartServer();
     const postReplace = await waitFor(async () => {
       const dash = await request(port, 'GET', '/api/dashboard', null);
       return dash.body?.zellij ? dash.body : null;

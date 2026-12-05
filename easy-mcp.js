@@ -45,6 +45,11 @@ function argValue(name, fallback) {
 
 const LOG_DIR = argValue('--log-dir', process.env.EASY_MCP_LOG_DIR || path.join(process.cwd(), 'playground', 'logs'));
 const LOG_VERBOSITY = argValue('--log-verbosity', process.env.EASY_MCP_LOG_VERBOSITY || 'info');
+if (args[0] === 'doctor' || args.includes('--doctor')) {
+  require('./lib/doctor').main(args).catch(() => { console.error('Doctor failed: invalid options or local environment'); process.exitCode = 1; });
+  return;
+}
+
 configureLogger({ directory: LOG_DIR, verbosity: LOG_VERBOSITY });
 
 if (args.includes('--list-tunnels')) {

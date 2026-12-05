@@ -363,6 +363,51 @@ test('Liv merged completion footer remains idle and prompt-ready', () => {
   assert.equal(observed.codex_composer_reason, null);
 });
 
+test('Pi/Pig branchless workspace footer is a current idle editor (issue #5)', () => {
+  const divider = '─'.repeat(80);
+  const variants = [
+    ['~/workspace', '0.0%/262k (auto) (llm-strata) qwen3.8-flash-next-iq3_s-volta-262k-split26 • medium'],
+    ['/workspace', '0.0%/1.0M (auto) (qwen-token-plan) qwen3.8-flash • medium'],
+    ['~/workspace', '↑1.1M ↓297k R158M CH99.9% 46.1%/1.0M (auto) (alibaba) qwen3.8-flash • medium']
+  ];
+  for (const [cwd, usage] of variants) {
+    for (const family of ['pi', 'pig']) {
+      const currentPane = pane(family);
+      const screen = content => [divider, content, divider, cwd, usage].join('\n');
+      const idle = statusResult(currentPane, screen(''), null, 1000);
+      assert.equal(idle.status, 'idle');
+      assert.equal(idle.input_readiness, 'ready');
+      assert.equal(idle.composer_state, 'empty');
+      assert.deepEqual(idle.submission_modes, ['auto']);
+      const instruction = 'Read fixture instruction';
+      const draft = statusResult(currentPane, screen(instruction), null, 1000);
+      assert.equal(draft.input_readiness, 'draft_present');
+      assert.deepEqual(draft.submission_modes, []);
+      assert.equal(composerMatchesInstruction(screen(instruction), instruction, family), true);
+      assert.equal(composerMatchesInstruction(screen(instruction), 'Different instruction', family), false);
+      assert.equal(composerMatchesInstruction(screen(''), instruction, family), false);
+      for (const invalid of [
+        [divider, cwd, usage].join('\n'),
+        [divider, '', divider, cwd, '0.0%/262k (auto)'].join('\n'),
+        [divider, '', divider, cwd, 'unrelated output', usage].join('\n'),
+        [divider, '', divider, 'Select a model:', cwd, usage].join('\n'),
+        [divider, '', divider, cwd, 'quoted footer ' + usage].join('\n'),
+        [divider, '', divider, cwd, '↑1k (some unknown output)'].join('\n'),
+        screen('') + '\nSelect a model:\n1. Keep current',
+        'Select a model:\n' + screen(''),
+        '⠧ Working\n' + screen(''),
+        '• Compacting context\n' + screen(''),
+        screen('') + '\n⠧ Working',
+        '› Ask Codex to do anything\n' + 'old output\n'.repeat(15) + '⠧ Working\n' + screen('')
+      ]) {
+        const observed = statusResult(currentPane, invalid, null, 1000);
+        assert.notEqual(observed.input_readiness, 'ready', invalid);
+        assert.deepEqual(observed.submission_modes, [], invalid);
+      }
+    }
+  }
+});
+
 test('missing current anchors remain explicit uncertainty', () => {
   const result = statusResult(pane('pig', 'pig', 'Jin'), 'ordinary redraw\nquota 99%\nold report: working', null, 1000);
   assert.equal(result.status, 'unknown');
