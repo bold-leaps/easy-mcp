@@ -226,6 +226,42 @@ P15-B — gh adapter and tracker capability (depends A): explicit tracker node i
     itself carries no mutation operation. Local evidence: 11/11 tracker
     controls, 6/6 proof controls, and 132/132 on the 17-file Plan 15 reporting
     lane, exit 0. No mutation and no configuration change were performed.
+  - [x] B6i: trusted asynchronous effect gate inside the adapter, and proof
+    binding to the current policy revision and fixed executable. Before this
+    correction the durable service reauthorized before calling the tracker, but
+    the tracker then awaited the native-type probe and read-back and issued the
+    remote mutation against a cached synchronous authority snapshot. The adapter
+    now accepts a trusted async checkpoint and re-awaits it (a) after the remote
+    native-type probe and before recording mutation intent, (b) immediately
+    before every fixed gh mutation, and (c) again before the receipt; a snapshot
+    mismatch or a checkpoint failure before any remote call is a durable refusal
+    (`authorization_revoked`), never durable uncertainty, while a failure after
+    the remote call stays durable uncertainty with no replay. The adapter also
+    refuses to mutate through any executable other than the one the capability
+    proof was produced with (`executable_mismatch`, durable refusal), and proof
+    evidence now carries the `executable` and the schema-declared
+    `capability_fields`. `reportingCapability` refuses a proof whose executable
+    or policy revision does not match the current policy
+    (`tracker_executable_mismatch`, `tracker_proof_policy_stale`) and refuses any
+    unbound proof when the policy pins a non-default executable
+    (`tracker_executable_unbound`). The writer factory re-runs that fresh
+    binding (`freshBinding`) through the checkpoint, so a proof that stops being
+    fresh between discovery and the mutation refuses before any effect.
+    Controls added: revocation after a completed probe, revocation in the last
+    instant before the mutation, revocation during the final read-back
+    (uncertainty, exactly one mutation), executable mismatch and matched
+    executable, async gate plus executable propagation into the adapter from the
+    durable service, adapter-gate refusal recorded as durable refusal with no
+    second effect, absent/stale/unverified/other-destination/other-executable
+    proof refusals, mid-flight staleness, pinned-executable policy matrix, and
+    proof evidence binding. Local evidence: effects 10/10, durable service
+    17/17, factory 8/8, proof 8/8, policy 8/8, and the 17-file Plan 15 reporting
+    lane 149/149, exit 0. Fixture-only: no tracker process, no remote effect and
+    no activation.
+  - [ ] B6j: effect-based write proof. Only the separately approved disposable
+    ceremony in `docs/plan15-write-proof-ceremony-2026-12-05.md` can produce
+    `write_verified`; it is design-only, unapproved and unexecuted. No live
+    mutation of any tracker has been performed and no readiness is claimed.
   - [ ] B6b: role, configuration, disabled-tracker, and safe label setup gates (blocked on live approved-tracker label discovery/identity verification proof). B6e supplies the adapter call and B6f the gate ordering; the field-spelling half of this blocker is resolved by B6g and the discovery mechanism by B6h, so what remains can only be closed against a real disposable tracker identity, which does not exist in this environment.
   - [ ] B6c: authorized disposable tracker proof and external acceptance. Exact current blocker after B6h: GitHub's read-only schema declares only `viewerCanCreateIssues`, the adapter will select no other capability field because GitHub's own introspection does not declare one, and no read-only `viewerPermission` ceiling may substitute for effect proof. `write_verified` is therefore unreachable by read-only discovery and reporting stays unavailable until the owner approves a bounded verified-effect acceptance procedure on a disposable tracker (P15-E). No live tracker mutation, no disposable-repository creation, and no configuration activation were performed here; no approved disposable repository identity exists in this environment.
   - [ ] B6c: authorized disposable tracker proof and external acceptance. Exact current blocker after B6g: the GitHub read-only schema declares only `viewerCanCreateIssues`, so `update_issue` and `label_issue` cannot be proven without performing an effect, and no read-only `viewerPermission` ceiling may substitute for that proof. `write_verified` is therefore unreachable and reporting stays unavailable until the owner approves a bounded verified-effect acceptance procedure on a disposable tracker (P15-E). No live tracker mutation, no disposable-repository creation, and no configuration activation were performed here; no approved disposable repository identity exists in this environment.
@@ -310,6 +346,19 @@ P15-D — catalog and operator integration (parallel A, integrates B/C): authent
     or repository identity. 132/132 on the 17-file Plan 15 reporting lane, exit 0.
     Activation still requires the unpassed external gate: nothing here enables a
     live tracker and no real configuration was changed.
+  - [x] P15-D2-production-wiring-review: reviewed the wiring at `38c9c77`, merged
+    current main into this branch (`34cc0d9`) so the GitHub #8 durable receipt
+    integrity controls (`5f4d25d`) and the normalized unassigned create intent
+    (`6706cec`) are preserved, and corrected the two real gaps the review found:
+    the last-moment authority gap (B6i) and the missing fresh policy/executable
+    proof binding. Regression guard added for the create target hint: a legacy
+    `issue_number` hint on a create never becomes the mutation target or the
+    durable `mutation_intent` target, while the create receipt still records the
+    newly established issue number. A latent flake in the discovery control was
+    also corrected (waiting only for the first recorded gh invocation let the
+    `version` call satisfy the predicate); the control now pins the whole bounded
+    read-only sequence and that no query selects an undeclared capability field.
+    Evidence after the merge: 17-file Plan 15 reporting lane 149/149, exit 0.
 
 ### P15-C bounded admission budget
 
@@ -358,6 +407,18 @@ tips remain untouched, unmerged and undeleted.
 P15-E — independent integration and activation review (depends A–D): exact main review, full sequential regression and production API fixture, verified native types and real search/comment/reopen/create behavior in authorized disposable GitHub repository, durable restart and unchanged task/delivery state, explicit operator setup, rollback, rate limit and privacy review. Record exact SHA, actual exit codes, native type IDs and sanitized issue receipts from disposable tracker. No live tracker mutations for testing, no actual live activation without owner decision. If real external capability unavailable, document exact blocker; never label a mocked test as full production acceptance.
 
 Integrate each reviewed package promptly into main; do not postpone all merges until E. Appoint one integration owner, each implementer in exclusive worktree; coordinate shared tools.js/mcp.js/config changes with current pending-Enter feature. After implementation, update portable acceptance backlog and versioned manifest through reviewed migration (preserve active objectives and prior acceptance; do not silently overwrite an initialized immutable plan store). Add stable criteria p15-taxonomy, p15-gh-native-type, p15-reconcile, p15-universal-instructions, p15-release-evidence and release-gate dependency, with actual evidence separate from design. Restart notification only when relevant exact main changes reviewed/tested and compatible with current live state; this new work does not delay a separately validated pending-Enter/transport restart.
+
+### P15-E bounded write-proof substeps (design complete, approval and execution blocked on the owner)
+
+Read-only verification cannot prove mutation authorization: the live schema declares only `viewerCanCreateIssues`, no capability field for updating an existing issue or attaching a label exists, and a `viewerPermission` ceiling is a role, not an effect grant. `write_verified` is therefore unreachable until the separately approved disposable ceremony below is executed and its durable read-back evidence is consumed. Design: `docs/plan15-write-proof-ceremony-2026-12-05.md`. Nothing below is approved, implemented or executed, and no readiness is claimed.
+
+- [ ] P15-E1: owner provisions a disposable tracker identity (dedicated throwaway repository or sandbox) plus a separate revocable low-scope credential, and records the approval window and approver. Blocked: no such identity or approval exists in this environment.
+- [ ] P15-E2: pin the disposable identity, fixed gh executable and `probe_enabled` in human-owned configuration, then run bounded read-only preflight (schema introspection, repository probe, label discovery) with complete pagination and pinned node id.
+- [ ] P15-E3: one effect ladder per approval, disposable identity only, no retries: create with canonical marker, attach deterministic canonical labels, add one marked comment, reopen once; each step is one fixed typed mutation plus verified read-back through the existing durable operation state machine, and any lost or unverified response ends the ceremony as durable uncertainty.
+- [ ] P15-E4: bounded durable ceremony evidence (ceremony id, pinned identity and node id, policy revision, fixed executable, proof window, per-effect operation/effect ids, issue number, marker/fingerprint digests, read-back results, native type, canonical label names, final state) with no tokens, raw bodies or transcripts.
+- [ ] P15-E5: human-owned `reportingTracker.write_proof` approval record (ceremony id, evidence digest, expiry no longer than 24 hours) folded into the policy revision so any edit invalidates it, consumed by the proof as the only permitted source of `write_verified`, with the existing fresh policy/executable/proof binding and the trusted asynchronous authority gate unchanged.
+- [ ] P15-E6: revocation and closure: revoke the disposable credential, delete the disposable repository, retain the evidence, and leave no default-enabled write path.
+
 
 ### P15 portable backlog migration
 
