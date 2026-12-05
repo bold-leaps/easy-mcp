@@ -86,7 +86,7 @@ try {
   VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || VERSION;
 } catch {}
 
-const ZELLIJ = createZellijController({ workspaceGeneration: () => state.workspaceGeneration });
+const ZELLIJ = createZellijController({ asyncInventoryOnly: true, workspaceGeneration: () => state.workspaceGeneration });
 let supervisorRuntime = null;
 const nativeTelemetry = new NativeTelemetryServer({ file: path.join(storageRoot(), 'native-telemetry', 'registry.json') });
 state.nativeGoalController = createGoalController({ enabled: false });
@@ -96,31 +96,58 @@ function localSocket(req) {
   const address = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
   return address === '127.0.0.1' || address === '::1';
 }
-const bindingForAgent = agentId => {
-  if (!state.enabledAgents.includes(agentId)) return null;
-  try { return ZELLIJ.authorizationTarget(agentId, state.enabledAgents); } catch { return null; }
-};
-state.nativeTelemetryForAgent = agentId => nativeTelemetry.snapshotForAgent(agentId, bindingForAgent, state.projectRoot, state.nativeTelemetryActivationEpoch);
-// Prime the display-only inventory before the first dashboard request.  The
-// dashboard path intentionally avoids synchronous refreshes, but an entirely
-// cold cache otherwise renders an empty agent panel and leaves every toggle
-// without a target until a later asynchronous refresh completes.
-// Initial inventory is collected asynchronously before listening below.
 const currentWorkspace = () => workspaceId(state.projectRoot);
-function authenticateCoordinationPrincipal(credential) {
-  let principal = coordination.authenticate(credential, TOKEN, oauthTokens);
-  if (principal && ['agent', 'observer'].includes(principal.role) && state.agentTaskReportingEnabled !== true) principal = null;
-  if (principal?.role === 'agent' && principal.target) {
-    try {
-      if (!coordination.continuityMatches(principal, ZELLIJ.authorizationTarget(principal.agent_id, state.enabledAgents))) {
-        coordination.revoke({ agentInstanceId: principal.agent_instance_id });
-        principal = null;
-      }
-    } catch { coordination.revoke({ agentInstanceId: principal.agent_instance_id }); principal = null; }
-  }
-  return principal;
+state.terminalAuthorizationRevision = 0;
+const authorizationScope = () => JSON.stringify([currentWorkspace(), state.workspaceGeneration,
+  state.enabledAgents, state.terminalAuthorizationRevision, state.nativeTelemetryActivationEpoch]);
+async function freshScopedInventory() {
+  const before = authorizationScope();
+  const observation = await ZELLIJ.capturePanesAsync();
+  if (before !== authorizationScope()) throw new Error('Agent authorization changed during inventory observation');
+  return observation;
 }
-const sseAuthority = createSseAuthority({ authenticate: authenticateCoordinationPrincipal, workspace: currentWorkspace });
+const bindingForAgent = async agentId => {
+  if (!state.enabledAgents.includes(agentId)) return null;
+  try { return ZELLIJ.authorizationTarget(agentId, state.enabledAgents, await freshScopedInventory()); } catch { return null; }
+};
+state.nativeTelemetryForAgent = async agentId => {
+  if (state.nativeTelemetryEnabled !== true || !state.enabledAgents.includes(agentId)) return null;
+  try {
+    const observation = await freshScopedInventory();
+    if (!observation.complete) return null;
+    const view = ZELLIJ.inventoryView(observation);
+    return nativeTelemetry.snapshotForAgent(agentId, id => view.authorizationTarget(id, state.enabledAgents),
+      state.projectRoot, state.nativeTelemetryActivationEpoch);
+  } catch { return null; }
+};
+// Initial inventory is collected asynchronously before listening below.
+function authenticateCoordinationPrincipal(credential) {
+  const principal = coordination.authenticate(credential, TOKEN, oauthTokens);
+  if (principal && ['agent', 'observer'].includes(principal.role) && state.agentTaskReportingEnabled !== true) return null;
+  // Synchronous consumers (the restart and current reporting write boundary)
+  // may only reauthenticate non-terminal principals. Agent authority must
+  // be established through the asynchronous fresh-continuity path.
+  return principal?.role === 'agent' ? null : principal;
+}
+async function authenticateCoordinationPrincipalAsync(credential) {
+  const principal = coordination.authenticate(credential, TOKEN, oauthTokens);
+  if (principal?.role !== 'agent') return authenticateCoordinationPrincipal(credential);
+  if (state.agentTaskReportingEnabled !== true || !principal.target || !state.enabledAgents.includes(principal.agent_id)) return null;
+  try {
+    const observation = await freshScopedInventory();
+    if (!observation.complete) return null;
+    const current = coordination.authenticate(credential, TOKEN, oauthTokens);
+    if (!current || current.role !== 'agent' || current.principal_id !== principal.principal_id ||
+        JSON.stringify(current) !== JSON.stringify(principal) || state.agentTaskReportingEnabled !== true) return null;
+    let target = null;
+    try { target = ZELLIJ.authorizationTarget(current.agent_id, state.enabledAgents, observation); } catch {}
+    if (coordination.continuityMatches(current, target)) return current;
+    // A verified mismatch is distinct from an unavailable inventory.
+    coordination.revoke({ agentInstanceId: current.agent_instance_id });
+  } catch {}
+  return null;
+}
+const sseAuthority = createSseAuthority({ authenticate: authenticateCoordinationPrincipal, authenticateAsync: authenticateCoordinationPrincipalAsync, workspace: currentWorkspace });
 // A preference reason is now explicit and stable. Records written by the
 // earlier shape stored the same information under `reason`; migrating it on
 // read keeps those preferences honestly labelled instead of silently
@@ -231,7 +258,9 @@ function invalidateReplacedRegistrations(details = []) {
   for (const agentId of replaced) { coordination.revoke({ agentId }); nativeTelemetry.invalidateAgent(agentId); }
   return [...replaced];
 }
-function activateProject(project) {
+async function activateProject(project) {
+  const observation = await freshScopedInventory();
+  state.terminalAuthorizationRevision++;
   for (const agentId of state.enabledAgents) coordination.revoke({ agentId });
   const previousProject = state.projectRoot;
   setProject(project);
@@ -244,7 +273,7 @@ function activateProject(project) {
   state.rememberedAgents = record.grants;
   state.rememberEnabledAgents = record.policy === 'on' && record.revoked !== true;
   state.rememberedEnablementSessionOptIn = state.rememberEnabledAgents;
-  state.enablementRestore = restoreWorkspace(record, currentWorkspace(), state.rememberedEnablementSessionOptIn);
+  state.enablementRestore = restoreWorkspace(record, currentWorkspace(), state.rememberedEnablementSessionOptIn, {}, observation);
   invalidateReplacedRegistrations(state.enablementRestore.details);
   state.enabledAgents = state.enablementRestore.enabledAgents;
   state.rememberedAuthorizedAgents = [...state.enabledAgents];
@@ -303,6 +332,8 @@ if (managedLaunch.handoff) {
 }
 const TOOLS = createTools(state, activateProject, ZELLIJ, { issueReporting, serverRestart });
 function reconcileRememberedWorkspace(observation) {
+  const priorAuthority = JSON.stringify([state.enabledAgents, state.rememberedEnablementSessionOptIn, state.workspaceGeneration]);
+  try {
   const workspace = currentWorkspace();
   const record = durableWorkspaceRecord(workspace);
   const config = loadConfig();
@@ -396,6 +427,9 @@ function reconcileRememberedWorkspace(observation) {
   applyAuthorizationLayers(report, { authorized: state.enabledAgents, sessionAuthorized: [...sessionIds], restored });
   // Keep the source sets bounded to the live authorization set.
   state.ephemeralAuthorizedAgents = [...sessionIds].filter(agentId => state.enabledAgents.includes(agentId));
+  } finally {
+    if (priorAuthority !== JSON.stringify([state.enabledAgents, state.rememberedEnablementSessionOptIn, state.workspaceGeneration])) state.terminalAuthorizationRevision++;
+  }
 }
 let reconciliationInFlight = null;
 function refreshRememberedWorkspace() {
@@ -404,7 +438,7 @@ function refreshRememberedWorkspace() {
   const scope = currentWorkspace();
   // Do not publish an observation over a concurrent local selection or
   // project change. Durable revocation is reread by reconciliation.
-  const signature = () => JSON.stringify([currentWorkspace(), state.workspaceGeneration,
+  const signature = () => JSON.stringify([currentWorkspace(), state.workspaceGeneration, state.terminalAuthorizationRevision,
     state.rememberedEnablementSessionOptIn, state.ephemeralAuthorizationGrants, state.rememberedAgentWorkspaces[scope]]);
   const before = signature();
   const durableBefore = JSON.stringify(loadConfig().rememberedAgentWorkspaces?.[scope] ?? null);
@@ -518,11 +552,11 @@ async function handleHttpRequest(req, res) {
   let principal;
   if (legacyPost) {
     principal = !browserPrincipal && !browserWorkerPrincipal && sseSessions.has(legacySessionId)
-      ? sseAuthority.authorize({ id: legacySessionId, credential: requestCredential, endpoint: url.pathname, method: req.method })
+      ? await sseAuthority.authorizeAsync({ id: legacySessionId, credential: requestCredential, endpoint: url.pathname, method: req.method })
       : null;
     if (!principal) return sendJson(res, 401, { error: 'Unauthorized' });
   } else {
-    principal = browserPrincipal || browserWorkerPrincipal || authenticateCoordinationPrincipal(requestCredential);
+    principal = browserPrincipal || browserWorkerPrincipal || await authenticateCoordinationPrincipalAsync(requestCredential);
   }
 
   // Keep the originating bearer and the derived SSE token inside this
@@ -538,6 +572,13 @@ async function handleHttpRequest(req, res) {
       res.once('finish', () => setImmediate(() => restartReplyCommitted ? finished() : aborted()));
       res.once('close', () => { if (!res.writableFinished) aborted(); });
       if (res.destroyed && !res.writableFinished) aborted();
+    },
+    reauthenticateAsync: async () => {
+      if (!initialReportingPrincipalKey || !['supervisor', 'agent'].includes(principal?.role)) return null;
+      const fresh = legacyPost
+        ? (sseSessions.has(legacySessionId) ? await sseAuthority.authorizeAsync({ id: legacySessionId, credential: requestCredential, endpoint: url.pathname, method: req.method }) : null)
+        : await authenticateCoordinationPrincipalAsync(requestCredential);
+      return fresh && reportingPrincipalKey(fresh) === initialReportingPrincipalKey ? fresh : null;
     },
     reauthenticate: () => {
     if (!initialReportingPrincipalKey || !['supervisor', 'agent'].includes(principal?.role)) return null;
@@ -764,8 +805,11 @@ async function handleHttpRequest(req, res) {
 
     if (req.method === 'GET' && url.pathname === '/api/agent-status') {
       const agentId = url.searchParams.get('agent_id') || null;
+      const before = authorizationScope();
       const status = await ZELLIJ.statusSnapshot(state.enabledAgents, agentId);
-      return sendJson(res, 200, { ...status, agents: status.agents.map(agent => reconcileNativeObservation(agent, state.nativeTelemetryForAgent(agent.agent_id))) });
+      const agents = await Promise.all(status.agents.map(async agent => reconcileNativeObservation(agent, await state.nativeTelemetryForAgent(agent.agent_id))));
+      if (before !== authorizationScope()) return sendJson(res, 409, { error: 'Agent authorization changed during status observation' });
+      return sendJson(res, 200, { ...status, agents });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/native-goals/capabilities') {
@@ -797,6 +841,7 @@ async function handleHttpRequest(req, res) {
         return sendJson(res, 409, { success: false, error: 'confirmed_policy_changed' });
       }
       try {
+        const revision = state.terminalAuthorizationRevision;
         const result = await ZELLIJ.resolveCodexModelPrompt(
           body.agent_id,
           state.enabledAgents,
@@ -807,7 +852,7 @@ async function handleHttpRequest(req, res) {
             expectedModel: body.expected_model,
             expectedOption: body.expected_option,
             projectRoot: () => state.projectRoot,
-            isAuthorized: () => !state.readOnly &&
+            isAuthorized: () => !state.readOnly && state.terminalAuthorizationRevision === revision &&
               state.enabledAgents.includes(body.agent_id) &&
               state.codexModelPromptPolicy === body.expected_option
           }
@@ -821,7 +866,7 @@ async function handleHttpRequest(req, res) {
     if (req.method === 'POST' && url.pathname === '/api/set-project') {
       const { path: p } = JSON.parse(await readBody(req) || '{}');
       try {
-        activateProject(p);
+        await activateProject(p);
         return sendJson(res, 200, { success: true, project: state.projectRoot });
       } catch (err) {
         return sendJson(res, 400, { success: false, error: err.message });
@@ -834,7 +879,7 @@ async function handleHttpRequest(req, res) {
       const result = await pickFolderNative({ signal: ac.signal });
       if (result.status === 'ok') {
         try {
-          activateProject(result.path);
+          await activateProject(result.path);
           return sendJson(res, 200, { success: true, status: 'ok', project: state.projectRoot });
         } catch (err) {
           return sendJson(res, 400, { success: false, status: 'error', error: err.message });
@@ -908,7 +953,12 @@ async function handleHttpRequest(req, res) {
       try {
         res.setHeader('Cache-Control', 'no-store');
         const body = JSON.parse(await readBody(req) || '{}');
-        const configuration = browserFeed.provisionConnection({ state, projectRoot: state.projectRoot, scope: body.scope || {}, origin: body.origin || '', originConfirmed: body.origin_confirmed === true, validateTarget: binding => ZELLIJ.authorizationTarget(binding.agent_id, state.enabledAgents) });
+        const observation = body.scope?.agent_bindings ? await freshScopedInventory() : null;
+        const configuration = browserFeed.provisionConnection({ state, projectRoot: state.projectRoot, scope: body.scope || {}, origin: body.origin || '', originConfirmed: body.origin_confirmed === true,
+          validateTarget: binding => {
+            if (!observation?.complete) throw new Error('browser_observer_target_validation_unavailable');
+            return ZELLIJ.authorizationTarget(binding.agent_id, state.enabledAgents, observation);
+          } });
         return sendJson(res, 200, { success: true, configuration });
       } catch (err) { return sendJson(res, ['browser_completion_feed_unavailable', 'browser_observer_capacity', 'browser_observer_target_validation_unavailable'].includes(err.message) ? 503 : 400, { success: false, error: err.message }); }
     }
@@ -926,7 +976,8 @@ async function handleHttpRequest(req, res) {
       if (body.role === 'agent' && !state.enabledAgents.includes(body.agent_id)) return sendJson(res, 400, { success: false, error: 'Agent must be enabled in the TUI before pairing' });
       if (body.project_root && realpathOrAncestor(body.project_root) !== realpathOrAncestor(state.projectRoot)) return sendJson(res, 400, { success: false, error: 'Pairing project must be the active project' });
       try {
-        const target = body.role === 'agent' ? ZELLIJ.authorizationTarget(body.agent_id, state.enabledAgents) : null;
+        const target = body.role === 'agent' ? ZELLIJ.authorizationTarget(body.agent_id, state.enabledAgents, await freshScopedInventory()) : null;
+        if (state.nativeAgentInterfacesSupported !== true) throw new Error('native agent interfaces unavailable');
         return sendJson(res, 200, { success: true, ...coordination.createPairing({ role: body.role, agentId: body.agent_id, projectRoot: state.projectRoot, scopes: body.scopes, mode: body.mode || 'terminal_only', clientFamily: body.client_family, target }) });
       } catch (err) { return sendJson(res, 400, { success: false, error: err.message }); }
     }
@@ -938,7 +989,8 @@ async function handleHttpRequest(req, res) {
       if (body.role === 'agent' && !state.enabledAgents.includes(body.agent_id)) return sendJson(res, 400, { success: false, error: 'Agent must be enabled in the TUI before pairing' });
       if (body.project_root && realpathOrAncestor(body.project_root) !== realpathOrAncestor(state.projectRoot)) return sendJson(res, 400, { success: false, error: 'Pairing project must be the active project' });
       try {
-        const target = body.role === 'agent' ? ZELLIJ.authorizationTarget(body.agent_id, state.enabledAgents) : null;
+        const target = body.role === 'agent' ? ZELLIJ.authorizationTarget(body.agent_id, state.enabledAgents, await freshScopedInventory()) : null;
+        if (state.agentTaskReportingEnabled !== true) throw new Error('task reporting unavailable');
         return sendJson(res, 200, { success: true, ...coordination.createPairing({ role: body.role, agentId: body.agent_id, projectRoot: state.projectRoot, scopes: body.scopes, mode: 'task_reporting', clientFamily: body.client_family, target }) });
       } catch (err) { return sendJson(res, 400, { success: false, error: err.message }); }
     }
@@ -951,6 +1003,19 @@ async function handleHttpRequest(req, res) {
 
     if (req.method === 'POST' && url.pathname === '/api/settings') {
       const body = JSON.parse(await readBody(req) || '{}');
+      const needsObservation = Array.isArray(body.enabledAgents)
+        ? body.enabledAgents.length > 0
+        : body.rememberEnabledAgents === true && state.enabledAgents.length > 0;
+      const beforeRecord = JSON.stringify(durableWorkspaceRecord(currentWorkspace()));
+      let selectionObservation = { panes: [], complete: false, observedAt: Date.now(), error: 'no_positive_selection_observation' };
+      if (needsObservation) {
+        try { selectionObservation = await freshScopedInventory(); }
+        catch { return sendJson(res, 409, { success: false, error: 'AGENT_AUTHORIZATION_CHANGED' }); }
+        if (beforeRecord !== JSON.stringify(durableWorkspaceRecord(currentWorkspace()))) return sendJson(res, 409, { success: false, error: 'REMEMBERED_AGENT_REVISION_CONFLICT' });
+        if (!selectionObservation.complete) return sendJson(res, 503, { success: false, error: 'AGENT_INVENTORY_UNAVAILABLE' });
+      }
+      state.terminalAuthorizationRevision++;
+
       if (typeof body.readOnly === 'boolean') state.readOnly = body.readOnly;
       if (typeof body.disableShell === 'boolean') state.disableShell = body.disableShell;
       if (typeof body.gitCommitEnabled === 'boolean') {
@@ -1006,16 +1071,16 @@ async function handleHttpRequest(req, res) {
       const previousEnabled = new Set(state.enabledAgents);
       let nextEnabled = state.enabledAgents;
       if (Array.isArray(body.enabledAgents)) {
-        nextEnabled = body.enabledAgents.length ? ZELLIJ.validEnabledAgents(body.enabledAgents, { fresh: true }) : [];
+        nextEnabled = body.enabledAgents.length ? ZELLIJ.validEnabledAgents(body.enabledAgents, { fresh: true, observation: selectionObservation }) : [];
       }
-      const sessionGrants = selectionChanged ? ZELLIJ.rememberedAgentGrants(nextEnabled, workspace) : (state.ephemeralAuthorizationGrants || []);
+      const sessionGrants = selectionChanged ? ZELLIJ.rememberedAgentGrants(nextEnabled, workspace, selectionObservation) : (state.ephemeralAuthorizationGrants || []);
       const nextPolicy = rememberChanged ? body.rememberEnabledAgents : (record.policy === 'on' && !record.revoked);
       const hadRememberedPolicy = record.policy === 'on' && record.revoked !== true;
       const observedAt = new Date().toISOString();
       let nextGrants = record.grants;
       let nextPending = record.pending;
       if (selectionChanged && nextPolicy) {
-        const fresh = new Map(ZELLIJ.rememberedAgentGrants(nextEnabled, workspace).map(grant => [grant.agent_id, grant]));
+        const fresh = new Map(ZELLIJ.rememberedAgentGrants(nextEnabled, workspace, selectionObservation).map(grant => [grant.agent_id, grant]));
         // Do not block the local TUI settings request on a synchronous Zellij
         // inventory. Fresh target validation happens before each delivery;
         // this mutation only reconciles the asynchronously maintained list.
@@ -1038,7 +1103,7 @@ async function handleHttpRequest(req, res) {
         nextGrants = [...desired.values()];
         nextPending = [...preferences.values()];
       } else if (rememberChanged && nextPolicy) {
-        const observed = ZELLIJ.rememberedAgentGrants(nextEnabled, workspace);
+        const observed = ZELLIJ.rememberedAgentGrants(nextEnabled, workspace, selectionObservation);
         const fresh = observed.filter(grant => restorableRememberedGrant(grant, workspace));
         const desired = new Map(record.grants.map(grant => [grant.agent_id, grant]));
         for (const grant of fresh) desired.set(grant.agent_id, grant);
@@ -1072,7 +1137,7 @@ async function handleHttpRequest(req, res) {
         state.rememberedAgents = nextRecord.grants;
         state.rememberEnabledAgents = nextPolicy;
         state.rememberedEnablementSessionOptIn = nextPolicy;
-        state.enablementRestore = restoreWorkspace(nextRecord, workspace, state.rememberedEnablementSessionOptIn);
+        state.enablementRestore = restoreWorkspace(nextRecord, workspace, state.rememberedEnablementSessionOptIn, {}, selectionObservation);
       }
       state.enabledAgents = nextEnabled;
       state.ephemeralAuthorizationGrants = sessionGrants;

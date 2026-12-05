@@ -25,12 +25,19 @@ function fixture(t, { family='codex', stream='silent', after='exact' } = {}) {
   const empty=family==='antigravity'?['─'.repeat(240),'>','─'.repeat(240),'? for shortcuts    accept-edits · Gemini 4 Hydrogen · low'].join('\n'):'› Ask Codex to do anything\n'+footer;
   const draft=instruction=>family==='antigravity'?['─'.repeat(240),'> '+instruction,'─'.repeat(240),'accept-edits · Gemini 4 Hydrogen · low'].join('\n'):'› '+instruction+'\n'+footer;
   let screen=empty,observer,pasted=false,authorized=true;
+  let entered, release;
+  const inventoryEntered = new Promise(resolve => { entered=resolve; });
+  const inventoryReleased = new Promise(resolve => { release=resolve; });
   const effects=[], captures=[];
   const requestId=crypto.randomUUID();
   const controller=createZellijController({
     env:{ZELLIJ:'1',ZELLIJ_SESSION_NAME:'fixture-enter-fallback'},tempRoot,
     workspaceGeneration:()=> 'generation',
     execSync:(_file,args)=>args[0]==='--version'?'zellij 0.44.1':panes(),
+    ...(after==='revoke_during_inventory'?{inventoryExec:async()=>{
+      if(pasted){entered();await inventoryReleased;}
+      return {stdout:panes()};
+    }}:{}),
     observationObserverFactory:()=>{
       observer=new EventEmitter();
       observer.start=()=>{
@@ -65,7 +72,7 @@ function fixture(t, { family='codex', stream='silent', after='exact' } = {}) {
   t.after(()=>controller.close());
   const send=()=>controller.sendMessage(agentId,[agentId],'Fixture task',{request_id:requestId,project_root:'/fixture',
     correlation_key:requestId,authorization:()=>({enabled:authorized,read_only:false,project_root:'/fixture'})});
-  return {send,effects,captures,requestId,starts:()=>starts};
+  return {send,effects,captures,requestId,starts:()=>starts,inventoryEntered,release,revoke:()=>{authorized=false;}};
 }
 
 for(const stream of ['silent','disconnect','render']){
@@ -142,4 +149,18 @@ test('separate Codex warning widget is a bounded current footer, never arbitrary
   assert.equal(composerMatchesInstruction(screen,instruction,'codex'),true);
   for(const changed of [screen+'\nunknown trailing text',screen+'\n› other draft',screen.replace('f2 to view','select a model'),screen.replace('follow them now.','follow someone else.')])
     assert.equal(composerMatchesInstruction(changed,instruction,'codex'),false);
+});
+
+test('revocation while a fresh asynchronous post-paste inventory is pending prevents Enter',async t=>{
+  const f=fixture(t,{after:'revoke_during_inventory'});
+  const sending=f.send();
+  const rejected=assert.rejects(sending,/authorization was revoked/);
+  await f.inventoryEntered;
+  assert.deepEqual(f.effects,['paste']);
+  f.revoke();f.release();
+  await rejected;
+  const receipt=store.getCurrent(f.requestId);
+  assert.equal(receipt.enter_attempted_proof,false);
+  assert.equal(receipt.failed_phase,'paste_accepted');
+  assert.deepEqual(f.effects,['paste']);
 });
