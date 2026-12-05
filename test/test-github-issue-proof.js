@@ -1,0 +1,135 @@
+'use strict';
+
+// Fixture-only Plan 15 proof controls. Every tracker here is an in-process
+// stub: no gh process, no repository access, and no tracker activation.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readReportingPolicy, reportingCapability } = require('../lib/issue-report-policy');
+const {
+  createGithubIssueProof,
+  GithubIssueProofError
+} = require('../lib/github-issue-proof');
+
+const config = { reportingEnabled: true, reportingTracker: {
+  host: 'github.example.test', owner: 'fixture-owner',
+  repository: 'fixture-repo', repository_id: 'R_FixtureRepo',
+  native_type_mapping: { bug: { id: 'IT_Bug', name: 'Bug' },
+    enhancement: { id: 'IT_feature', name: 'Feature' } },
+  disclosure_policy: 'sanitized_only'
+}, reportingBudget: 5 };
+
+function capability(overrides = {}) {
+  return { create_issue: true, update_issue: true, label_issue: true, ...overrides };
+}
+
+function fixture(overrides = {}) {
+  let now = 100000;
+  const policy = readReportingPolicy(config);
+  const calls = [];
+  const tracker = {
+    async probe() {
+      calls.push('probe');
+      return { identity: policy.identity, identity_verified: true,
+        issues_enabled: true, native_types: [{ id: 'IT_Bug', name: 'Bug' },
+          { id: 'IT_feature', name: 'Feature' }], ...overrides.probe };
+    },
+    async labelDiscovery() {
+      calls.push('labelDiscovery');
+      return { labels: [], mutation_capabilities: capability(),
+        ...overrides.discovery };
+    }
+  };
+  const proof = createGithubIssueProof({ getPolicy: () => policy,
+    trackerFactory: () => tracker, now: () => now, ttl_ms: 1000 });
+  return { policy, proof, calls, advance: value => { now += value; } };
+}
+
+test('default-off or unbudgeted policy refuses proof without any remote call', async () => {
+  for (const policy of [{ enabled: false }, { ...readReportingPolicy(config), budget: 0 },
+      { enabled: true, identity: readReportingPolicy(config).identity,
+        nativeTypeMapping: {}, budget: 5 }]) {
+    let calls = 0;
+    const proof = createGithubIssueProof({ getPolicy: () => policy,
+      trackerFactory: () => ({ probe: async () => { calls += 1; },
+        labelDiscovery: async () => { calls += 1; } }) });
+    await assert.rejects(() => proof.refresh(), error =>
+      error instanceof GithubIssueProofError &&
+      error.code === 'PROOF_POLICY_UNAVAILABLE');
+    assert.equal(calls, 0);
+    assert.equal(proof.get(), null);
+  }
+});
+
+test('verified proof is bounded, policy-bound, and satisfies the current capability gate', async () => {
+  const live = createGithubIssueProof({ getPolicy: () => readReportingPolicy(config),
+    trackerFactory: () => ({
+      probe: async () => ({ identity: readReportingPolicy(config).identity,
+        identity_verified: true, issues_enabled: true,
+        native_types: [{ id: 'IT_Bug', name: 'Bug' },
+          { id: 'IT_feature', name: 'Feature' }] }),
+      labelDiscovery: async () => ({ labels: [], mutation_capabilities: capability() })
+    }) });
+  const policy = readReportingPolicy(config);
+  const evidence = await live.refresh();
+  // The recovered evidence shape is the one lib/issue-report-policy.js accepts;
+  // it never marks a configured tracker as a verified writer on its own.
+  assert.deepEqual(reportingCapability(policy, evidence),
+    { available: true, reason: null, kinds: ['bug', 'enhancement'] });
+  assert.equal(reportingCapability(policy, { ...evidence, write_verified: false }).reason,
+    'tracker_write_unverified');
+  assert.equal(reportingCapability(policy,
+    { ...evidence, verified_at_ms: Date.now() - 31000 }).reason, 'tracker_verification_stale');
+
+  const f = fixture();
+  const result = await f.proof.refresh();
+  assert.equal(result.write_verified, true);
+  assert.deepEqual(f.calls, ['probe', 'labelDiscovery']);
+  assert.equal(f.proof.get(f.policy).identity_verified, true);
+  f.advance(1001);
+  assert.equal(f.proof.get(f.policy), null);
+  f.advance(-1001);
+  assert.equal(f.proof.get({ ...f.policy, revision: 'changed' }), null);
+  // Evidence is policy-bound and time-bound, but a reverted revision does not
+  // silently re-validate an already-current proof.
+  assert.equal(f.proof.get(f.policy).repository_id, 'R_FixtureRepo');
+  f.proof.invalidate();
+  assert.equal(f.proof.get(f.policy), null);
+});
+
+test('a local TTL can never outlive the capability staleness bound', async () => {
+  let now = 100000;
+  const f = fixture();
+  const proof = createGithubIssueProof({ getPolicy: () => f.policy,
+    trackerFactory: () => ({
+      probe: async () => ({ identity: f.policy.identity, identity_verified: true,
+        issues_enabled: true, native_types: [{ id: 'IT_Bug', name: 'Bug' },
+          { id: 'IT_feature', name: 'Feature' }] }),
+      labelDiscovery: async () => ({ labels: [], mutation_capabilities: capability() })
+    }), now: () => now, ttl_ms: 60000 });
+  await proof.refresh();
+  now = 100000 + 30000;
+  assert.equal(proof.get(f.policy) !== null, true);
+  now = 100000 + 30001;
+  assert.equal(proof.get(f.policy), null);
+});
+
+test('unknown permissions, identity drift, and native-type drift fail closed', async () => {
+  const unknown = fixture({ discovery: { mutation_capabilities: undefined } });
+  await assert.rejects(() => unknown.proof.refresh(), { code: 'PROOF_UNVERIFIED' });
+  assert.equal(unknown.proof.get(unknown.policy), null);
+
+  const partial = fixture({ discovery: { mutation_capabilities:
+    capability({ label_issue: false }) } });
+  await assert.rejects(() => partial.proof.refresh(), { code: 'PROOF_UNVERIFIED' });
+
+  const drift = fixture({ probe: { native_types: [{ id: 'IT_Other', name: 'Other' }] } });
+  await assert.rejects(() => drift.proof.refresh(), {
+    code: 'PROOF_NATIVE_TYPE_UNAVAILABLE' });
+
+  const identityDrift = fixture({ probe: { identity:
+    { ...readReportingPolicy(config).identity, repository_id: 'R_Other' } } });
+  await assert.rejects(() => identityDrift.proof.refresh(), { code: 'PROOF_UNVERIFIED' });
+
+  const unverified = fixture({ probe: { identity_verified: false } });
+  await assert.rejects(() => unverified.proof.refresh(), { code: 'PROOF_UNVERIFIED' });
+});
