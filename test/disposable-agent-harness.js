@@ -224,8 +224,16 @@ function stopServer(child) {
   if (!child || (child.exitCode != null || child.signalCode != null)) return Promise.resolve();
   child.kill('SIGTERM');
   return new Promise(resolve => {
-    const timer = setTimeout(resolve, 5000);
-    child.once('exit', () => { clearTimeout(timer); resolve(); });
+    const done = () => { clearTimeout(grace); clearInterval(reaper); resolve(); };
+    const hard = () => {
+      // Graceful shutdown stalled: escalate so no disposable server can
+      // outlive the test that created it and rewrite removed roots.
+      try { child.kill('SIGKILL'); } catch {}
+      reaper = setInterval(() => { if (child.exitCode != null || child.signalCode != null) done(); }, 50);
+    };
+    let reaper = null;
+    const grace = setTimeout(hard, 5000);
+    child.once('exit', done);
   });
 }
 
