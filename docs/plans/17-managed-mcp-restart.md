@@ -57,3 +57,11 @@ Preserve any existing explicit `--port`, `--project`, `--tunnel-id` or custom en
 - [x] R17-10d: verified live replacement and unchanged catalog, port, launcher, endpoint and three remembered authorizations on reviewed `26c3c72` (R17-05c). The previous GitHub correction is an ancestor of local main; no pull required. No test mutations to live agents. Remaining unrelated synchronous filesystem/Git operations are not addressed by this correction.
 
 Tracked as [GitHub #6](https://github.com/bold-leaps/easy-mcp/issues/6), native Bug, canonical receipt `report-cbaebfbfd4612b1b22ea762a`. Production server and supervisor refuse synchronous inventory fallback; offline and test compatibility helpers remain. The currently disabled production issue-report writer still needs its own asynchronous agent reauthorization migration before enablement. Other synchronous filesystem/process metadata or Git operations are outside this correction. No live server restart or agent effects were performed.
+
+## Long-running MCP request continuity
+
+Evidence on 2026-12-05: local dashboard polling remained responsive (maximum observed interval 1.64 seconds), while Cloudflare logged canceled requests around long `execute_command` calls. Local and public HTTP probes both reached the service. This supports a request-lifetime hypothesis, not proof of a server-wide outage or of every connector failure.
+
+- [ ] R17-11a: for a single authenticated Streamable HTTP `execute_command` request that explicitly accepts `text/event-stream`, begin a heartbeat-only SSE response if the command is still running after a short grace period. Send exactly one final JSON-RPC response event, preserve JSON for fast/JSON-only calls and legacy SSE/batch/restart contracts, and stop heartbeat timers on completion or disconnect. Do not retry commands on disconnect or claim to defeat a client's absolute deadline.
+- [ ] R17-11b: verify a disposable real HTTP server with a delayed command, heartbeat before final response, concurrent ping, JSON fallback, and disconnect without duplicate command effects; run required regression gate and record actual results.
+- [ ] R17-11c: verify the authorized managed replacement and endpoint continuity; distinguish public reachability from actual connector timeout elimination.
