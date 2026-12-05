@@ -6,9 +6,8 @@
 // every invocation, so these controls prove (a) a default installation performs
 // no tracker access at all, (b) read-only discovery against the verified live
 // GitHub schema shape stays fail-closed with zero mutation attempts, and
-// (c) an explicitly proven capability exposes the write path identically on the
-// streamable HTTP catalog, the legacy SSE catalog and direct `/call`, while an
-// unverified label setup still refuses before any effect.
+// (c) even hypothetical future read-only capability booleans cannot expose a
+// writer on HTTP, legacy SSE or direct /call without verified effect evidence.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -241,26 +240,28 @@ test('opt-in discovery against the live schema shape stays fail-closed with zero
   assert.equal(ghCalls(f.log).includes('MUTATION_ATTEMPT'), false);
 });
 
-test('a proven capability exposes the same writer on HTTP, SSE and /call and still refuses unproven labels', async t => {
+test('all affirmative read-only capability fields still hide writer on HTTP, SSE and /call', async t => {
   const f = await fixtureServer(t, { probeEnabled: true, declared: true });
-  await harness.waitForAsync(async () => (await writeState(f.mcp, master)).available === true,
-    15000, 'proven write capability');
+  await harness.waitForAsync(async () => (await writeState(f.mcp, master)).reason === 'tracker_write_unverified',
+    15000, 'read-only discovery completed');
   const write = await writeState(f.mcp, master);
-  assert.deepEqual(write.kinds, ['bug', 'enhancement']);
+  assert.equal(write.available, false);
   const httpNames = toolNames(await f.mcp(rpc('tools/list', 2), master));
   const agentNames = toolNames(await f.mcp(rpc('tools/list', 3), f.agentToken));
-  assert.ok(httpNames.includes('submit_issue_report') && agentNames.includes('submit_issue_report'));
+  assert.equal(httpNames.includes('submit_issue_report'), false);
+  assert.equal(agentNames.includes('submit_issue_report'), false);
   const sseNames = await f.sseToolNames();
   assert.deepEqual(sseNames.filter(name => name.startsWith('submit_') || name === 'issue_report_status'),
     httpNames.filter(name => name.startsWith('submit_') || name === 'issue_report_status'));
-  assert.ok(sseNames.includes('submit_issue_report'));
+  assert.equal(sseNames.includes('submit_issue_report'), false);
+  assert.ok(sseNames.includes('issue_report_status'));
   for (const token of [master, f.agentToken]) {
     const refused = await f.request('/call', { name: 'submit_issue_report', arguments: REPORT_ARGS }, token);
     assert.equal(refused.body.success, false);
     // The refusal is sanitized: no label node IDs, internal codes, native type
     // or repository details reach the caller.
     const text = JSON.stringify(refused.body);
-    assert.match(text, /reconcile/i);
+    assert.match(text, /unavailable/i);
     assert.equal(/LA_kw|LABEL_SETUP|NATIVE_ISSUE|IT_Feature|R_FixtureRepo|fixture-owner/.test(text), false);
   }
   const calls = ghCalls(f.log);

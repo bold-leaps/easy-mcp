@@ -63,7 +63,7 @@ test('default-off or unbudgeted policy refuses proof without any remote call', a
   }
 });
 
-test('verified proof is bounded, policy-bound, and satisfies the current capability gate', async () => {
+test('read-only discovery is bounded and policy-bound but cannot prove writes', async () => {
   const live = createGithubIssueProof({ getPolicy: () => readReportingPolicy(config),
     trackerFactory: () => ({
       probe: async () => ({ identity: readReportingPolicy(config).identity,
@@ -82,10 +82,9 @@ test('verified proof is bounded, policy-bound, and satisfies the current capabil
   assert.deepEqual(evidence.capability_basis, { create_issue: 'declared_field',
     update_issue: 'declared_field', label_issue: 'declared_field' });
   assert.equal(evidence.permission_ceiling, 'WRITE');
-  // The recovered evidence shape is the one lib/issue-report-policy.js accepts;
-  // it never marks a configured tracker as a verified writer on its own.
+  // The read-only evidence is bound and fresh, but cannot activate a writer.
   assert.deepEqual(reportingCapability(policy, evidence),
-    { available: true, reason: null, kinds: ['bug', 'enhancement'] });
+    { available: false, reason: 'tracker_write_unverified' });
   assert.equal(reportingCapability(policy, { ...evidence, write_verified: false }).reason,
     'tracker_write_unverified');
   assert.equal(reportingCapability(policy,
@@ -93,7 +92,7 @@ test('verified proof is bounded, policy-bound, and satisfies the current capabil
 
   const f = fixture();
   const result = await f.proof.refresh();
-  assert.equal(result.write_verified, true);
+  assert.equal(result.write_verified, false);
   assert.deepEqual(f.calls, ['probe', 'labelDiscovery']);
   assert.equal(f.proof.get(f.policy).identity_verified, true);
   f.advance(1001);
@@ -253,6 +252,8 @@ test('proof evidence binds the fixed executable and the schema-declared capabili
   assert.deepEqual(bound.capability_fields, ['viewerCanCreateIssues',
     'viewerCanUpdateIssues', 'viewerCanLabelIssues']);
   assert.deepEqual(seen, ['/opt/pinned/gh']);
-  assert.equal(reportingCapability(pinned, bound).available, true);
-  assert.equal(reportingCapability(readReportingPolicy(config), bound).available, false);
+  assert.equal(reportingCapability(pinned, bound).reason, 'tracker_write_unverified');
+  // Synthetic effect evidence isolates the policy/executable binding test.
+  assert.equal(reportingCapability(pinned, { ...bound, write_verified: true }).available, true);
+  assert.equal(reportingCapability(readReportingPolicy(config), { ...bound, write_verified: true }).available, false);
 });

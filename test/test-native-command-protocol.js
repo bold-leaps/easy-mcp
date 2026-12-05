@@ -90,6 +90,9 @@ test('authority requires exact scope and separates supervisor vs agent operation
   currentAuth = makeAuthority('agent');
   assert.throws(() => store.markDispatched({ scope: validScope, command_id: 'cmd-1', expected_revision: 1 }), err => err.code === 'ROLE_UNAUTHORIZED');
 
+  assert.throws(() => store.recordReceipt({ scope: validScope, command_id: 'cmd-1', state: 'dispatched', expected_revision: 1 }), { code: 'INVALID_RECEIPT_STATE' });
+  assert.throws(() => store.reconcileCommand({ scope: validScope, command_id: 'cmd-1', observed_state: 'verified', expected_revision: 1 }), { code: 'ROLE_UNAUTHORIZED' });
+
   currentAuth = makeAuthority('supervisor');
   const dispatched = store.markDispatched({ scope: validScope, command_id: 'cmd-1', expected_revision: 1 }, 1005);
 
@@ -102,6 +105,8 @@ test('authority requires exact scope and separates supervisor vs agent operation
     receipt: boundReceipt(dispatched)
   }, 1010);
   assert.equal(accepted.state, 'accepted');
+  assert.throws(() => store.recordReceipt({ scope: validScope, command_id: 'cmd-1', state: 'verified', expected_revision: 3, receipt: boundReceipt(accepted) }), { code: 'INVALID_RECEIPT_STATE' });
+  assert.equal(store.getCommand(validScope, 'cmd-1').state, 'accepted');
   assert.throws(() => store.reconcileCommand({ scope: validScope, command_id: 'cmd-1', observed_state: 'verified', expected_revision: 3, receipt: boundReceipt(accepted) }), err => err.code === 'ROLE_UNAUTHORIZED');
 });
 

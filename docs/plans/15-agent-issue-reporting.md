@@ -258,6 +258,7 @@ P15-B — gh adapter and tracker capability (depends A): explicit tracker node i
     17/17, factory 8/8, proof 8/8, policy 8/8, and the 17-file Plan 15 reporting
     lane 149/149, exit 0. Fixture-only: no tracker process, no remote effect and
     no activation.
+  - [x] B6j-fence: the read-only discovery producer unconditionally emits `write_verified: false`, even if a future schema declares every mutation capability boolean. Disposable HTTP, SSE and /call tests confirm the writer remains unavailable; no remote mutations. Synthetic effect evidence remains confined to lower-level fixture controls.
   - [ ] B6j: effect-based write proof. Only the separately approved disposable
     ceremony in `docs/plan15-write-proof-ceremony-2026-12-05.md` can produce
     `write_verified`; it is design-only, unapproved and unexecuted. No live
