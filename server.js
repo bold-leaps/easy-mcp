@@ -74,6 +74,8 @@ const { SupervisorRuntime, readControl } = require('./lib/supervisor-runtime');
 const { createSseAuthority } = require('./lib/sse-authority');
 const { createIssueReportingRuntime } = require('./lib/issue-report-runtime');
 const { createIssueReportStore } = require('./lib/issue-report-store');
+const { createGithubIssueProof } = require('./lib/github-issue-proof');
+const { createGithubIssueReportService } = require('./lib/github-issue-report-service');
 const { readManagedLaunch, applyHandoff, managedSettings, RESTART_EXIT } = require('./lib/managed-server');
 const { createServerRestart } = require('./lib/server-restart');
 const { findTunnel } = require('./lib/tunnel-registry');
@@ -299,13 +301,40 @@ if (state.rememberEnabledAgents) {
 } else {
   state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace, false);
 }
-// The fixed tracker adapter is not yet a verified production writer. Keep
-// writes unavailable; an approved tracker configuration permits only the
-// local owner-scoped receipt reader until the external acceptance gate.
+// Plan 15 reporting: default-off proof and writer wiring. Read-only tracker
+// discovery is an explicit human-owned opt-in (`reportingTracker.probe_enabled`)
+// and never runs while reporting is disabled or unprobed, so a default
+// installation performs no tracker access whatsoever. Proof, tracker path and
+// writer construction stay server-owned: no wire request can select a tracker,
+// executable, destination, budget or authorization. Declared capabilities alone
+// never make a write available - the adapter still requires a fresh verified
+// proof and the exact external acceptance gate remains unpassed.
+const REPORTING_PROOF_REFRESH_MS = 15000;
+const reportingProof = createGithubIssueProof({ getPolicy: loadIssueReportingPolicy });
+const reportingDiscoveryAllowed = () => {
+  const policy = loadIssueReportingPolicy();
+  return policy.enabled === true && policy.probeEnabled === true;
+};
+async function refreshReportingProof() {
+  if (!reportingDiscoveryAllowed()) { reportingProof.invalidate(); return null; }
+  try { return await reportingProof.refresh(); }
+  catch { reportingProof.invalidate(); return null; }
+}
+const reportingProofTimer = setInterval(refreshReportingProof, REPORTING_PROOF_REFRESH_MS);
+reportingProofTimer.unref();
+if (reportingDiscoveryAllowed()) void refreshReportingProof();
 const reportingStore = createIssueReportStore();
 const issueReporting = createIssueReportingRuntime({
   getPolicy: loadIssueReportingPolicy,
   getState: () => ({ ...state, workspace: currentWorkspace(), workspaceActivation: state.nativeTelemetryActivationEpoch }),
+  // Fresh, in-process read-only proof. Availability stays false until a
+  // successful bounded discovery refresh proves the current capability.
+  getProof: policy => reportingProof.get(policy),
+  createService: spec => createGithubIssueReportService({ ...spec,
+    store: reportingStore, gh_path: loadIssueReportingPolicy().ghPath,
+    // The writer is bound to the same short-lived proof the capability surface
+    // reports: same current policy revision, same fixed executable, unexpired.
+    get_proof: policy => reportingProof.get(policy) }),
   readReceipt: ({ operation_id, scope }) => {
     const record = reportingStore.getReport(operation_id, scope);
     return { operation_id: record.id, state: record.public_state || record.state, kind: record.report_kind,
@@ -1398,6 +1427,7 @@ function shutdown(exitCode = 0) {
   shuttingDown = true;
   try { if (exitCode === RESTART_EXIT) supervisorRuntime?.quiesce(); else supervisorRuntime?.stop(); } catch {}
   clearInterval(rememberedReconciliationTimer);
+  clearInterval(reportingProofTimer);
   try { ZELLIJ.close(); } catch {}
   logEvent('info', 'server_stopping', { reason: exitCode === RESTART_EXIT ? 'managed_restart' : 'signal' });
   cleanupMeta();

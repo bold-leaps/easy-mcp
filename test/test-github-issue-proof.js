@@ -36,6 +36,9 @@ function fixture(overrides = {}) {
     async labelDiscovery() {
       calls.push('labelDiscovery');
       return { labels: [], mutation_capabilities: capability(),
+        capability_provenance: { create_issue: 'declared_field',
+          update_issue: 'declared_field', label_issue: 'declared_field' },
+        permission_ceiling: 'WRITE',
         ...overrides.discovery };
     }
   };
@@ -67,10 +70,18 @@ test('verified proof is bounded, policy-bound, and satisfies the current capabil
         identity_verified: true, issues_enabled: true,
         native_types: [{ id: 'IT_Bug', name: 'Bug' },
           { id: 'IT_feature', name: 'Feature' }] }),
-      labelDiscovery: async () => ({ labels: [], mutation_capabilities: capability() })
+      labelDiscovery: async () => ({ labels: [], mutation_capabilities: capability(),
+        capability_provenance: { create_issue: 'declared_field',
+          update_issue: 'declared_field', label_issue: 'declared_field' },
+        permission_ceiling: 'WRITE' })
     }) });
   const policy = readReportingPolicy(config);
   const evidence = await live.refresh();
+  // The evidence keeps its own provenance record so an operator can see which
+  // capability came from a declared field and which permission ceiling saw.
+  assert.deepEqual(evidence.capability_basis, { create_issue: 'declared_field',
+    update_issue: 'declared_field', label_issue: 'declared_field' });
+  assert.equal(evidence.permission_ceiling, 'WRITE');
   // The recovered evidence shape is the one lib/issue-report-policy.js accepts;
   // it never marks a configured tracker as a verified writer on its own.
   assert.deepEqual(reportingCapability(policy, evidence),
@@ -115,13 +126,15 @@ test('a local TTL can never outlive the capability staleness bound', async () =>
 });
 
 test('unknown permissions, identity drift, and native-type drift fail closed', async () => {
-  const unknown = fixture({ discovery: { mutation_capabilities: undefined } });
-  await assert.rejects(() => unknown.proof.refresh(), { code: 'PROOF_UNVERIFIED' });
-  assert.equal(unknown.proof.get(unknown.policy), null);
 
+  // A schema that declares the field and answers false is an explicit denial,
+  // reported distinctly from a schema that is silent about the capability.
   const partial = fixture({ discovery: { mutation_capabilities:
     capability({ label_issue: false }) } });
-  await assert.rejects(() => partial.proof.refresh(), { code: 'PROOF_UNVERIFIED' });
+  const denied = await partial.proof.refresh().catch(value => value);
+  assert.equal(denied.code, 'PROOF_CAPABILITY_DENIED');
+  assert.match(denied.message, /label_issue/);
+  assert.equal(partial.proof.get(partial.policy), null);
 
   const drift = fixture({ probe: { native_types: [{ id: 'IT_Other', name: 'Other' }] } });
   await assert.rejects(() => drift.proof.refresh(), {
@@ -133,6 +146,28 @@ test('unknown permissions, identity drift, and native-type drift fail closed', a
 
   const unverified = fixture({ probe: { identity_verified: false } });
   await assert.rejects(() => unverified.proof.refresh(), { code: 'PROOF_UNVERIFIED' });
+
+  const unknown = fixture({ discovery: { mutation_capabilities: undefined } });
+  await assert.rejects(() => unknown.proof.refresh(), { code: 'PROOF_UNVERIFIED' });
+  assert.equal(unknown.proof.get(unknown.policy), null);
+});
+
+test('capabilities the live schema does not declare refuse proof instead of becoming a permission', async () => {
+  // Verified shape of the live GitHub GraphQL schema on 2026-12-05: only
+  // viewerCanCreateIssues is declared, so update/label cannot be proven by a
+  // read-only field even for an ADMIN viewer.
+  const liveShape = fixture({ discovery: {
+    mutation_capabilities: { create_issue: true, update_issue: null,
+      label_issue: null },
+    capability_provenance: { create_issue: 'declared_field',
+      update_issue: 'undeclared_field', label_issue: 'undeclared_field' },
+    permission_ceiling: 'ADMIN' } });
+  const error = await liveShape.proof.refresh().catch(value => value);
+  assert.ok(error instanceof GithubIssueProofError);
+  assert.equal(error.code, 'PROOF_CAPABILITY_UNDECLARED');
+  assert.match(error.message, /update_issue/);
+  assert.match(error.message, /label_issue/);
+  assert.equal(liveShape.proof.get(liveShape.policy), null);
 });
 
 test('failed refresh, clock rollback and invalidation during refresh discard old proof', async () => {
@@ -165,4 +200,59 @@ test('failed refresh, clock rollback and invalidation during refresh discard old
   release();
   await assert.rejects(pending, { code: 'PROOF_SUPERSEDED' });
   assert.equal(proof.get(), null);
+});
+
+test('the proof uses only the fixed executable named by the human-owned policy', async () => {
+  const seen = [];
+  const proof = createGithubIssueProof({
+    getPolicy: () => readReportingPolicy({ ...config,
+      reportingTracker: { ...config.reportingTracker, gh_path: '/fixture/bin/gh' } }),
+    trackerFactory: (identity, policy) => {
+      seen.push({ identity: identity.repository_id, ghPath: policy.ghPath });
+      return {
+        probe: async () => { throw new Error('fixture stops here'); },
+        labelDiscovery: async () => { throw new Error('fixture stops here'); }
+      };
+    } });
+  await assert.rejects(() => proof.refresh());
+  assert.deepEqual(seen, [{ identity: 'R_FixtureRepo', ghPath: '/fixture/bin/gh' }]);
+  // Configuration cannot name an arbitrary or relative executable: the policy
+  // falls back to the fixed default and reports the exact reason.
+  const rejected = readReportingPolicy({ ...config,
+    reportingTracker: { ...config.reportingTracker, gh_path: './fixture-gh' } });
+  assert.equal(rejected.enabled, false);
+  assert.equal(rejected.reason, 'tracker_gh_path_invalid');
+  assert.equal(rejected.ghPath, 'gh');
+});
+
+test('proof evidence binds the fixed executable and the schema-declared capability fields', async () => {
+  const f = fixture({ discovery: { capability_fields: ['viewerCanCreateIssues'] } });
+  const evidence = await f.proof.refresh();
+  assert.equal(evidence.executable, 'gh');
+  assert.deepEqual(evidence.capability_fields, ['viewerCanCreateIssues']);
+
+  // A policy that pins a different fixed executable produces proof for that
+  // executable only: a writer bound to another path cannot reuse it.
+  const pinned = readReportingPolicy({ ...config, reportingTracker: {
+    ...config.reportingTracker, gh_path: '/opt/pinned/gh' } });
+  const seen = [];
+  const proof = createGithubIssueProof({ getPolicy: () => pinned,
+    trackerFactory: (identity, policy) => {
+      seen.push(policy.ghPath);
+      return {
+        probe: async () => ({ identity: pinned.identity, identity_verified: true,
+          issues_enabled: true, native_types: [{ id: 'IT_Bug', name: 'Bug' },
+            { id: 'IT_feature', name: 'Feature' }] }),
+        labelDiscovery: async () => ({ labels: [], mutation_capabilities: capability(),
+          capability_fields: ['viewerCanCreateIssues', 'viewerCanUpdateIssues',
+            'viewerCanLabelIssues'] })
+      };
+    } });
+  const bound = await proof.refresh();
+  assert.equal(bound.executable, '/opt/pinned/gh');
+  assert.deepEqual(bound.capability_fields, ['viewerCanCreateIssues',
+    'viewerCanUpdateIssues', 'viewerCanLabelIssues']);
+  assert.deepEqual(seen, ['/opt/pinned/gh']);
+  assert.equal(reportingCapability(pinned, bound).available, true);
+  assert.equal(reportingCapability(readReportingPolicy(config), bound).available, false);
 });

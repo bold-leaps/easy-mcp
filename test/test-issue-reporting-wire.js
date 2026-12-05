@@ -57,9 +57,12 @@ test('actual catalog and direct dispatch share dynamic reporting policy gates',a
   assert.ok(names('agent').includes('submit_issue_report'));
   assert.ok(!names('observer').includes('submit_issue_report'));
   assert.ok(!names('browser_worker').includes('issue_report_status'));
-  const principal={role:'agent'},executionContext={reauthenticate:()=>principal};
+  const principal={role:'agent'},executionContext={reauthenticate:()=>principal,reauthenticateAsync:async()=>principal};
   await handleRpc(rpc('tools/call',1,{name:'submit_issue_report',arguments:{kind:'bug'}}),{tools,state,role:'agent',principal,executionContext});
   assert.equal(calls.length,1);assert.equal(calls[0][1].reauthenticate,executionContext.reauthenticate);
+  // The write path must receive the asynchronous fresh-reauthentication source
+  // too: a registered agent cannot re-establish authority synchronously.
+  assert.equal(calls[0][1].reauthenticateAsync,executionContext.reauthenticateAsync);
   state.readOnly=true;
   assert.ok(!names('supervisor').includes('submit_issue_report'));
   assert.ok(names('supervisor').includes('issue_report_status'));

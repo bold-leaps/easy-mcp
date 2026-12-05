@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {readReportingPolicy,reportingCapability,captureReportingAuthority}=require('../lib/issue-report-policy');
+const {readReportingPolicy,reportingCapability,captureReportingAuthority,captureReportingAuthorityAsync}=require('../lib/issue-report-policy');
 const fixture={
   reportingEnabled:true,
   reportingTracker:{host:'github.example.test',owner:'fixture-owner',repository:'fixture-repo',repository_id:'R_FixtureRepo',
@@ -88,4 +88,60 @@ test('actual local config loader defaults off and sees human-owned policy change
     assert.equal(child.status,0,child.stderr);
     assert.ok(fs.existsSync(cfgFile));
   }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
+test('async authority needs fresh agent continuity and refuses after a revoked refresh',async()=>{
+  const policy=readReportingPolicy(fixture);
+  let live={...agent};
+  let revision=policy;
+  const options={getPolicy:()=>revision,getState:()=>state,getProof:()=>proof,
+    getPrincipal:async()=>live,mode:'write',kind:'bug'};
+  const authority=await captureReportingAuthorityAsync(options);
+  assert.match(authority.scope.principal_id,/^[a-f0-9]{64}$/);
+  assert.deepEqual(authority.nativeType,{name:'Bug',id:'IT_FixtureBug'});
+  const epoch=authority.authorization().epoch;
+  await authority.reauthorize();
+  assert.equal(authority.authorization().epoch,epoch);
+  // Lost continuity is observed only by an asynchronous refresh, and a failed
+  // refresh invalidates the authority for every later synchronous checkpoint.
+  live=null;
+  await assert.rejects(()=>authority.reauthorize(),{code:'AUTHORIZATION_REVOKED'});
+  assert.throws(()=>authority.authorization(),{code:'AUTHORIZATION_REVOKED'});
+  // A changed policy revision is a different authority epoch.
+  live={...agent};
+  const stable=await captureReportingAuthorityAsync(options);
+  revision=readReportingPolicy({...fixture,reportingBudget:9});
+  await assert.rejects(()=>stable.reauthorize(),{code:'AUTHORIZATION_REVOKED'});
+  // The synchronous capture cannot accept a promise-returning principal; it
+  // refuses instead of treating a pending observation as an authenticated one.
+  assert.throws(()=>captureReportingAuthority({...options,getPrincipal:()=>Promise.resolve(agent)}),
+    {code:'REPORTING_UNAVAILABLE'});
+});
+
+test('capability availability is bound to the executable and policy revision that produced the proof',()=>{
+  const policy=readReportingPolicy(fixture);
+  const bound={...proof,executable:'gh',policy_revision:policy.revision};
+  assert.deepEqual(reportingCapability(policy,bound),{available:true,reason:null,kinds:['bug','enhancement']});
+  assert.equal(reportingCapability(policy,{...bound,executable:'/opt/pinned/gh'}).reason,'tracker_executable_mismatch');
+  assert.equal(reportingCapability(policy,{...bound,policy_revision:'superseded-revision'}).reason,'tracker_proof_policy_stale');
+
+  const pinned=readReportingPolicy({...fixture,reportingTracker:{...fixture.reportingTracker,gh_path:'/opt/pinned/gh'}});
+  assert.equal(pinned.ghPath,'/opt/pinned/gh');
+  // Proof taken through the default executable cannot serve a policy that pins
+  // another one, and a proof without an executable binding never serves a
+  // pinned executable.
+  assert.equal(reportingCapability(pinned,bound).reason,'tracker_executable_mismatch');
+  assert.equal(reportingCapability(pinned,proof).reason,'tracker_executable_unbound');
+  assert.deepEqual(reportingCapability(pinned,{...bound,executable:'/opt/pinned/gh',
+    policy_revision:pinned.revision}),{available:true,reason:null,kinds:['bug','enhancement']});
+
+  // The executable is human-owned configuration only, in exactly two forms.
+  for(const path of ['./gh','gh --token','/opt/gh/../../bin','/opt/gh;rm','','a'.repeat(4092),5,true])
+    assert.equal(readReportingPolicy({...fixture,reportingTracker:{...fixture.reportingTracker,gh_path:path}}).reason,'tracker_gh_path_invalid',String(path));
+  assert.equal(readReportingPolicy({...fixture,reportingTracker:{...fixture.reportingTracker,gh_path:'gh'}}).ghPath,'gh');
+  assert.equal(readReportingPolicy({...fixture,reportingTracker:{...fixture.reportingTracker,gh_path:'/opt/pinned/gh'}}).ghPath,'/opt/pinned/gh');
+  // Discovery is a separate explicit opt-in and is never implied by enabling reporting.
+  assert.equal(readReportingPolicy(fixture).probeEnabled,false);
+  assert.equal(readReportingPolicy({...fixture,reportingTracker:{...fixture.reportingTracker,probe_enabled:'yes'}}).enabled,false);
+  assert.equal(readReportingPolicy({...fixture,reportingTracker:{...fixture.reportingTracker,probe_enabled:true}}).probeEnabled,true);
+  assert.equal(readReportingPolicy({...fixture,reportingEnabled:false,reportingTracker:{...fixture.reportingTracker,probe_enabled:true}}).probeEnabled,false);
 });
