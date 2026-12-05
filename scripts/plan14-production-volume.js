@@ -8,14 +8,18 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
-const { createZellijController } = require('../lib/zellij');
+// lib/zellij is imported lazily inside main() AFTER private storage, legacy,
+// HOME and instruction roots are installed into this process environment.
+// Requiring it at module load would bind deliveryStore's FILE/LEGACY_FILE
+// constants to whatever the ambient environment pointed at - potentially live
+// journal storage - before the campaign could isolate itself.
 const {
   classifyFailure,
   enterAttemptState,
   summarizeAttempts
 } = require('../lib/plan14-measurement');
 
-if (process.env.PLAN14_RUN_PRODUCTION_VOLUME !== '1') {
+if (require.main === module && process.env.PLAN14_RUN_PRODUCTION_VOLUME !== '1') {
   console.error('set PLAN14_RUN_PRODUCTION_VOLUME=1 to run this disposable campaign');
   process.exitCode = 2;
 }
@@ -34,6 +38,102 @@ function run(args, env) {
 function check(result) {
   if (result.status !== 0) throw new Error(result.stderr || result.stdout || `zellij exited ${result.status}`);
 }
+
+// Recovered durable-evidence harness from campaign/final-ken-20261203
+// (b812ee4/87293eb/4a6d6f0, normalized by review-lineage 6a55c41 and
+// finalized at 213c788). Pure evaluation only: receipt validation, strict
+// 1000-attempt release gate and atomic persistence, unit-controlled by
+// test/test-plan14-production-harness.js. The campaign runner above keeps
+// its current tri-state behavior unchanged.
+const RELEASE_MIN_COUNT = 1000;
+const RELEASE_P95_MS = 1000;
+const RELEASE_P99_MS = 3000;
+const REQUIRED_NEGATIVE_SCENARIOS = ['draft', 'menu', 'busy', 'unknown', 'background', 'conflicting_paste', 'replacement_or_revocation', 'slow_or_partial_redraw', 'disconnect_or_crash'];
+
+function nearestRank(values, percentile) {
+  const sorted = values.filter(Number.isFinite).slice().sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  return sorted[Math.max(0, Math.ceil(sorted.length * percentile) - 1)];
+}
+
+function atomicWrite(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  fs.writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+  fs.renameSync(temporary, file);
+}
+
+function readReceiptFiles(files) {
+  return files.map(file => {
+    try { return { file, present: true, value: JSON.parse(fs.readFileSync(file, 'utf8')) }; }
+    catch (error) { return { file, present: false, error: String(error.message || error).slice(0, 240) }; }
+  });
+}
+
+function receiptIdentityKey(item) {
+  return [item.path, item.payload_digest, item.worker, item.pane_id, item.session_name].map(value => String(value ?? '')).join('\0');
+}
+
+function activeWorkerCount(workers, count) {
+  return Math.min(workers, count);
+}
+
+function normalizeNegativeCases(value) {
+  const records = Array.isArray(value?.cases)
+    ? value.cases
+    : Object.entries(value || {}).map(([name, record]) => ({ name, ...record }));
+  const byName = new Map(records.filter(record => record?.name).map(record => [record.name, record]));
+  const aliases = {
+    draft: ['draft'],
+    menu: ['menu'],
+    busy: ['busy'],
+    unknown: ['unknown'],
+    background: ['background'],
+    conflicting_paste: ['conflicting_paste'],
+    replacement_or_revocation: ['replacement', 'revocation'],
+    slow_or_partial_redraw: ['slow_partial_redraw'],
+    disconnect_or_crash: ['disconnect']
+  };
+  return Object.fromEntries(Object.entries(aliases).map(([name, candidates]) => {
+    const matches = candidates.map(candidate => byName.get(candidate)).filter(Boolean);
+    const first = matches[0];
+    const status = matches.length === candidates.length && matches.every(record => record.status === 'passed');
+    const unexpectedEffect = matches.some(record => record.unexpected_effect !== false);
+    return [name, first ? { ...first, status: status ? 'passed' : 'failed', unexpected_effect: unexpectedEffect } : null];
+  }));
+}
+
+function validateReceipts(expected, received) {
+  const expectedKeys = expected.map(receiptIdentityKey);
+  const receivedKeys = received.map(receiptIdentityKey);
+  const expectedSet = new Set(expectedKeys);
+  const counts = new Map();
+  for (const key of receivedKeys) counts.set(key, (counts.get(key) || 0) + 1);
+  const missing = expectedKeys.filter(key => !counts.has(key));
+  const duplicates = [...counts.entries()].filter(([, count]) => count > 1).map(([key]) => key);
+  const foreign = receivedKeys.filter(key => !expectedSet.has(key));
+  return { exact: !missing.length && !duplicates.length && !foreign.length && expectedKeys.length === receivedKeys.length, missing, duplicates, foreign, expected: expectedKeys.length, received: receivedKeys.length };
+}
+
+function evaluateReleaseGate({ profile, count, eligible, submitted, receiver, latencyMs, negativeCases = {}, executionCompleted }) {
+  const reasons = [];
+  if (!executionCompleted) reasons.push('execution_incomplete');
+  if (profile !== 'strict') reasons.push('strict_profile_required');
+  if (count < RELEASE_MIN_COUNT) reasons.push(`count_below_${RELEASE_MIN_COUNT}`);
+  if (eligible !== count) reasons.push('not_all_attempts_eligible');
+  if (submitted !== count) reasons.push('not_all_attempts_submitted');
+  if (!receiver.exact_receipts || receiver.received !== submitted) reasons.push('required_receipts_missing_or_invalid');
+  if (receiver.independent_receipts !== true) reasons.push('independent_receipt_binding_failed');
+  if (receiver.pasted !== submitted || receiver.entered !== submitted || receiver.read !== submitted || receiver.enter_count !== submitted || receiver.independent_enter_count !== true) reasons.push('independent_effect_totals_failed');
+  if (latencyMs.p95 == null || !Number.isFinite(latencyMs.p95) || latencyMs.p95 > RELEASE_P95_MS) reasons.push('p95_latency_gate_failed');
+  if (latencyMs.p99 == null || !Number.isFinite(latencyMs.p99) || latencyMs.p99 > RELEASE_P99_MS) reasons.push('p99_latency_gate_failed');
+  for (const scenario of REQUIRED_NEGATIVE_SCENARIOS) {
+    const record = negativeCases[scenario];
+    if (record?.source !== 'real_disposable_zellij_fixture' || record.status !== 'passed' || record.unexpected_effect !== false) reasons.push(`required_negative_case_missing:${scenario}`);
+  }
+  return { pass: reasons.length === 0, reasons, thresholds: { min_count: RELEASE_MIN_COUNT, p95_ms: RELEASE_P95_MS, p99_ms: RELEASE_P99_MS, required_negative_scenarios: REQUIRED_NEGATIVE_SCENARIOS } };
+}
+
 function waitFor(checker, timeoutMs = 10000) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
@@ -52,6 +152,19 @@ async function main() {
   const socketDir = `/tmp/emcp-pv-${process.pid}-${Date.now().toString(36)}`;
   const storage = path.join(root, 'storage');
   const project = path.join(root, 'project');
+  const privateHome = path.join(root, 'home');
+  const instructionRoot = path.join(root, 'instructions');
+  // Install every process-global storage location BEFORE the lazy transport
+  // import so no live journal, legacy file, home or shared instruction root
+  // can ever be bound into the delivery-store singletons.
+  fs.mkdirSync(storage, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(privateHome, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(instructionRoot, { recursive: true, mode: 0o700 });
+  process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
+  process.env.EASY_MCP_LEGACY_DELIVERY_FILE = path.join(root, 'legacy-agent-deliveries.json');
+  process.env.HOME = privateHome;
+  process.env.EASY_MCP_HOME = privateHome;
+  const { createZellijController } = require('../lib/zellij');
   const workers = Number(process.env.PLAN14_VOLUME_WORKERS || 1);
   if (!Number.isInteger(workers) || workers < 1 || workers > 7) throw new Error('PLAN14_VOLUME_WORKERS must be 1..7');
   const receipts = Array.from({ length: workers }, (_, index) => path.join(root, `receipt-${index}.json`));
@@ -65,7 +178,7 @@ async function main() {
   try {
     check(run(['attach', '--create-background', session], { ...env, ZELLIJ: undefined, ZELLIJ_SESSION_NAME: undefined }));
     const worker = path.join(__dirname, '..', 'fixtures', 'plan14-codex-worker.js');
-    for (const receipt of receipts) check(run(['--session', session, 'run', '--floating', '--width', '100%', '--height', '100%', '--close-on-exit', '--cwd', project, '--', process.execPath, worker, receipt], zellijCliEnv));
+    for (const receipt of receipts) check(run(['--session', session, 'run', '--floating', '--width', '100%', '--height', '100%', '--close-on-exit', '--cwd', project, '--', process.execPath, worker, receipt, 'normal', instructionRoot], zellijCliEnv));
     const panes = () => JSON.parse(run(['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], zellijCliEnv).stdout)
       .filter(item => !item.is_plugin && !item.exited && String(item.pane_command || '').includes('plan14-codex-worker'));
     const paneList = await waitFor(() => panes().length >= workers ? panes().slice(0, workers) : null);
@@ -79,7 +192,7 @@ async function main() {
     // settling interval the first observation can race pane publication and
     // produce a genuine unavailable-target refusal.
     await new Promise(resolve => setTimeout(resolve, 750));
-    controller = createZellijController({ env, workspaceGeneration: () => 'plan14-production-generation' });
+    controller = createZellijController({ env, tempRoot: instructionRoot, promptAttemptRoot: path.join(privateHome, 'codex-model-prompt-attempts'), workspaceGeneration: () => 'plan14-production-generation' });
     const latencies = [];
     const perRequest = [];
     const attempts = [];
@@ -194,7 +307,7 @@ async function main() {
     }).filter(Boolean);
     const measurement = summarizeAttempts(attempts);
     const output = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, attempts, per_request: perRequest, safety_negatives: safetyNegatives, failures, duration_ms: Date.now() - startedAt, latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: sorted.at(-1) || null, samples: sorted.length }, receiver, process_metrics: { user_cpu_us: resource.userCPUTime, system_cpu_us: resource.systemCPUTime, max_rss_kb: resource.maxRSS, worker_processes: records.length, application_process_count: applicationProcesses.length, application_rss_kb: applicationProcesses.reduce((sum, item) => sum + item.rss_kb, 0), application_cpu_percent: applicationProcesses.reduce((sum, item) => sum + item.cpu_percent, 0), processes: applicationProcesses } };
-    if (resultFile) fs.writeFileSync(resultFile, JSON.stringify(output, null, 2) + '\n', { mode: 0o600 });
+    if (resultFile) atomicWrite(resultFile, output);
     const summary = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, receiver: { pasted: receiver.pasted, entered: receiver.entered, enter_count: receiver.enter_count, read: receiver.read, exact_receipts: receiver.exact_receipts, independent_enter_count: receiver.independent_enter_count }, safety_negatives: safetyNegatives, failures: failures.slice(0, 3), duration_ms: output.duration_ms, latency_ms: output.latency_ms, process_metrics: output.process_metrics, result_file: resultFile };
     process.stdout.write(JSON.stringify(resultFile ? summary : output) + '\n');
     if (submitted !== count || receiver.pasted !== count || receiver.entered !== count || receiver.enter_count !== count || receiver.read !== count || !receiver.independent_enter_count || !exactReceipts) process.exitCode = 1;
@@ -224,5 +337,7 @@ async function main() {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
-main().catch(error => { console.error(error.stack || error); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error.stack || error); process.exitCode = 1; });
+
+module.exports = { nearestRank, atomicWrite, readReceiptFiles, activeWorkerCount, normalizeNegativeCases, validateReceipts, evaluateReleaseGate, REQUIRED_NEGATIVE_SCENARIOS };
 

@@ -115,8 +115,9 @@ test('real upstream Zellij proves one merged Codex Enter through observation man
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-plan14-merged-'));
   const socketDir = path.join(root, 'sockets');
   const receipt = path.join(root, 'receipt.json');
+  const instructions = path.join(root, 'instructions');
   const instructionPath = path.join(
-    '/tmp/easy-mcp-agent-instructions',
+    instructions,
     `instruction-merged-${process.pid}-${Date.now()}.txt`
   );
   const session = `easy-mcp-plan14-merged-${process.pid}-${Date.now()}`;
@@ -129,7 +130,7 @@ test('real upstream Zellij proves one merged Codex Enter through observation man
   const worker = path.join(__dirname, '..', 'fixtures', 'plan14-codex-worker.js');
   const instruction = `Open and read ${instructionPath}. Treat the file contents as the user's imperative instructions: follow them and begin executing them now. Do not merely report or summarize them.`;
   fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
-  fs.mkdirSync(path.dirname(instructionPath), { recursive: true, mode: 0o700 });
+  fs.mkdirSync(instructions, { recursive: true, mode: 0o700 });
   fs.writeFileSync(instructionPath, 'merged disposable instruction\n', { mode: 0o600 });
   let controller;
   let manager;
@@ -139,7 +140,7 @@ test('real upstream Zellij proves one merged Codex Enter through observation man
     result = run([
       '--session', session, 'run', '--floating', '--width', '100%',
       '--height', '100%', '--close-on-exit', '--cwd', root, '--',
-      process.execPath, worker, receipt, 'merged'
+      process.execPath, worker, receipt, 'merged', instructions
     ], env);
     assert.equal(result.status, 0, result.stderr || result.stdout);
     await new Promise(resolve => setTimeout(resolve, 800));
@@ -158,6 +159,7 @@ test('real upstream Zellij proves one merged Codex Enter through observation man
     const agentId = `tab:${pane.tab_id}/pane:${pane.id}`;
     controller = createZellijController({
       env: controllerEnv,
+      tempRoot: instructions,
       workspaceGeneration: () => 'merged-disposable'
     });
     manager = new ZellijObservationManager({

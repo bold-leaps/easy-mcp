@@ -6,7 +6,13 @@ const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const receiptPath = process.argv[2];
 const mode = process.argv[3] || 'normal';
-const instructionRoot = path.resolve(process.argv[4] || '/tmp/easy-mcp-agent-instructions');
+// Private instruction roots only: the campaign must pass the disposable
+// instruction directory explicitly. Without one the fixture recognizes no
+// instruction path at all, so a missing argument can never make an inert
+// worker read live shared instruction storage.
+const instructionRoot = process.argv[4] || process.env.PLAN14_INSTRUCTION_ROOT
+  ? path.resolve(process.argv[4] || process.env.PLAN14_INSTRUCTION_ROOT)
+  : null;
 if (!receiptPath) throw new Error('receipt path required');
 const decoder = new StringDecoder('utf8');
 let buffer = '';
@@ -27,6 +33,7 @@ function record() {
   fs.writeFileSync(receiptPath, JSON.stringify({ pasted, entered, enter_count: enterCount, read, received, pane_id: process.env.ZELLIJ_PANE_ID || null, session_name: process.env.ZELLIJ_SESSION_NAME || null }) + '\n', { mode: 0o600 });
 }
 function instructionPath(text) {
+  if (!instructionRoot) return null;
   const file = /Open and read (\/[^\s]+\/instruction-[^\s/]+\.txt)/.exec(text)?.[1];
   return file && path.dirname(file) === instructionRoot ? file : null;
 }
@@ -83,4 +90,5 @@ process.stdin.on('data', chunk => {
   }
 });
 prompt();
+record();
 
