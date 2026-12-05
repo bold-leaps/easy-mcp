@@ -160,7 +160,7 @@ test('the release gate is integrated through gate-evidence assembly and stays fa
   assert.equal(clean.executionCompleted, true);
   const negativeCases = Object.fromEntries(['draft', 'menu', 'busy', 'unknown', 'background', 'conflicting_paste', 'replacement_or_revocation', 'slow_or_partial_redraw', 'disconnect_or_crash']
     .map(name => [name, { source: 'real_disposable_zellij_fixture', status: 'passed', unexpected_effect: false }]));
-  const gate = evaluateReleaseGate({ profile: 'strict', count: 2, eligible: 2, submitted: 2, receiver: clean.receiver, latencyMs: { p95: 500, p99: 900 }, negativeCases, executionCompleted: clean.executionCompleted });
+  const gate = evaluateReleaseGate({ profile: 'strict', count: 2, eligible: 2, confirmed: clean.confirmed, submitted: 2, receiver: clean.receiver, latencyMs: { p95: 500, p99: 900 }, negativeCases, executionCompleted: clean.executionCompleted });
   assert.deepEqual(gate.reasons.filter(r => !r.startsWith('count_below')), [], 'wired receiver must satisfy every non-count gate condition');
 
   const crossSession = assembleGateEvidence({ ...base, records: [{ ...goodRecords[0], session_name: 'other-run' }] });
@@ -174,7 +174,7 @@ test('the release gate is integrated through gate-evidence assembly and stays fa
   const timedOut = assembleGateEvidence({ records: [{ receipt_timeout: true, pasted: 0, entered: 0, enter_count: 0, read: 0, received: [], pane_id: null, session_name: null }], ...base, receiptTimeouts: [{ worker: 0 }] });
   assert.equal(timedOut.executionCompleted, false, 'a timed-out receiver never completes the strict denominator');
   assert.equal(timedOut.receiver.independent_enter_count, false);
-  assert.equal(evaluateReleaseGate({ profile: 'strict', count: 2, eligible: 2, submitted: 2, receiver: timedOut.receiver, latencyMs: { p95: 500, p99: 900 }, negativeCases, executionCompleted: timedOut.executionCompleted }).pass, false);
+  assert.equal(evaluateReleaseGate({ profile: 'strict', count: 2, eligible: 2, confirmed: timedOut.confirmed, submitted: 2, receiver: timedOut.receiver, latencyMs: { p95: 500, p99: 900 }, negativeCases, executionCompleted: timedOut.executionCompleted }).pass, false);
 
   const openEnded = assembleGateEvidence({ ...base, records: goodRecords, attempts: [{ outcome: 'confirmed' }, { outcome: 'started' }] });
   assert.equal(openEnded.executionCompleted, false, 'non-terminal attempts fail the strict denominator closed');
@@ -189,10 +189,10 @@ test('the negative-cases loader fails closed on unreadable evidence without touc
 
 test('the release gate stays fail-closed against null, NaN and foreign evidence', () => {
   const { evaluateReleaseGate, validateReceipts } = require('../scripts/plan14-production-volume');
-  const baseReceiver = { exact_receipts: true, received_count: 1000, independent_receipts: true, pasted: 1000, entered: 1000, read: 1000, enter_count: 1000, independent_enter_count: true };
+  const baseReceiver = { exact_receipts: true, received_count: 1000, consumed: 1000, confirmed: 1000, independent_receipts: true, pasted: 1000, entered: 1000, read: 1000, enter_count: 1000, independent_enter_count: true };
   const negativeCases = Object.fromEntries(['draft', 'menu', 'busy', 'unknown', 'background', 'conflicting_paste', 'replacement_or_revocation', 'slow_or_partial_redraw', 'disconnect_or_crash']
     .map(name => [name, { source: 'real_disposable_zellij_fixture', status: 'passed', unexpected_effect: false }]));
-  const base = { profile: 'strict', count: 1000, eligible: 1000, submitted: 1000, receiver: baseReceiver, latencyMs: { p95: 900, p99: 2000 }, negativeCases, executionCompleted: true };
+  const base = { profile: 'strict', count: 1000, eligible: 1000, confirmed: 1000, submitted: 1000, receiver: baseReceiver, latencyMs: { p95: 900, p99: 2000 }, negativeCases, executionCompleted: true };
   assert.equal(evaluateReleaseGate(base).pass, true);
   assert.ok(evaluateReleaseGate({ ...base, latencyMs: { p95: NaN, p99: NaN } }).reasons.includes('p95_latency_gate_failed'));
   assert.ok(evaluateReleaseGate({ ...base, latencyMs: { p95: undefined, p99: undefined } }).reasons.includes('p95_latency_gate_failed'));
@@ -203,4 +203,71 @@ test('the release gate stays fail-closed against null, NaN and foreign evidence'
   const id = index => ({ path: `/i/${index}`, payload_digest: `d${index}`, worker: 0, pane_id: 1, session_name: 's' });
   assert.equal(validateReceipts([id(1), id(2)], [id(1), id(1)]).exact, false, 'duplicate ids must not pass');
   assert.equal(validateReceipts([id(1)], [id(1), id(9)]).exact, false, 'foreign ids must not pass');
+});
+
+test('duplicate negative-case names, invalid envelopes, counters, identities and bindings all fail closed', () => {
+  const gate = require('../scripts/plan14-production-volume');
+  const { normalizeNegativeCases, evaluateReleaseGate, assembleGateEvidence } = gate;
+  const source = 'real_disposable_zellij_fixture';
+  // Duplicate names must never be masked by the last Map entry.
+  const dup = normalizeNegativeCases({ cases: [
+    { name: 'draft', status: 'passed', unexpected_effect: false, source },
+    { name: 'draft', status: 'failed', unexpected_effect: true, source },
+    ...['menu', 'busy', 'unknown', 'background', 'conflicting_paste', 'replacement', 'revocation', 'slow_partial_redraw', 'disconnect'].map(name => ({ name, status: 'passed', unexpected_effect: false, source }))
+  ] });
+  assert.equal(dup.draft.status, 'failed', 'a repeated case name is contradictory evidence and fails');
+  assert.equal(dup.draft.unexpected_effect, true);
+  // Malformed envelopes yield no usable cases.
+  for (const junk of ['garbage', 42, [], [{ name: 'draft' }], { cases: 'nope' }, { cases: [null] }]) {
+    const normalized = normalizeNegativeCases(junk);
+    assert.ok(!normalized.draft || normalized.draft.status !== 'passed', `envelope ${JSON.stringify(junk)} must not pass`);
+  }
+
+  // Receiver counter and identity validation through assembleGateEvidence.
+  const session = 'easy-mcp-plan14-production-9-9';
+  const p = i => `/private/instructions/instruction-${i}.txt`;
+  const mk = index => ({ instruction_path: p(index), payload_digest: `d${index}`, worker: 0, pane_id: 1, session_name: session, request_id: `r${index}` });
+  const perRequest = [mk(1), mk(2)];
+  const attempts = [{ outcome: 'confirmed', request_id: 'r1' }, { outcome: 'confirmed', request_id: 'r2' }];
+  const base = { perRequest, session, submitted: 2, attempts, count: 2, receiptTimeouts: [] };
+  const stringCounters = assembleGateEvidence({ ...base, records: [{ pasted: '2', entered: 2, enter_count: 2, read: 2, received: [{ path: p(1), payload_digest: 'd1' }, { path: p(2), payload_digest: 'd2' }], pane_id: 1, session_name: session }] });
+  assert.equal(stringCounters.receiver.invalid_counters, true);
+  assert.equal(stringCounters.receiver.independent_enter_count, false);
+  const negativeCounters = assembleGateEvidence({ ...base, records: [{ pasted: -1, entered: 2, enter_count: 2, read: 2, received: [], pane_id: 1, session_name: session }] });
+  assert.equal(negativeCounters.receiver.invalid_counters, true);
+
+  const malformedIds = assembleGateEvidence({ ...base, records: [{ pasted: 2, entered: 2, enter_count: 2, read: 2, received: [{ path: '', payload_digest: null }, { path: p(1), payload_digest: 'd1' }, { path: p(2), payload_digest: 'd2' }], pane_id: 1, session_name: session }] });
+  assert.ok(malformedIds.receiver.malformed_identities >= 1, 'empty identities must be flagged, not hashed into matching keys');
+  assert.equal(malformedIds.receiver.exact_receipts, false);
+
+  const cleanRecords = [{ pasted: 2, entered: 2, enter_count: 2, read: 2, received: [{ path: p(1), payload_digest: 'd1' }, { path: p(2), payload_digest: 'd2' }], pane_id: 1, session_name: session }];
+  const malformedExpected = assembleGateEvidence({ ...base, records: cleanRecords, perRequest: [{ instruction_path: p(1), payload_digest: '', worker: 0, pane_id: 1, session_name: session, request_id: 'r1' }, mk(2)] });
+  assert.ok(malformedExpected.receiver.invalid_expected >= 1, 'expected identities must also be validated');
+  assert.equal(malformedExpected.receiver.exact_receipts, false);
+
+  const foreignBinding = assembleGateEvidence({ ...base, records: [{ pasted: 2, entered: 2, enter_count: 2, read: 2, received: [{ path: p(1), payload_digest: 'd1', worker: 5 }, { path: p(2), payload_digest: 'd2' }], pane_id: 1, session_name: session }] });
+  assert.equal(foreignBinding.receiver.foreign_bindings, 1, 'a self-declared conflicting worker binding must not be overwritten by the enclosing worker');
+  assert.equal(foreignBinding.received.find(item => item.path === p(1)).worker, 5, 'the foreign declaration is preserved for auditing');
+  assert.equal(foreignBinding.receiver.independent_receipts, false);
+
+  // Gate-level refusals for each new failure family.
+  const negatives = Object.fromEntries(['draft', 'menu', 'busy', 'unknown', 'background', 'conflicting_paste', 'replacement_or_revocation', 'slow_or_partial_redraw', 'disconnect_or_crash']
+    .map(name => [name, { source, status: 'passed', unexpected_effect: false }]));
+  const goodReceiver = assembleGateEvidence({ ...base, records: [{ pasted: 2, entered: 2, enter_count: 2, read: 2, received: [{ path: p(1), payload_digest: 'd1' }, { path: p(2), payload_digest: 'd2' }], pane_id: 1, session_name: session }] }).receiver;
+  const gateBase = { profile: 'strict', count: 2, eligible: 2, confirmed: 2, submitted: 2, receiver: goodReceiver, latencyMs: { p95: 100, p99: 200 }, negativeCases: negatives, executionCompleted: true };
+  assert.ok(evaluateReleaseGate(gateBase).reasons.every(r => r.startsWith('count_below')));
+  assert.ok(evaluateReleaseGate({ ...gateBase, receiver: stringCounters.receiver }).reasons.includes('receiver_counters_invalid'));
+  assert.ok(evaluateReleaseGate({ ...gateBase, receiver: malformedIds.receiver }).reasons.includes('malformed_receipt_identities'));
+  assert.ok(evaluateReleaseGate({ ...gateBase, receiver: malformedExpected.receiver }).reasons.includes('malformed_receipt_identities'));
+  assert.ok(evaluateReleaseGate({ ...gateBase, receiver: foreignBinding.receiver }).reasons.includes('foreign_receipt_bindings'));
+  assert.ok(evaluateReleaseGate({ ...gateBase, unclassifiedFailures: 1 }).reasons.includes('unclassified_failures_present'));
+  assert.ok(evaluateReleaseGate({ ...gateBase, unclassifiedFailures: NaN }).reasons.includes('unclassified_failures_present'));
+
+  // The plan ratio: >=99.9% confirmed of eligible, exact counts per confirmed.
+  const ratioReceiver = (confirmedCount) => ({ exact_receipts: true, received_count: confirmedCount, consumed: confirmedCount, confirmed: confirmedCount, pasted: confirmedCount, entered: confirmedCount, read: confirmedCount, enter_count: confirmedCount, independent_enter_count: true, independent_receipts: true });
+  const ratioBase = { profile: 'strict', count: 1000, eligible: 1000, submitted: 1000, latencyMs: { p95: 500, p99: 2000 }, negativeCases: negatives, executionCompleted: true, unclassifiedFailures: 0 };
+  assert.equal(evaluateReleaseGate({ ...ratioBase, confirmed: 999, receiver: ratioReceiver(999) }).pass, true, '99.9% confirmed of eligible passes per plan');
+  assert.ok(evaluateReleaseGate({ ...ratioBase, confirmed: 998, receiver: ratioReceiver(998) }).reasons.includes('confirmed_eligible_ratio_below_99_9_percent'));
+  assert.ok(evaluateReleaseGate({ ...ratioBase, confirmed: 1001, receiver: ratioReceiver(1000) }).reasons.includes('invalid_denominators'), 'confirmed above eligible must be rejected');
+  assert.ok(evaluateReleaseGate({ ...ratioBase, confirmed: 999, receiver: ratioReceiver(999), eligible: 999, submitted: 998 }).reasons.includes('invalid_denominators'), 'submitted below confirmed must be rejected');
 });

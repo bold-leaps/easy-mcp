@@ -95,10 +95,23 @@ function activeWorkerCount(workers, count) {
 }
 
 function normalizeNegativeCases(value) {
+  const envelopeValid = Boolean(value) && typeof value === 'object' && !Array.isArray(value) &&
+    (value.cases === undefined || (Array.isArray(value.cases) && value.cases.every(record => record && typeof record === 'object')));
+  if (!envelopeValid) return Object.fromEntries(Object.keys({ draft: 1, menu: 1, busy: 1, unknown: 1, background: 1, conflicting_paste: 1, replacement_or_revocation: 1, slow_or_partial_redraw: 1, disconnect_or_crash: 1 }).map(name => [name, null]));
   const records = Array.isArray(value?.cases)
     ? value.cases
-    : Object.entries(value || {}).map(([name, record]) => ({ name, ...record }));
-  const byName = new Map(records.filter(record => record?.name).map(record => [record.name, record]));
+    : Object.entries(value || {}).filter(([, record]) => record && typeof record === 'object').map(([name, record]) => ({ name, ...record }));
+  const nameCounts = new Map();
+  for (const record of records) if (record?.name) nameCounts.set(record.name, (nameCounts.get(record.name) || 0) + 1);
+  const byName = new Map();
+  for (const record of records) {
+    if (!record?.name) continue;
+    const existing = byName.get(record.name);
+    // A repeated case name is contradictory evidence, not something the last
+    // entry may silently overwrite: mark it failed instead of masking.
+    if (existing) byName.set(record.name, { ...existing, status: 'failed', duplicate_name: true, unexpected_effect: true });
+    else byName.set(record.name, record);
+  }
   const aliases = {
     draft: ['draft'],
     menu: ['menu'],
@@ -114,12 +127,23 @@ function normalizeNegativeCases(value) {
     const matches = candidates.map(candidate => byName.get(candidate)).filter(Boolean);
     const first = matches[0];
     const status = matches.length === candidates.length && matches.every(record => record.status === 'passed' && record.source === 'real_disposable_zellij_fixture');
-    const unexpectedEffect = matches.some(record => record.unexpected_effect !== false);
+    const unexpectedEffect = matches.some(record => record.unexpected_effect !== false) || matches.some(record => record.duplicate_name === true);
     return [name, first ? { ...first, status: status ? 'passed' : 'failed', unexpected_effect: unexpectedEffect } : null];
   }));
 }
 
+// A receipt identity needs usable, non-empty path and digest fields; an entry
+// missing them cannot prove anything and must be flagged, not hashed into a
+// colliding empty key.
+function isWellFormedIdentity(item) {
+  return Boolean(item) && typeof item.path === 'string' && item.path.length > 0 &&
+    typeof item.payload_digest === 'string' && item.payload_digest.length > 0 &&
+    item.worker != null && item.worker !== '' && item.pane_id != null && item.pane_id !== '';
+}
+
 function validateReceipts(expected, received) {
+  const malformedReceived = received.filter(item => !isWellFormedIdentity(item));
+  const malformedExpected = expected.filter(item => !isWellFormedIdentity(item));
   const expectedKeys = expected.map(receiptIdentityKey);
   const receivedKeys = received.map(receiptIdentityKey);
   const expectedSet = new Set(expectedKeys);
@@ -128,45 +152,81 @@ function validateReceipts(expected, received) {
   const missing = expectedKeys.filter(key => !counts.has(key));
   const duplicates = [...counts.entries()].filter(([, count]) => count > 1).map(([key]) => key);
   const foreign = receivedKeys.filter(key => !expectedSet.has(key));
-  return { exact: !missing.length && !duplicates.length && !foreign.length && expectedKeys.length === receivedKeys.length, missing, duplicates, foreign, expected: expectedKeys.length, received: receivedKeys.length };
+  return { exact: !missing.length && !duplicates.length && !foreign.length && !malformedReceived.length && !malformedExpected.length && expectedKeys.length === receivedKeys.length, missing, duplicates, foreign, malformed: malformedReceived.length, invalid_expected: malformedExpected.length, expected: expectedKeys.length, received: receivedKeys.length };
 }
 
 // Pure gate assembly from receipt records: independent verification lives
 // here so unit tests can exercise fail-closed behavior without Zellij.
 function assembleGateEvidence({ records, perRequest, session, submitted, attempts, count, receiptTimeouts }) {
-  const received = records.flatMap((item, index) => (item.received || []).map(receipt => ({ ...receipt, worker: index, pane_id: item.pane_id, session_name: item.session_name })));
-  const expected = perRequest.map(item => ({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id, session_name: item.session_name }));
+  const invalidRecords = records.filter(item => !item || typeof item !== 'object' ||
+    !['pasted', 'entered', 'enter_count', 'read'].every(key => Number.isSafeInteger(item[key]) && item[key] >= 0) ||
+    !Array.isArray(item.received));
+  const countersValid = invalidRecords.length === 0;
+  const counter = key => records.reduce((sum, item) => sum + (Number.isSafeInteger(item?.[key]) && item[key] >= 0 ? item[key] : 0), 0);
+  // A receipt entry that self-declares a worker/pane/session binding
+  // conflicting with the enclosing record keeps its own declaration: the
+  // enclosing worker must not launder foreign bindings into this run.
+  let foreignBindings = 0;
+  const received = records.flatMap((item, index) => (Array.isArray(item?.received) ? item.received : []).map(receipt => {
+    const conflict = ['worker', 'pane_id', 'session_name'].some(key => receipt?.[key] != null && receipt[key] !== (key === 'worker' ? index : item?.[key]));
+    if (conflict) { foreignBindings += 1; return { ...receipt, worker: receipt.worker ?? index, pane_id: receipt.pane_id ?? item?.pane_id, session_name: receipt.session_name ?? item?.session_name }; }
+    return { ...receipt, worker: index, pane_id: item?.pane_id, session_name: item?.session_name };
+  }));
+  const confirmedIds = new Set(attempts.filter(item => item && item.outcome === 'confirmed').map(item => item.request_id));
+  const expected = perRequest.filter(item => confirmedIds.has(item.request_id)).map(item => ({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id, session_name: item.session_name }));
   const receiptValidation = validateReceipts(expected, received);
   const receivedKeySet = new Set(received.map(receiptIdentityKey));
-  const receiver = { pasted: records.reduce((sum, item) => sum + item.pasted || 0, 0), entered: records.reduce((sum, item) => sum + item.entered || 0, 0), enter_count: records.reduce((sum, item) => sum + (item.enter_count || 0), 0), read: records.reduce((sum, item) => sum + item.read || 0, 0), exact_receipts: receiptValidation.exact, independent_enter_count: records.length > 0 && records.every(item => item.enter_count === item.entered && item.enter_count > 0), received, workers: records };
+  const confirmed = attempts.filter(item => item && item.outcome === 'confirmed').length;
+  const receiver = { pasted: counter('pasted'), entered: counter('entered'), enter_count: counter('enter_count'), read: counter('read'), exact_receipts: receiptValidation.exact, independent_enter_count: countersValid && records.length > 0 && records.every(item => item.enter_count === item.entered && item.enter_count > 0), received, workers: records };
   receiver.received_count = received.length;
-  receiver.consumed = perRequest.filter(item => receivedKeySet.has(receiptIdentityKey({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id, session_name: item.session_name }))).length;
-  receiver.independent_receipts = receiver.consumed === submitted && receiver.exact_receipts
-    && new Set(records.map(item => item.pane_id)).size === records.length
-    && records.every(item => item.session_name === session);
+  receiver.confirmed = confirmed;
+  receiver.invalid_counters = !countersValid;
+  receiver.malformed_identities = receiptValidation.malformed;
+  receiver.invalid_expected = receiptValidation.invalid_expected;
+  receiver.foreign_bindings = foreignBindings;
+  receiver.consumed = expected.filter(item => receivedKeySet.has(receiptIdentityKey(item))).length;
+  receiver.independent_receipts = receiver.consumed === confirmed && receiver.exact_receipts && !foreignBindings
+    && new Set(records.map(item => item?.pane_id)).size === records.length
+    && records.every(item => item?.session_name === session);
   const executionCompleted = receiptTimeouts.length === 0 && attempts.length === count
-    && attempts.every(item => item.outcome !== 'started')
-    && (attempts.filter(item => item.outcome === 'confirmed').length + attempts.filter(item => item.outcome === 'refused').length) === attempts.length;
-  return { received, receiptValidation, receivedKeySet, receiver, executionCompleted };
+    && attempts.every(item => item && item.outcome !== 'started')
+    && (attempts.filter(item => item && item.outcome === 'confirmed').length + attempts.filter(item => item && item.outcome === 'refused').length) === attempts.length;
+  return { received, receiptValidation, receivedKeySet, receiver, executionCompleted, confirmed };
 }
 
-function evaluateReleaseGate({ profile, count, eligible, submitted, receiver, latencyMs, negativeCases = {}, executionCompleted }) {
+// Per plan 14 p14-delivery: at least 1,000 attempts, zero duplicates/wrong
+// targets/unsafe submissions (exact per-confirmed effect counts), at least
+// 99.9% fixture-confirmed acceptance on eligible healthy attempts, with all
+// failures classified. Ratios use integer arithmetic only.
+function evaluateReleaseGate({ profile, count, eligible, confirmed, submitted, receiver, latencyMs, negativeCases = {}, executionCompleted, unclassifiedFailures = 0 }) {
   const reasons = [];
   if (executionCompleted !== true) reasons.push('execution_incomplete');
   if (profile !== 'strict') reasons.push('strict_profile_required');
   if (!Number.isSafeInteger(count) || count < RELEASE_MIN_COUNT) reasons.push(`count_below_${RELEASE_MIN_COUNT}`);
-  if (eligible !== count) reasons.push('not_all_attempts_eligible');
-  if (submitted !== count) reasons.push('not_all_attempts_submitted');
-  if (receiver?.exact_receipts !== true || receiver.received_count !== submitted) reasons.push('required_receipts_missing_or_invalid');
-  if (receiver?.independent_receipts !== true) reasons.push('independent_receipt_binding_failed');
-  if (receiver?.pasted !== submitted || receiver.entered !== submitted || receiver.read !== submitted || receiver.enter_count !== submitted || receiver.independent_enter_count !== true) reasons.push('independent_effect_totals_failed');
+  if (!Number.isSafeInteger(eligible) || eligible < 0 || !Number.isSafeInteger(confirmed) || confirmed < 0 || confirmed > eligible || !Number.isSafeInteger(submitted) || submitted < confirmed || submitted > eligible)
+    reasons.push('invalid_denominators');
+  else {
+    if (confirmed * 1000 < eligible * 999) reasons.push('confirmed_eligible_ratio_below_99_9_percent');
+    // Exact counts against the confirmed set only: every confirmed attempt
+    // carries exactly one paste, one Enter event, one Enter byte and one
+    // application read, and no receiver evidence exists outside them.
+    if (receiver?.invalid_counters === true) reasons.push('receiver_counters_invalid');
+    if ((receiver?.malformed_identities || 0) > 0 || (receiver?.invalid_expected || 0) > 0) reasons.push('malformed_receipt_identities');
+    if ((receiver?.foreign_bindings || 0) > 0) reasons.push('foreign_receipt_bindings');
+    if (receiver?.exact_receipts !== true || receiver?.received_count !== confirmed || receiver?.consumed !== confirmed)
+      reasons.push('required_receipts_missing_or_invalid');
+    if (receiver?.independent_receipts !== true) reasons.push('independent_receipt_binding_failed');
+    if (receiver?.pasted !== confirmed || receiver?.entered !== confirmed || receiver?.read !== confirmed || receiver?.enter_count !== confirmed || receiver?.independent_enter_count !== true)
+      reasons.push('independent_effect_totals_failed');
+  }
   if (latencyMs?.p95 == null || !Number.isFinite(latencyMs.p95) || latencyMs.p95 < 0 || latencyMs.p95 > RELEASE_P95_MS) reasons.push('p95_latency_gate_failed');
   if (latencyMs?.p99 == null || !Number.isFinite(latencyMs.p99) || latencyMs.p99 < 0 || latencyMs.p99 > RELEASE_P99_MS) reasons.push('p99_latency_gate_failed');
+  if (!Number.isSafeInteger(unclassifiedFailures) || unclassifiedFailures > 0) reasons.push('unclassified_failures_present');
   for (const scenario of REQUIRED_NEGATIVE_SCENARIOS) {
     const record = negativeCases[scenario];
     if (record?.source !== 'real_disposable_zellij_fixture' || record.status !== 'passed' || record.unexpected_effect !== false) reasons.push(`required_negative_case_missing:${scenario}`);
   }
-  return { pass: reasons.length === 0, reasons, thresholds: { min_count: RELEASE_MIN_COUNT, p95_ms: RELEASE_P95_MS, p99_ms: RELEASE_P99_MS, required_negative_scenarios: REQUIRED_NEGATIVE_SCENARIOS } };
+  return { pass: reasons.length === 0, reasons, thresholds: { min_count: RELEASE_MIN_COUNT, confirmed_eligible_ratio_min: 0.999, p95_ms: RELEASE_P95_MS, p99_ms: RELEASE_P99_MS, required_negative_scenarios: REQUIRED_NEGATIVE_SCENARIOS } };
 }
 
 function waitFor(checker, timeoutMs = 10000) {
@@ -349,10 +409,11 @@ async function main() {
       return match ? { pid: Number(match[1]), rss_kb: Number(match[2]), cpu_percent: Number(match[3]), command: match[4].slice(0, 160) } : null;
     }).filter(Boolean);
     const measurement = summarizeAttempts(attempts);
-    const { receiver, executionCompleted } = assembleGateEvidence({ records, perRequest, session, submitted, attempts, count, receiptTimeouts });
+    const { receiver, executionCompleted, confirmed: confirmedEvidence, receiptValidation: gateValidation } = assembleGateEvidence({ records, perRequest, session, submitted, attempts, count, receiptTimeouts });
+    const unclassifiedFailures = attempts.filter(item => item && item.outcome !== 'confirmed' && item.eligible === true && !item.failure_class).length;
     const latencyMs = { p50: nearestRank(sorted, 0.5), p95: nearestRank(sorted, 0.95), p99: nearestRank(sorted, 0.99), max: sorted.at(-1) || null, samples: sorted.length };
-    const releaseGate = evaluateReleaseGate({ profile, count, eligible: measurement.eligible, submitted, receiver, latencyMs, negativeCases, executionCompleted });
-    const output = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, attempts, per_request: perRequest, safety_negatives: safetyNegatives, failures, duration_ms: Date.now() - startedAt, latency_ms: latencyMs, receiver, receipt_validation: { missing: receiptValidation.missing.length, duplicates: receiptValidation.duplicates.length, foreign: receiptValidation.foreign.length }, execution_completed: executionCompleted, negative_cases: negativeCases, negative_cases_source: negativeCasesSource, release_gate: releaseGate, process_metrics: { user_cpu_us: resource.userCPUTime, system_cpu_us: resource.systemCPUTime, max_rss_kb: resource.maxRSS, worker_processes: records.length, application_process_count: applicationProcesses.length, application_rss_kb: applicationProcesses.reduce((sum, item) => sum + item.rss_kb, 0), application_cpu_percent: applicationProcesses.reduce((sum, item) => sum + item.cpu_percent, 0), processes: applicationProcesses } };
+    const releaseGate = evaluateReleaseGate({ profile, count, eligible: measurement.eligible, confirmed: confirmedEvidence, submitted, receiver, latencyMs, negativeCases, executionCompleted, unclassifiedFailures });
+    const output = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, attempts, per_request: perRequest, safety_negatives: safetyNegatives, failures, duration_ms: Date.now() - startedAt, latency_ms: latencyMs, receiver, receipt_validation: { missing: gateValidation.missing.length, duplicates: gateValidation.duplicates.length, foreign: gateValidation.foreign.length, malformed: gateValidation.malformed, invalid_expected: gateValidation.invalid_expected }, confirmed: confirmedEvidence, unclassified_failures: unclassifiedFailures, execution_completed: executionCompleted, negative_cases: negativeCases, negative_cases_source: negativeCasesSource, release_gate: releaseGate, process_metrics: { user_cpu_us: resource.userCPUTime, system_cpu_us: resource.systemCPUTime, max_rss_kb: resource.maxRSS, worker_processes: records.length, application_process_count: applicationProcesses.length, application_rss_kb: applicationProcesses.reduce((sum, item) => sum + item.rss_kb, 0), application_cpu_percent: applicationProcesses.reduce((sum, item) => sum + item.cpu_percent, 0), processes: applicationProcesses } };
     if (resultFile) atomicWrite(resultFile, output);
     const summary = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, receiver: { pasted: receiver.pasted, entered: receiver.entered, enter_count: receiver.enter_count, read: receiver.read, exact_receipts: receiver.exact_receipts, independent_enter_count: receiver.independent_enter_count, consumed: receiver.consumed, independent_receipts: receiver.independent_receipts }, safety_negatives: safetyNegatives, failures: failures.slice(0, 3), duration_ms: output.duration_ms, latency_ms: output.latency_ms, execution_completed: executionCompleted, release_gate: { pass: releaseGate.pass, reasons: releaseGate.reasons }, process_metrics: output.process_metrics, result_file: resultFile };
     process.stdout.write(JSON.stringify(resultFile ? summary : output) + '\n');
