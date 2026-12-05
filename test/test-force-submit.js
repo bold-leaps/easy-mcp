@@ -63,11 +63,10 @@ function seed(requestId) {
   });
 }
 
-function controller({ writes, screen = '', pane = makePane(), writeError = null } = {}) {
-  const paneJson = JSON.stringify([pane]);
+function controller({ writes, screen = '', pane = makePane(), replacementPane = null, writeError = null } = {}) {
   const execSync = (_file, args) => {
     if (args.includes('--version')) return 'zellij 0.44.1';
-    if (args.includes('list-panes')) return paneJson;
+    if (args.includes('list-panes')) return JSON.stringify([writes.length && replacementPane ? replacementPane : pane]);
     return '';
   };
   const exec = async (_file, args) => {
@@ -158,6 +157,23 @@ test('force submit refuses a replaced process before reserving an Enter', async 
   const record = deliveryStore.getCurrent(requestId);
   assert.equal(record.enter_attempted_proof, false);
   assert.equal(record.force_submit_sequence_id, undefined);
+});
+
+test('force submit never upgrades a post-Enter replacement to submitted', async () => {
+  const requestId = 'force-replaced-after-enter';
+  seed(requestId);
+  const replacement = makePane();
+  replacement.process_identity = { family: 'codex', pid: 6262, start_time_ticks: 101, source: 'fixture_replacement' };
+  const writes = [];
+  await assert.rejects(() => controller({ writes, replacementPane: replacement, screen: 'working' }).forceSubmit(AGENT_ID, [AGENT_ID], requestId, {
+    confirmation: true, project_root: PROJECT,
+    authorization: () => ({ enabled: true, read_only: false, project_root: PROJECT })
+  }), /Could not confirm force-submit observation/);
+  const record = deliveryStore.getCurrent(requestId);
+  assert.equal(writes.length, 1);
+  assert.equal(record.force_submit_status, 'stopped');
+  assert.equal(record.delivery_state, 'unknown');
+  assert.notEqual(record.force_submit_attempts[0].observation_state, 'submitted_observed');
 });
 
 test('concurrent force-submit callers admit only one durable sequence', async () => {

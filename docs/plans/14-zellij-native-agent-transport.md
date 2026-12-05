@@ -75,16 +75,16 @@ or focus fallback.
 - [ ] P14-FORCE-20.6: independent review, required integration tests, main integration and task branch retirement.
 - [ ] P14-FORCE-20.7: separately authorized deployment and harmless live acceptance; distinguish transport, observed submission and agent acknowledgment.
 
-Verification to date: the Windows force-submit/catalog/policy lane passes 21
+Verification to date: the Windows force-submit/catalog/policy lane passes 22
 tests, including the GH-19 `HOME`/`USERPROFILE` and `os.homedir()` isolation
-assertion. The dedicated force-submit tests pass 8/8, covering three bounded
+assertion. The dedicated force-submit tests pass 9/9, covering three bounded
 attempts, early positive observation, authorization revocation, process
 replacement, concurrent callers, restart fencing, transport timeout and
-journal failure. The Windows Zellij lane passes 54/54 with one existing
+journal failure and post-Enter replacement. The Windows Zellij lane passes 54/54 with one existing
 `/proc` fixture skip; pending-enter corrections pass 6/6, the live acceptance
 lane is skipped unless explicitly enabled, coordination passes 8/8, and
 locking plus retention passes 22/22. The Linux force/catalog/policy lane
-passes 21/21 and its Zellij lane has the same 54-pass/one-skip result. These
+passes 22/22 and its Zellij lane has the same 54-pass/one-skip result. These
 are bounded lanes; the unsafe full-suite invocation was not run. Clean-machine,
 live-delivery, crash/power-loss and deployment acceptance remain open until
 separately verified.
