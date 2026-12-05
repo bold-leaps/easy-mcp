@@ -1,12 +1,19 @@
 'use strict';
 
 const fs = require('node:fs');
+const path = require('node:path');
 const crypto = require('node:crypto');
 const { StringDecoder } = require('node:string_decoder');
 
 const receiptPath = process.argv[2];
 const mode = process.argv[3] || 'normal';
 if (!receiptPath) throw new Error('receipt path required');
+// Private instruction roots only: without an explicit disposable root the
+// fixture recognizes no instruction path, so an inert negative-case worker can
+// never read live shared instruction storage in any mode.
+const instructionRoot = process.argv[4] || process.env.PLAN14_INSTRUCTION_ROOT
+  ? path.resolve(process.argv[4] || process.env.PLAN14_INSTRUCTION_ROOT)
+  : null;
 const decoder = new StringDecoder('utf8');
 let buffer = '';
 let pasted = 0;
@@ -34,14 +41,15 @@ function record() {
 }
 
 function instructionPath(text) {
-  return /Open and read (\/tmp\/easy-mcp-agent-instructions\/instruction-[^\s]+\.txt)/.exec(text)?.[1] || null;
+  if (!instructionRoot) return null;
+  const file = /Open and read (\/[^\s]+\/instruction-[^\s/]+\.txt)/.exec(text)?.[1];
+  return file && path.dirname(file) === instructionRoot && !path.relative(instructionRoot, file).startsWith('..') ? file : null;
 }
 
 function submit(text) {
-  entered += 1;
   const file = instructionPath(text);
   if (file) {
-    try { read += 1; received.push({ path: file, payload_digest: crypto.createHash('sha256').update(fs.readFileSync(file, 'utf8')).digest('hex') }); } catch {}
+    try { read += 1; received.push({ path: file, payload_digest: crypto.createHash('sha256').update(fs.readFileSync(file, 'utf8')).digest('hex') }); } catch { received.push({ path: file, payload_digest: 'unreadable' }); record(); prompt(); buffer = ''; return; }
   }
   buffer = '';
   record();
@@ -62,15 +70,20 @@ process.stdin.on('data', chunk => {
     else process.stdout.write(`\r\x1b[2K› ${buffer}\nGPT-5 medium · /tmp · ? for shortcuts\n`);
     return;
   }
+  // Enter bytes are counted in every mode, including refusal modes, so an
+  // unexpected Enter during draft/menu/busy/unknown/background surfaces in the
+  // receipt instead of being silently discarded by the refusal branch.
+  entered += (buffer.match(/[\r\n]/g) || []).length;
   if (mode === 'normal') {
-    entered += (buffer.match(/[\r\n]/g) || []).length;
     const submitted = buffer.replace(/[\r\n]+$/, '');
     if (wasEmpty) { pasted += 1; record(); setTimeout(() => submit(submitted), 250); }
     else submit(submitted);
   } else {
+    buffer = '';
     record();
   }
 });
 
 prompt();
+record();
 

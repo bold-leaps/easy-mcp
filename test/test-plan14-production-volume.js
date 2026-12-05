@@ -117,10 +117,11 @@ test('Plan14 measurement keeps eligible denominators and bounded failure classes
 test('Plan14 receiver preserves split UTF-8, paste boundaries, and independent Enter evidence', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-plan14-receiver-'));
   const receipt = path.join(root, 'receipt.json');
-  const instruction = '/tmp/easy-mcp-agent-instructions/instruction-plan14-fixture.txt';
-  fs.mkdirSync(path.dirname(instruction), { recursive: true });
+  const instructionRoot = path.join(root, 'instructions');
+  fs.mkdirSync(instructionRoot, { recursive: true, mode: 0o700 });
+  const instruction = path.join(instructionRoot, 'instruction-plan14-fixture.txt');
   fs.writeFileSync(instruction, 'deterministic receiver fixture\n', { mode: 0o600 });
-  const child = spawn(process.execPath, [fixture, receipt], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, ZELLIJ_PANE_ID: 'fixture-pane', ZELLIJ_SESSION_NAME: 'fixture-session' } });
+  const child = spawn(process.execPath, [fixture, receipt, 'normal', instructionRoot], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, ZELLIJ_PANE_ID: 'fixture-pane', ZELLIJ_SESSION_NAME: 'fixture-session' } });
   try {
     const prefix = Buffer.from(`\x1b[200~Open and read ${instruction} now delivery `);
     const utf8 = Buffer.from('✓', 'utf8');

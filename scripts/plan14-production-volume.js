@@ -8,7 +8,11 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
-const { createZellijController } = require('../lib/zellij');
+// lib/zellij is imported lazily inside main() AFTER private storage, legacy,
+// HOME and instruction roots are installed into this process environment.
+// Requiring it at module load would bind deliveryStore's FILE/LEGACY_FILE
+// constants to whatever the ambient environment pointed at - potentially live
+// journal storage - before the campaign could isolate itself.
 const {
   classifyFailure,
   enterAttemptState,
@@ -121,8 +125,8 @@ function evaluateReleaseGate({ profile, count, eligible, submitted, receiver, la
   if (!receiver.exact_receipts || receiver.received !== submitted) reasons.push('required_receipts_missing_or_invalid');
   if (receiver.independent_receipts !== true) reasons.push('independent_receipt_binding_failed');
   if (receiver.pasted !== submitted || receiver.entered !== submitted || receiver.read !== submitted || receiver.enter_count !== submitted || receiver.independent_enter_count !== true) reasons.push('independent_effect_totals_failed');
-  if (latencyMs.p95 == null || latencyMs.p95 > RELEASE_P95_MS) reasons.push('p95_latency_gate_failed');
-  if (latencyMs.p99 == null || latencyMs.p99 > RELEASE_P99_MS) reasons.push('p99_latency_gate_failed');
+  if (latencyMs.p95 == null || !Number.isFinite(latencyMs.p95) || latencyMs.p95 > RELEASE_P95_MS) reasons.push('p95_latency_gate_failed');
+  if (latencyMs.p99 == null || !Number.isFinite(latencyMs.p99) || latencyMs.p99 > RELEASE_P99_MS) reasons.push('p99_latency_gate_failed');
   for (const scenario of REQUIRED_NEGATIVE_SCENARIOS) {
     const record = negativeCases[scenario];
     if (record?.source !== 'real_disposable_zellij_fixture' || record.status !== 'passed' || record.unexpected_effect !== false) reasons.push(`required_negative_case_missing:${scenario}`);
@@ -148,6 +152,19 @@ async function main() {
   const socketDir = `/tmp/emcp-pv-${process.pid}-${Date.now().toString(36)}`;
   const storage = path.join(root, 'storage');
   const project = path.join(root, 'project');
+  const privateHome = path.join(root, 'home');
+  const instructionRoot = path.join(root, 'instructions');
+  // Install every process-global storage location BEFORE the lazy transport
+  // import so no live journal, legacy file, home or shared instruction root
+  // can ever be bound into the delivery-store singletons.
+  fs.mkdirSync(storage, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(privateHome, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(instructionRoot, { recursive: true, mode: 0o700 });
+  process.env.EASY_MCP_AGENT_STORAGE_DIR = storage;
+  process.env.EASY_MCP_LEGACY_DELIVERY_FILE = path.join(root, 'legacy-agent-deliveries.json');
+  process.env.HOME = privateHome;
+  process.env.EASY_MCP_HOME = privateHome;
+  const { createZellijController } = require('../lib/zellij');
   const workers = Number(process.env.PLAN14_VOLUME_WORKERS || 1);
   if (!Number.isInteger(workers) || workers < 1 || workers > 7) throw new Error('PLAN14_VOLUME_WORKERS must be 1..7');
   const receipts = Array.from({ length: workers }, (_, index) => path.join(root, `receipt-${index}.json`));
@@ -161,7 +178,7 @@ async function main() {
   try {
     check(run(['attach', '--create-background', session], { ...env, ZELLIJ: undefined, ZELLIJ_SESSION_NAME: undefined }));
     const worker = path.join(__dirname, '..', 'fixtures', 'plan14-codex-worker.js');
-    for (const receipt of receipts) check(run(['--session', session, 'run', '--floating', '--width', '100%', '--height', '100%', '--close-on-exit', '--cwd', project, '--', process.execPath, worker, receipt], zellijCliEnv));
+    for (const receipt of receipts) check(run(['--session', session, 'run', '--floating', '--width', '100%', '--height', '100%', '--close-on-exit', '--cwd', project, '--', process.execPath, worker, receipt, 'normal', instructionRoot], zellijCliEnv));
     const panes = () => JSON.parse(run(['--session', session, 'action', 'list-panes', '--all', '--command', '--state', '--tab', '--json'], zellijCliEnv).stdout)
       .filter(item => !item.is_plugin && !item.exited && String(item.pane_command || '').includes('plan14-codex-worker'));
     const paneList = await waitFor(() => panes().length >= workers ? panes().slice(0, workers) : null);
@@ -175,7 +192,7 @@ async function main() {
     // settling interval the first observation can race pane publication and
     // produce a genuine unavailable-target refusal.
     await new Promise(resolve => setTimeout(resolve, 750));
-    controller = createZellijController({ env, workspaceGeneration: () => 'plan14-production-generation' });
+    controller = createZellijController({ env, tempRoot: instructionRoot, promptAttemptRoot: path.join(privateHome, 'codex-model-prompt-attempts'), workspaceGeneration: () => 'plan14-production-generation' });
     const latencies = [];
     const perRequest = [];
     const attempts = [];
@@ -290,7 +307,7 @@ async function main() {
     }).filter(Boolean);
     const measurement = summarizeAttempts(attempts);
     const output = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, attempts, per_request: perRequest, safety_negatives: safetyNegatives, failures, duration_ms: Date.now() - startedAt, latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: sorted.at(-1) || null, samples: sorted.length }, receiver, process_metrics: { user_cpu_us: resource.userCPUTime, system_cpu_us: resource.systemCPUTime, max_rss_kb: resource.maxRSS, worker_processes: records.length, application_process_count: applicationProcesses.length, application_rss_kb: applicationProcesses.reduce((sum, item) => sum + item.rss_kb, 0), application_cpu_percent: applicationProcesses.reduce((sum, item) => sum + item.cpu_percent, 0), processes: applicationProcesses } };
-    if (resultFile) fs.writeFileSync(resultFile, JSON.stringify(output, null, 2) + '\n', { mode: 0o600 });
+    if (resultFile) atomicWrite(resultFile, output);
     const summary = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, receiver: { pasted: receiver.pasted, entered: receiver.entered, enter_count: receiver.enter_count, read: receiver.read, exact_receipts: receiver.exact_receipts, independent_enter_count: receiver.independent_enter_count }, safety_negatives: safetyNegatives, failures: failures.slice(0, 3), duration_ms: output.duration_ms, latency_ms: output.latency_ms, process_metrics: output.process_metrics, result_file: resultFile };
     process.stdout.write(JSON.stringify(resultFile ? summary : output) + '\n');
     if (submitted !== count || receiver.pasted !== count || receiver.entered !== count || receiver.enter_count !== count || receiver.read !== count || !receiver.independent_enter_count || !exactReceipts) process.exitCode = 1;
