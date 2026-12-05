@@ -72,7 +72,7 @@ or focus fallback.
 - [x] P14-FORCE-20.3: durable sequence/attempt fencing; no duplicate or concurrent replay; authorization before every fixed Enter.
 - [x] P14-FORCE-20.4: unconditional first Enter regardless of composer/readiness; observe after each; early stop or maximum three attempts, with bounded receipts.
 - [x] P14-FORCE-20.5: disposable Linux and Windows tests for unknown/wrapped composer, three attempts, early stop, observation/transport uncertainty, repeat call, revocation, replacement and journal failures; do not run unsafe Windows home-mutating fixtures until GH-19 is addressed.
-- [ ] P14-FORCE-20.6: independent review, required integration tests, main integration and task branch retirement.
+- [x] P14-FORCE-20.6: independent review, required integration tests, main integration and task branch retirement.
 - [ ] P14-FORCE-20.7: separately authorized deployment and harmless live acceptance; distinguish transport, observed submission and agent acknowledgment.
 
 Verification to date: the Windows force-submit/catalog/policy lane passes 22
@@ -88,6 +88,14 @@ passes 22/22 and its Zellij lane has the same 54-pass/one-skip result. These
 are bounded lanes; the unsafe full-suite invocation was not run. Clean-machine,
 live-delivery, crash/power-loss and deployment acceptance remain open until
 separately verified.
+
+Integration verification: the corrected commits were independently reviewed
+with an approved-for-integration verdict, fast-forwarded into local `main` at
+`d3283c4bfd2ec8cd59912f922e75de9cb9d7e555`, and rerun there in the same
+bounded lanes. The force-submit task worktree and branch are retired after
+this verification. P14-FORCE-20.7 remains open because no controlled
+deployment, live canary, clean-machine acceptance or power-loss test was
+authorized or claimed.
 
 ## 4. Version discovery and upgrade runbook
 
