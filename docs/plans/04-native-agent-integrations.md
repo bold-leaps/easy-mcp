@@ -8,6 +8,8 @@ For agents that provide extension/plugin APIs, use direct authenticated event re
 
 Define a versioned shared interface: identity/version probe, register, session binding, capabilities, current native execution and input readiness, heartbeat, lifecycle events, compaction and session switch, optional goal operations, and graceful shutdown. Separate observed facts from capabilities and command results. Native extension may support telemetry only; absence of a command capability does not mean status is unavailable.
 
+Implemented foundational `lib/native-command-protocol.js` (`PROTOCOL_VERSION = '1.0'`) with scoped typed command/receipt validation, capability negotiation (`negotiateCapabilities`, fail-closed on unverified/mismatched capabilities), durable intent/receipt/reconciliation (`createNativeCommandStore`), and `allowsTerminalFallback` (prohibiting terminal fallback on `pending`/`accepted`/`uncertain`/`verified`). AGY CLI is present at `/root/.local/bin/agy`; live extension capability remains unverified and disabled until explicitly probed and approved.
+
 Maintain a server registry of authenticated instance/session epochs. Native event contains instance ID, session ID, sequence/event ID, optional task/goal ID, event type, bounded payload and optional client UTC. Server adds receipt UTC and scope from credential. Dedupe on instance/session/event ID; reject old epoch, conflicting replay or unauthorized scope. On restart reconnect and replay bounded unacknowledged events, not commands. Use stable session transition events to link recovery, not pane title. Agent extension cannot grant itself access or claim supervisor verification.
 
 ## Pi/PiG implementation
