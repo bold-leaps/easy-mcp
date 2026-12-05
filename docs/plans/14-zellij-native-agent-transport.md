@@ -96,7 +96,7 @@ managed-restart acceptance remain open.
 
 Integration verification: the corrected commits were independently reviewed
 with an approved-for-integration verdict, fast-forwarded into local `main` at
-`d3283c4bfd2ec8cd59912f922e75de9cb9d7e555`, and rerun there in the same
+`44a06c287d47b0ec84dd899100b4e49f121d970e`, and rerun there in the same
 bounded lanes. The owner-authorized live canary then passed independently.
 The force-submit task worktree and branch are retired after this verification.
 Clean-machine, power-loss and managed-restart acceptance remain open.
