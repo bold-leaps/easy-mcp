@@ -9,6 +9,19 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { probe, commandArgs } = require('../lib/zellij-capabilities');
+
+// Await the real child exit after SIGTERM (escalating to SIGKILL) so the
+// disposable subscribe processes are reaped before the private root is
+// removed. Fire-and-forget kills previously left short-lived orphans whose
+// timing varied between runs.
+async function reap(child) {
+  if (!child || child.exitCode != null || child.signalCode != null) return;
+  child.kill('SIGTERM');
+  await new Promise(resolve => {
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} const t2 = setTimeout(resolve, 1000); child.once('exit', () => { clearTimeout(t2); resolve(); }); }, 2000);
+    child.once('exit', () => { clearTimeout(timer); resolve(); });
+  });
+}
 const { createZellijController, paneCommand } = require('../lib/zellij');
 const {
   ZellijObservationManager,
@@ -88,7 +101,7 @@ test('real upstream Zellij delivers inert Unicode paste and Enter to the selecte
     assert.deepEqual(record, { paste_count: 1, enter_count: 1, payload });
     assert.ok(updates.length >= 1, 'subscribe produced no JSON render update');
 
-    stream.kill('SIGTERM');
+    await reap(stream);
     stream = null;
     // A fresh observer is a new transport epoch and must still see the same
     // disposable target, rather than relying on stale output from the first.
@@ -101,9 +114,9 @@ test('real upstream Zellij delivers inert Unicode paste and Enter to the selecte
       });
     });
     assert.equal(typeof reconnectLine, 'object');
-    reconnect.kill('SIGTERM');
+    await reap(reconnect);
   } finally {
-    if (stream) stream.kill('SIGTERM');
+    if (stream) await reap(stream);
     run(['kill-session', session], env);
     fs.rmSync(root, { recursive: true, force: true });
   }

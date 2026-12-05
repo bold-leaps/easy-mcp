@@ -7,6 +7,10 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
+// Collision-free port allocation: the previous fixed random ranges flaked
+// when concurrent lanes (or the full suite in another worktree) bound the
+// same port. These tests keep their own server lifecycle; only ports change.
+const { freePort } = require('./disposable-agent-harness');
 
 function request(port, route, method, body, admin) {
   return new Promise((resolve, reject) => {
@@ -60,7 +64,7 @@ test('disposable server preserves ephemeral grants and does not adopt external r
   fs.writeFileSync(modeFile, 'complete');
   fakeZellij(bin, modeFile);
   const admin = 'fixture-effective-auth-admin';
-  const port = 21500 + Math.floor(Math.random() * 400);
+  const port = await freePort();
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env: envFor(home, port, admin, bin, project, modeFile), stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await waitForStart(child, port);
@@ -107,7 +111,7 @@ test('remembered authorization fails closed on an incomplete inventory while pre
   fs.writeFileSync(modeFile, 'complete');
   fakeZellij(bin, modeFile);
   const admin = 'fixture-effective-auth-restore-admin';
-  const portA = 21900 + Math.floor(Math.random() * 200);
+  const portA = await freePort();
   const childA = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env: envFor(home, portA, admin, bin, project, modeFile), stdio: ['ignore', 'pipe', 'pipe'] });
   let childB;
   try {
@@ -116,7 +120,7 @@ test('remembered authorization fails closed on an incomplete inventory while pre
     assert.deepEqual((await request(portA, '/api/settings', 'POST', { enabledAgents: [agent], rememberEnabledAgents: true }, admin)).enabledAgents, [agent]);
     await stop(childA);
     fs.writeFileSync(modeFile, 'incomplete');
-    const portB = portA + 1;
+    const portB = await freePort();
     childB = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env: envFor(home, portB, admin, bin, project, modeFile), stdio: ['ignore', 'pipe', 'pipe'] });
     await waitForStart(childB, portB);
     const settings = await request(portB, '/api/settings', 'GET', null, admin);
@@ -137,7 +141,7 @@ test('disposable server startup with unavailable Zellij does not retain remember
   const configDir = path.join(home, '.easy-mcp'); fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ rememberedAgentWorkspaces: { [workspace]: { version: 2, policy: 'on', revoked: false, revision: 1, grants: [{ agent_id: 'tab:0/pane:0' }] } }, rememberEnabledAgents: true }));
   const admin = 'fixture-effective-auth-unavailable-admin';
-  const port = 22300 + Math.floor(Math.random() * 200);
+  const port = await freePort();
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env: { ...process.env, HOME: home, EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: project, EASY_MCP_TOKEN: 'fixture-token', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage'), ZELLIJ: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await waitForStart(child, port);
