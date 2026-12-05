@@ -768,6 +768,8 @@ async function handleHttpRequest(req, res) {
     }
 
     if (req.method === 'GET' && url.pathname === '/api/dashboard') {
+      // The local owner feed can include command text. Do not cache it.
+      res.setHeader('Cache-Control', 'no-store');
       return sendJson(res, 200, dashboardData({
         state,
         stats: getStats(),

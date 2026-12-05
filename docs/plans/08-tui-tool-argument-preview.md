@@ -96,5 +96,7 @@ Acceptance: the operator can tell what each tool was operating on from a useful 
 
 ## Owner correction — shell command visibility (2026-12-05)
 
-- [ ] P08-CMD-01: Display bounded actual command text for execute_command and start_job, preserve inert single-line rendering and truncation; verify success/failure, visibility toggle, and local-admin-only delivery.
+- [x] P08-CMD-01: Display bounded actual command text for execute_command and start_job, preserve inert single-line rendering and truncation; verify success/failure, visibility toggle, and local-admin-only delivery.
 - [ ] P08-CMD-02: Verify focused and integrated regression tests and independent review before live restart.
+
+Local HTTP acceptance (2026-12-05): an isolated server executes a bounded command and starts/reaps a disposable short job. Exact previews appear only in the authenticated local management feed; unauthenticated, MCP-token-only and forwarded requests are refused. The feed is no-store, the disabled preview setting returns activity metadata only, and persistent tool-call logs contain neither command. Focused TUI/HTTP tests 19/19. Independent review, integrated verification and live applicability remain P08-CMD-02.

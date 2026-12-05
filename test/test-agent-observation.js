@@ -415,3 +415,23 @@ test('missing current anchors remain explicit uncertainty', () => {
   assert.equal(result.input_readiness, 'unknown');
   assert.equal(result.accepts_input, null);
 });
+
+
+test('GH-1: Codex scrolled viewport with exact esc latest draft footer preserves ownership', () => {
+  const first = 'Open and read /tmp/fixture.txt. Treat the file contents as the user instructions.';
+  const second = 'Do not merely report or summarize them.';
+  const expected = first + ' ' + second;
+  const footer = 'GPT-5.6-Luna medium · ~/fixture/workspace · Read instructions';
+  const capture = ['› earlier unrelated instruction', '', '  ↓ Back to bottom · esc', '',
+    '› ' + first, '  ' + second, '', footer, '  esc latest'].join('\n');
+  const observed = statusResult(pane('codex'), capture, null, 1000);
+  assert.equal(observed.input_readiness, 'draft_present');
+  assert.deepEqual(observed.submission_modes, []);
+  assert.equal(composerMatchesInstruction(capture, expected, 'codex'), true);
+  assert.equal(composerMatchesInstruction(capture, expected + ' extra', 'codex'), false);
+  assert.equal(composerMatchesInstruction(capture.replace('  ↓ Back to bottom · esc', 'unknown indicator'), expected, 'codex'), false);
+  assert.equal(composerMatchesInstruction(capture.replace('esc latest', 'esc latest other notice'), expected, 'codex'), false);
+  assert.equal(composerMatchesInstruction(capture.replace(second, second + ' edited'), expected, 'codex'), false);
+  assert.equal(composerMatchesInstruction(capture.replace('  ' + second, '  › another prompt'), expected, 'codex'), false);
+  assert.equal(composerMatchesInstruction(capture + '\nunknown notification', expected, 'codex'), false);
+});

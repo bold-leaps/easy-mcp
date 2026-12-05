@@ -24,7 +24,7 @@ function fixture(t, { family='codex', stream='silent', after='exact' } = {}) {
   const footer='GPT-5 medium · /fixture · ? for shortcuts';
   const empty=family==='antigravity'?['─'.repeat(240),'>','─'.repeat(240),'? for shortcuts    accept-edits · Gemini 4 Hydrogen · low'].join('\n'):'› Ask Codex to do anything\n'+footer;
   const draft=instruction=>family==='antigravity'?['─'.repeat(240),'> '+instruction,'─'.repeat(240),'accept-edits · Gemini 4 Hydrogen · low'].join('\n'):'› '+instruction+'\n'+footer;
-  let screen=empty,observer,pasted=false,authorized=true,postPasteInventories=0,prePasteInventories=0;
+  let screen=empty,observer,pasted=false,authorized=true,postPasteInventories=0,finalPrePastePaused=false;
   let entered, release;
   const inventoryEntered = new Promise(resolve => { entered=resolve; });
   const inventoryReleased = new Promise(resolve => { release=resolve; });
@@ -35,9 +35,10 @@ function fixture(t, { family='codex', stream='silent', after='exact' } = {}) {
     workspaceGeneration:()=> 'generation',
     execSync:(_file,args)=>args[0]==='--version'?'zellij 0.44.1':panes(),
     ...(['revoke_during_inventory','edit_during_final_inventory','edit_during_final_pre_paste_inventory'].includes(after)?{inventoryExec:async()=>{
-      if(!pasted)prePasteInventories++;
-      if ((after==='edit_during_final_pre_paste_inventory' && !pasted && prePasteInventories===6) ||
-          (after!=='edit_during_final_pre_paste_inventory' && pasted && (++postPasteInventories === (after==='edit_during_final_inventory'?2:1)))){entered();await inventoryReleased;}
+      // Pause at the semantic boundary after the pre-paste observation
+      // baseline, not a hard-coded count of incidental inventory reads.
+      if ((after==='edit_during_final_pre_paste_inventory' && !pasted && starts>0 && !finalPrePastePaused) ||
+          (after!=='edit_during_final_pre_paste_inventory' && pasted && (++postPasteInventories === (after==='edit_during_final_inventory'?2:1)))){finalPrePastePaused=true;entered();await inventoryReleased;}
       return {stdout:panes()};
     }}:{}),
     observationObserverFactory:()=>{
