@@ -53,6 +53,30 @@ test('production adapter persists poll cursor and reconstructs replacement state
   } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
 });
 
+test('production MCP poll and fresh tool reconstruction preserve cursor without dispatch', async () => {
+  const f = fixture();
+  try {
+    const { createTools, callTool } = require('../lib/tools');
+    const scope = { installation_id: f.state.supervisorInstallationId, workspace_id: f.projectRoot, supervisor_scope: f.state.supervisorScope };
+    initialize(scope, []);
+    const tools = createTools(f.state, () => {}, { available: false });
+    const first = JSON.parse(await callTool(tools, 'supervisor_poll', { cursor: 'event-1', event: { type: 'agent.changed' } }, f.state, 'supervisor'));
+    assert.equal(first.state, 'polled');
+    assert.equal(first.duplicate, false);
+    assert.equal(first.cursor, 'event-1');
+    const replacement = createTools(f.state, () => {}, { available: false });
+    const duplicate = JSON.parse(await callTool(replacement, 'supervisor_poll', { cursor: 'event-1' }, f.state, 'supervisor'));
+    assert.equal(duplicate.duplicate, true);
+    assert.equal(duplicate.cursor, 'event-1');
+    const rebuilt = JSON.parse(await callTool(replacement, 'supervisor_reconstruct', {}, f.state, 'supervisor'));
+    assert.equal(rebuilt.cycle.cursor, 'event-1');
+    assert.equal(rebuilt.cycle.retry_budget, 2);
+    assert.equal(rebuilt.plan.scope.supervisor_scope, f.state.supervisorScope);
+    assert.equal(f.state.supervisorPilotEnabled, false);
+    assert.deepEqual(f.state.enabledAgents, []);
+  } finally { fs.rmSync(f.projectRoot, { recursive: true, force: true }); }
+});
+
 test('inventory is complete only with all panes observed and assigns each ready target once', async () => {
   const f = fixture();
   const agents = ['tab:1/pane:1', 'tab:1/pane:2'];

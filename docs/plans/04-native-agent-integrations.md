@@ -93,3 +93,5 @@ Implementation: shared native event validator/store in server, Pi plugin with op
 Acceptance: registered Pi/PiG instance reports real lifecycle events; supervisor shows native source and avoids unnecessary heuristic polling for covered fields; unsupported or stale fields remain explicitly unknown or safe fallback; completion is reported once after actual final outcome.
 
 References: Pi stable extension guide https://upd.dev/badlogic/pi-mono/src/branch/stable/packages/coding-agent/docs/extensions.md ; Pi run-end caveat https://upd.dev/badlogic/pi-mono/src/commit/13784598d27491e70ddcb549859f722417001786/packages/coding-agent/docs/extensions.md ; PiG catalog https://www.pi-in-go.dev/packages/ .
+
+- [x] PiG outbox regression recovery (2026-12-05): recovered useful loopback HTTP request/receipt coverage from `b7242e1`, adapted to the current exact receipt contract. A definite 401 preserves the rejected head and does not automatically pair or send subsequent events; the older automatic re-pair behavior is superseded by `4a1a307`. Explicit Python suite passed 19/19 on base `1e9cf8e`. No live pairing or installation.

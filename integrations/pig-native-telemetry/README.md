@@ -26,3 +26,5 @@ deleting an active lock. There is currently no authenticated reconciliation API
 implemented by this adapter or assumed from the server.
 
 Disposable verification used the installed commands `pig extension init <temporary-dir>/ext --lang python --isolated --json` and `pig install <temporary-dir>/ext --validate-only --json`. Both succeeded without a model request, credentials, installation, or persistent configuration change. This package does not call `pig install`, modify `~/.pig`, pair, or send until a human configures the endpoint.
+
+Run the Python outbox suite explicitly: `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v integrations/pig-native-telemetry/test_outbox.py`. Node test discovery does not include these Python controls.
