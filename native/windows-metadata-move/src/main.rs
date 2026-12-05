@@ -107,7 +107,6 @@ unsafe extern "system" {
         written: *mut Dword,
         overlapped: Pvoid,
     ) -> Bool;
-    fn DeleteFileW(path: *const u16) -> Bool;
 }
 
 #[link(name = "advapi32")]
@@ -563,9 +562,6 @@ fn write_private_file(path: &Path, contents: &[u8]) -> bool {
     }
     if handle != INVALID_HANDLE_VALUE {
         unsafe { CloseHandle(handle) };
-    }
-    if !valid {
-        unsafe { DeleteFileW(path_wide.as_ptr()) };
     }
     drop(attributes);
     drop(_acl);

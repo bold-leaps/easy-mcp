@@ -108,3 +108,8 @@ pending corrections 6/6, agent coordination 8/8, delivery retention 13/13,
 and Zellij 54/55 with one Windows `/proc` fixture skip. The opt-in live
 pending-Enter matrix remains skipped. Clean-machine, live delivery, race,
 crash/power-loss and restart acceptance remain open.
+
+The final independent review also found that pathname-based cleanup after a
+failed private write could delete a replacement pathname. That cleanup was
+removed; failed files remain private and are left for the existing bounded
+instruction cleanup, avoiding an unsafe second pathname operation.
