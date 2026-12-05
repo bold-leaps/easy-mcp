@@ -89,8 +89,9 @@ test('verified proof is bounded, policy-bound, and satisfies the current capabil
   assert.equal(f.proof.get(f.policy), null);
   f.advance(-1001);
   assert.equal(f.proof.get({ ...f.policy, revision: 'changed' }), null);
-  // Evidence is policy-bound and time-bound, but a reverted revision does not
-  // silently re-validate an already-current proof.
+  // Expiry and policy drift cannot silently revalidate cached evidence.
+  assert.equal(f.proof.get(f.policy), null);
+  await f.proof.refresh();
   assert.equal(f.proof.get(f.policy).repository_id, 'R_FixtureRepo');
   f.proof.invalidate();
   assert.equal(f.proof.get(f.policy), null);
@@ -132,4 +133,36 @@ test('unknown permissions, identity drift, and native-type drift fail closed', a
 
   const unverified = fixture({ probe: { identity_verified: false } });
   await assert.rejects(() => unverified.proof.refresh(), { code: 'PROOF_UNVERIFIED' });
+});
+
+test('failed refresh, clock rollback and invalidation during refresh discard old proof', async () => {
+  const policy = readReportingPolicy(config);
+  let now = 100000;
+  let rejectProbe = false;
+  let release;
+  let pause = false;
+  const proof = createGithubIssueProof({ getPolicy: () => policy, now: () => now,
+    trackerFactory: () => ({
+      async probe() {
+        if (rejectProbe) throw new Error('fixture unavailable');
+        if (pause) await new Promise(resolve => { release = resolve; });
+        return { identity: policy.identity, identity_verified: true, issues_enabled: true,
+          native_types: Object.values(policy.nativeTypeMapping) };
+      },
+      async labelDiscovery() { return { labels: [], mutation_capabilities: capability() }; }
+    }) });
+  await proof.refresh();
+  rejectProbe = true;
+  await assert.rejects(() => proof.refresh());
+  assert.equal(proof.get(), null);
+  rejectProbe = false;
+  await proof.refresh();
+  now -= 1;
+  assert.equal(proof.get(), null);
+  pause = true;
+  const pending = proof.refresh();
+  proof.invalidate();
+  release();
+  await assert.rejects(pending, { code: 'PROOF_SUPERSEDED' });
+  assert.equal(proof.get(), null);
 });
