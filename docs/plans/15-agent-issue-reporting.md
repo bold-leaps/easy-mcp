@@ -205,7 +205,29 @@ P15-B — gh adapter and tracker capability (depends A): explicit tracker node i
     complete pagination including the existing `emcp:*` labels under opaque
     `LA_kwDO...` node IDs. No mutation, no configuration change and no
     activation were performed; evidence counts are recorded in the commit.
-  - [ ] B6b: role, configuration, disabled-tracker, and safe label setup gates (blocked on live approved-tracker label discovery/identity verification proof). B6e supplies the adapter call and B6f the gate ordering; the field-spelling half of this blocker is resolved by B6g.
+  - [x] B6h: capability discovery is driven by GitHub's own schema instead of a
+    hard-coded field list. The adapter performs one bounded read-only GraphQL
+    introspection per instance (`query{__type(name:"Repository"){fields{name}}}`,
+    re-verified against the live API on 2026-12-05) and builds its repository and
+    label selections only from the capability fields that response declares;
+    today that is `viewerCanCreateIssues` alone. `probe()` now reports the same
+    tri-state capability evidence as label discovery (`true`/`false` from a
+    schema-declared field, `null` with provenance `undeclared_field` when the
+    schema is silent and `schema_response_invalid` when a declared field is
+    missing or malformed in the response) plus `capability_fields` and
+    `permission_ceiling`, so no layer has to guess. An unexpected schema (no
+    `Repository` fields, or no `viewerPermission`/`viewerCanCreateIssues`) fails
+    closed as `CAPABILITY_SCHEMA_UNEXPECTED` rather than falling back to an
+    invented name, and a schema that declares a capability and answers `false`
+    becomes the distinct `PROOF_CAPABILITY_DENIED` instead of a generic
+    incomplete-proof error. Controls pin that an undeclared field is never
+    selected in any emitted query, that a wider hypothetical schema is read
+    verbatim only because introspection declared it, and that introspection
+    itself carries no mutation operation. Local evidence: 11/11 tracker
+    controls, 6/6 proof controls, and 132/132 on the 17-file Plan 15 reporting
+    lane, exit 0. No mutation and no configuration change were performed.
+  - [ ] B6b: role, configuration, disabled-tracker, and safe label setup gates (blocked on live approved-tracker label discovery/identity verification proof). B6e supplies the adapter call and B6f the gate ordering; the field-spelling half of this blocker is resolved by B6g and the discovery mechanism by B6h, so what remains can only be closed against a real disposable tracker identity, which does not exist in this environment.
+  - [ ] B6c: authorized disposable tracker proof and external acceptance. Exact current blocker after B6h: GitHub's read-only schema declares only `viewerCanCreateIssues`, the adapter will select no other capability field because GitHub's own introspection does not declare one, and no read-only `viewerPermission` ceiling may substitute for effect proof. `write_verified` is therefore unreachable by read-only discovery and reporting stays unavailable until the owner approves a bounded verified-effect acceptance procedure on a disposable tracker (P15-E). No live tracker mutation, no disposable-repository creation, and no configuration activation were performed here; no approved disposable repository identity exists in this environment.
   - [ ] B6c: authorized disposable tracker proof and external acceptance. Exact current blocker after B6g: the GitHub read-only schema declares only `viewerCanCreateIssues`, so `update_issue` and `label_issue` cannot be proven without performing an effect, and no read-only `viewerPermission` ceiling may substitute for that proof. `write_verified` is therefore unreachable and reporting stays unavailable until the owner approves a bounded verified-effect acceptance procedure on a disposable tracker (P15-E). No live tracker mutation, no disposable-repository creation, and no configuration activation were performed here; no approved disposable repository identity exists in this environment.
 
 P15-B1–B4 are verified only against the hermetic fake `gh` fixture; no real
@@ -258,6 +280,35 @@ P15-D — catalog and operator integration (parallel A, integrates B/C): authent
   - [x] P15-D2-wire-local-review: independently reviewed candidate `1342b501934cc6529931aa6c21599efbaadb24c5`; corrected durable `report_kind` propagation and verified-submission `receipt_timestamp` projection. Focused store/result/runtime/wire regression passed 19/19, including authenticated owner, foreign-owner, disabled-policy, HTTP, SSE and `/call` cases. No tracker or restart was used.
   - [x] P15-D2-wire: integrated the reviewed service, fresh server authentication refresh, role-filtered catalog, structured outputs and effective capabilities on both transports at main `af4ec24`, with metadata correction `5093d61`. Exact selected current-main regression passed 106/106 non-skipped tests, 1 opt-in skip, exit 0; the affected reporting/result/runtime/wire/server set passed 26/26. Disabled, unverified and foreign-owner paths remain unavailable; no tracker or production write was used.
   - [x] P15-D2-async-authority: registered-agent reporting authority is now captured and re-checked through the asynchronous fresh-reauthentication path. `captureReportingAuthorityAsync` reauthenticates the originating credential (with live registered-agent pane/registration continuity) for the initial snapshot and through `reauthorize()`; a synchronous checkpoint only compares against the newest asynchronously verified epoch, so a cached principal is never reused as fresh authority. The durable service awaits that checkpoint immediately before every remote effect (`before_effect`), so lost continuity becomes a durable refusal before any effect and durable uncertainty after one, with no replay and the reservation retained. The synchronous capture now refuses a pending (promise) principal instead of treating it as authenticated, and the write/status runtime paths prefer the transport's asynchronous reauthentication whenever it exists. Local evidence on this branch: policy 7/7, runtime 9/9, service 15/15 including the new awaited-checkpoint control, and 127/127 on the 16-file Plan 15 reporting lane, exit 0. No tracker, no remote effect and no activation were used.
+  - [x] P15-D2-production-wiring: the proof and the durable writer are now wired
+    into the real server, default-off. `server.js` owns one short-lived
+    `createGithubIssueProof({ getPolicy: loadIssueReportingPolicy })` instance,
+    refreshes it only when the human-owned policy both enables reporting and sets
+    `reportingTracker.probe_enabled`, refreshes on an unref'd 15 s timer inside
+    the 30 s proof TTL, invalidates on shutdown and whenever discovery becomes
+    disabled, and supplies `getProof` plus `createService` (durable store and the
+    policy's fixed `gh_path`) to the reporting runtime. `lib/issue-report-policy.js`
+    validates the two new optional configuration fields and fails closed with
+    `tracker_gh_path_invalid` for any executable that is not exactly `gh` or a
+    fixed absolute path without `..`, so no wire request can select a tracker,
+    executable, destination, budget or authorization. Local evidence on this
+    branch (`test/test-reporting-production-wiring.js`: a real disposable server
+    driven only through its public surfaces, with a fixture `gh` inside the
+    disposable root that records every invocation, and zero real tracker access):
+    with discovery off the server starts no tracker process at all and
+    `submit_issue_report` is absent from the streamable HTTP catalog, the legacy
+    SSE catalog and `/call` for supervisor and registered agent; with discovery on
+    against the live schema shape the adapter issues read-only introspection plus
+    probe/label queries only, the journal records zero mutation attempts, and the
+    write surface stays unavailable with `reporting_service_unavailable`; against a
+    hypothetical schema whose own introspection declares all three capability
+    fields the proof succeeds and the identical writer is discoverable and
+    invocable over HTTP, SSE and `/call` for supervisor and registered agent,
+    while an unresolved canonical label still refuses before any effect with a
+    sanitized message that leaks no label node ID, internal code, native type ID
+    or repository identity. 132/132 on the 17-file Plan 15 reporting lane, exit 0.
+    Activation still requires the unpassed external gate: nothing here enables a
+    live tracker and no real configuration was changed.
 
 ### P15-C bounded admission budget
 
