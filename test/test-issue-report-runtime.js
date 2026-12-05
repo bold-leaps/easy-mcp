@@ -117,3 +117,57 @@ test('verified submission projection retains its durable receipt timestamp', asy
   assert.equal(result.state, 'created');
   assert.equal(result.receipt_timestamp, '2026-12-04T20:00:00.000Z');
 });
+
+const asyncPrincipal = { role: 'agent', principal_id: 'fixture-agent',
+  agent_id: 'tab:1/pane:2', agent_instance_id: 'instance', session_id: 'session',
+  session_generation: 1, project_root: '/fixture', terminal_authority: true };
+
+test('registered-agent write authority uses the fresh asynchronous reauthentication path', async () => {
+  const f = fixture();
+  let asyncCalls = 0;
+  // The synchronous path never re-establishes an agent principal: registered
+  // pane and registration continuity need the asynchronous observation.
+  await assert.rejects(f.runtime.submit(request, { role: 'agent', reauthenticate: () => null }),
+    { code: 'REPORTING_UNAUTHORIZED' });
+  assert.equal(f.writes.length, 0);
+  const context = { role: 'agent', reauthenticate: () => null,
+    reauthenticateAsync: async () => { asyncCalls += 1; return { ...asyncPrincipal }; } };
+  assert.equal((await f.runtime.submit(request, context)).state, 'uncertain');
+  assert.equal(f.writes.length, 1);
+  // Authority is captured from a fresh reauthentication and re-checked after
+  // the report; a cached principal snapshot is never reused as authority.
+  assert.ok(asyncCalls >= 2, `fresh reauth calls: ${asyncCalls}`);
+  assert.equal(typeof f.writes[0].spec.before_effect, 'function');
+});
+
+test('a lost agent continuity checkpoint aborts before any remote effect', async () => {
+  let live = true;
+  let boundaries = 0;
+  let effects = 0;
+  const f = fixture({ createService: spec => ({ async report() {
+    boundaries += 1;
+    await spec.before_effect();
+    boundaries += 1;
+    live = false;
+    await spec.before_effect();
+    effects += 1;
+    return { state: 'verified' };
+  } }) });
+  const context = { role: 'agent',
+    reauthenticateAsync: async () => (live ? { ...asyncPrincipal } : null) };
+  await assert.rejects(f.runtime.submit(request, context),
+    { code: 'AUTHORIZATION_REVOKED' });
+  assert.equal(boundaries, 2);
+  assert.equal(effects, 0);
+});
+
+test('status authority is reestablished asynchronously and rechecked after the read', async () => {
+  const f = fixture();
+  let asyncCalls = 0;
+  const context = { role: 'agent', reauthenticate: () => null,
+    reauthenticateAsync: async () => { asyncCalls += 1; return { ...asyncPrincipal }; } };
+  const result = await f.runtime.status({ operation_id: 'report-' + 'c'.repeat(24) }, context);
+  assert.equal(result.state, 'uncertain');
+  assert.equal(f.reads.length, 1);
+  assert.ok(asyncCalls >= 2, `fresh reauth calls: ${asyncCalls}`);
+});

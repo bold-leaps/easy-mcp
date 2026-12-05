@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {readReportingPolicy,reportingCapability,captureReportingAuthority}=require('../lib/issue-report-policy');
+const {readReportingPolicy,reportingCapability,captureReportingAuthority,captureReportingAuthorityAsync}=require('../lib/issue-report-policy');
 const fixture={
   reportingEnabled:true,
   reportingTracker:{host:'github.example.test',owner:'fixture-owner',repository:'fixture-repo',repository_id:'R_FixtureRepo',
@@ -88,4 +88,31 @@ test('actual local config loader defaults off and sees human-owned policy change
     assert.equal(child.status,0,child.stderr);
     assert.ok(fs.existsSync(cfgFile));
   }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
+test('async authority needs fresh agent continuity and refuses after a revoked refresh',async()=>{
+  const policy=readReportingPolicy(fixture);
+  let live={...agent};
+  let revision=policy;
+  const options={getPolicy:()=>revision,getState:()=>state,getProof:()=>proof,
+    getPrincipal:async()=>live,mode:'write',kind:'bug'};
+  const authority=await captureReportingAuthorityAsync(options);
+  assert.match(authority.scope.principal_id,/^[a-f0-9]{64}$/);
+  assert.deepEqual(authority.nativeType,{name:'Bug',id:'IT_FixtureBug'});
+  const epoch=authority.authorization().epoch;
+  await authority.reauthorize();
+  assert.equal(authority.authorization().epoch,epoch);
+  // Lost continuity is observed only by an asynchronous refresh, and a failed
+  // refresh invalidates the authority for every later synchronous checkpoint.
+  live=null;
+  await assert.rejects(()=>authority.reauthorize(),{code:'AUTHORIZATION_REVOKED'});
+  assert.throws(()=>authority.authorization(),{code:'AUTHORIZATION_REVOKED'});
+  // A changed policy revision is a different authority epoch.
+  live={...agent};
+  const stable=await captureReportingAuthorityAsync(options);
+  revision=readReportingPolicy({...fixture,reportingBudget:9});
+  await assert.rejects(()=>stable.reauthorize(),{code:'AUTHORIZATION_REVOKED'});
+  // The synchronous capture cannot accept a promise-returning principal; it
+  // refuses instead of treating a pending observation as an authenticated one.
+  assert.throws(()=>captureReportingAuthority({...options,getPrincipal:()=>Promise.resolve(agent)}),
+    {code:'REPORTING_UNAVAILABLE'});
 });

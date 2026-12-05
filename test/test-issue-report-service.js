@@ -387,3 +387,59 @@ test('policy disabled between reopen and comment preserves durable uncertainty',
     validated_request: { ...request, problem_key: 'policy-disabled-between-effects' } });
   assert.equal(result.state, 'uncertain');
 });
+
+test('awaited authority checkpoint runs before every effect and stops a revoked writer', async () => {
+  const events = [];
+  const checkpointScope = { principal_id: 'agent:checkpoint',
+    project_root_digest: 'a'.repeat(64), tracker_host: 'github.com',
+    repository_id: identity.repository_id };
+  const tracker = {
+    async prepareReport() {
+      return { canonical, candidates: [],
+        search_complete: { all_states: true, pagination_complete: true,
+          repository_verified: true, legacy_search_complete: true },
+        decision: { action: 'reopen', reason: 'CLOSED_REGRESSION',
+          candidate: { number: 43 } } };
+    },
+    async reopenIssue() {
+      events.push('reopen');
+      return { state: 'verified', operation_id: 'report-' + 'd'.repeat(24),
+        issue_number: 43,
+        url: 'https://github.example.test/fixture-owner/fixture-repo/issues/43' };
+    },
+    async commentIssue() {
+      events.push('comment');
+      return { state: 'verified', operation_id: 'report-' + 'e'.repeat(24),
+        issue_number: 43 };
+    }
+  };
+  const store = createIssueReportStore();
+  const service = createIssueReportService({ tracker, store,
+    reporting_policy: reportingPolicy,
+    native_type: 'Bug', native_type_id: 'IT_bug',
+    // A registered agent's continuity can only be observed asynchronously, so
+    // the service awaits it immediately before each remote effect.
+    before_effect: async () => {
+      await Promise.resolve();
+      events.push('checkpoint');
+      if (events.filter(event => event === 'checkpoint').length > 1) {
+        const error = new Error('agent continuity lost');
+        error.code = 'AUTHORIZATION_REVOKED';
+        throw error;
+      }
+    } });
+  const result = await service.report({ ...input(), scope: checkpointScope,
+    authorization: { principal_id: 'agent:checkpoint', epoch: 'epoch-checkpoint' },
+    correlation_key: 'service-async-checkpoint',
+    validated_request: { ...request, problem_key: 'async-checkpoint-revoked' } });
+  assert.deepEqual(events, ['checkpoint', 'reopen', 'checkpoint']);
+  assert.equal(result.state, 'uncertain');
+  assert.equal(result.reason, 'AUTHORIZATION_REVOKED');
+  assert.deepEqual(result.receipts.map(receipt => receipt.kind), ['reopen']);
+  // The uncertain report keeps its reservation for reconciliation instead of
+  // releasing it for a possible replay.
+  assert.equal(store.read().filter(item => item.kind === 'reservation' &&
+    item.state === 'active' &&
+    item.scope.project_root_digest === 'a'.repeat(64)).length, 1);
+  assert.equal(events.includes('comment'), false);
+});
