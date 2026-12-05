@@ -127,9 +127,14 @@ test('a local TTL can never outlive the capability staleness bound', async () =>
 
 test('unknown permissions, identity drift, and native-type drift fail closed', async () => {
 
+  // A schema that declares the field and answers false is an explicit denial,
+  // reported distinctly from a schema that is silent about the capability.
   const partial = fixture({ discovery: { mutation_capabilities:
     capability({ label_issue: false }) } });
-  await assert.rejects(() => partial.proof.refresh(), { code: 'PROOF_UNVERIFIED' });
+  const denied = await partial.proof.refresh().catch(value => value);
+  assert.equal(denied.code, 'PROOF_CAPABILITY_DENIED');
+  assert.match(denied.message, /label_issue/);
+  assert.equal(partial.proof.get(partial.policy), null);
 
   const drift = fixture({ probe: { native_types: [{ id: 'IT_Other', name: 'Other' }] } });
   await assert.rejects(() => drift.proof.refresh(), {
@@ -195,4 +200,27 @@ test('failed refresh, clock rollback and invalidation during refresh discard old
   release();
   await assert.rejects(pending, { code: 'PROOF_SUPERSEDED' });
   assert.equal(proof.get(), null);
+});
+
+test('the proof uses only the fixed executable named by the human-owned policy', async () => {
+  const seen = [];
+  const proof = createGithubIssueProof({
+    getPolicy: () => readReportingPolicy({ ...config,
+      reportingTracker: { ...config.reportingTracker, gh_path: '/fixture/bin/gh' } }),
+    trackerFactory: (identity, policy) => {
+      seen.push({ identity: identity.repository_id, ghPath: policy.ghPath });
+      return {
+        probe: async () => { throw new Error('fixture stops here'); },
+        labelDiscovery: async () => { throw new Error('fixture stops here'); }
+      };
+    } });
+  await assert.rejects(() => proof.refresh());
+  assert.deepEqual(seen, [{ identity: 'R_FixtureRepo', ghPath: '/fixture/bin/gh' }]);
+  // Configuration cannot name an arbitrary or relative executable: the policy
+  // falls back to the fixed default and reports the exact reason.
+  const rejected = readReportingPolicy({ ...config,
+    reportingTracker: { ...config.reportingTracker, gh_path: './fixture-gh' } });
+  assert.equal(rejected.enabled, false);
+  assert.equal(rejected.reason, 'tracker_gh_path_invalid');
+  assert.equal(rejected.ghPath, 'gh');
 });

@@ -15,10 +15,22 @@ const IDENTITY = { host: 'github.com', owner: 'bold-leaps', repository: 'easy-mc
 const SCOPE = { principal_id: 'agent:effects', project_root_digest: 'a'.repeat(64), tracker_host: 'github.com', repository_id: IDENTITY.repository_id };
 const AUTH = { principal_id: 'agent:effects', epoch: 'epoch-1' };
 
-function fixture(outputs) {
+// The adapter selects capability fields only after GitHub's own read-only
+// schema introspection declares them, so the fake answers that fixed
+// introspection with the shape verified on 2026-12-05 and never consumes a
+// queued response for it.
+function fixture(outputs, capabilityFields = ['viewerCanCreateIssues']) {
+  const introspection = { data: { __type: { fields: ['id', 'nameWithOwner',
+    'hasIssuesEnabled', 'viewerPermission', 'issueTypes', 'labels',
+    ...['viewerCanCreateIssues', 'viewerCanUpdateIssues', 'viewerCanLabelIssues']
+      .filter(field => capabilityFields.includes(field))].map(name => ({ name })) } } };
   const calls = [];
   const execFile = (file, args, options, callback) => {
     calls.push({ file, args, options });
+    if (args.some(arg => typeof arg === 'string' && arg.includes('__type('))) {
+      callback(null, JSON.stringify(introspection), '');
+      return;
+    }
     const next = outputs.shift();
     if (next instanceof Error) return callback(next, '', next.message);
     callback(null, typeof next === 'string' ? next : JSON.stringify(next), '');

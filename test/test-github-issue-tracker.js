@@ -5,7 +5,9 @@ const assert = require('node:assert/strict');
 const {
   GithubIssueTrackerError,
   LABELS_QUERY,
+  CAPABILITY_INTROSPECTION_QUERY,
   createGithubIssueTracker,
+  labelsQuery,
   validateIdentity
 } = require('../lib/github-issue-tracker');
 const { canonicalReport, markerForReport } = require('../lib/issue-reporting');
@@ -17,10 +19,31 @@ const IDENTITY = {
   repository_id: 'R_kgDOWBUbhg'
 };
 
-function fixture(outputs) {
+// The verified live schema (2026-12-05) declares only `viewerCanCreateIssues`
+// among the capability fields, so the fake answers the adapter's bounded,
+// read-only introspection from this list and the adapter builds its selections
+// from it. `capability_fields` lets a control model a hypothetical future
+// schema without ever inventing a field name in a query.
+function schemaFields(capabilityFields) {
+  return [{ name: 'id' }, { name: 'nameWithOwner' }, { name: 'hasIssuesEnabled' },
+    { name: 'viewerPermission' }, { name: 'issueTypes' }, { name: 'labels' },
+    ...['viewerCanCreateIssues', 'viewerCanUpdateIssues', 'viewerCanLabelIssues']
+      .filter(field => capabilityFields.includes(field)).map(name => ({ name }))];
+}
+
+function fixture(outputs, options = {}) {
+  const capabilityFields = options.capability_fields ?? ['viewerCanCreateIssues'];
+  const introspection = options.introspection === undefined
+    ? { data: { __type: { fields: schemaFields(capabilityFields) } } }
+    : options.introspection;
   const calls = [];
   const execFile = (file, args, options, callback) => {
     calls.push({ file, args, options });
+    if (args.some(arg => typeof arg === 'string' && arg.includes('__type('))) {
+      if (introspection instanceof Error) { callback(introspection, '', introspection.message); return; }
+      callback(null, JSON.stringify(introspection), '');
+      return;
+    }
     const next = outputs.shift();
     if (next instanceof Error) {
       callback(next, '', next.message);
@@ -29,6 +52,13 @@ function fixture(outputs) {
     callback(null, typeof next === 'string' ? next : JSON.stringify(next), '');
   };
   return { calls, execFile };
+}
+
+// The discovery call that actually carries the requested selection, skipping the
+// shared schema introspection the adapter performs first.
+function graphqlCall(fake, selection) {
+  return fake.calls.find(call => call.args.some(arg =>
+    typeof arg === 'string' && arg.includes(selection)));
 }
 
 function repositoryPayload(overrides = {}) {
@@ -76,10 +106,64 @@ test('probe uses fixed read-only gh commands and verifies repository identity an
   assert.equal(result.identity_verified, true);
   assert.deepEqual(result.native_types.map(type => type.name), ['Bug', 'Feature']);
   assert.equal(result.write_capability, 'read_only_adapter');
-  assert.deepEqual(fake.calls.map(call => call.args[0]), ['version', 'api']);
-  assert.ok(fake.calls[1].args.includes('graphql'));
-  assert.equal(fake.calls[1].options.shell, false);
-  assert.equal(fake.calls[1].args.some(arg => /create|edit|delete|comment|reopen/i.test(arg)), false);
+  assert.deepEqual(fake.calls.map(call => call.args[0]), ['version', 'api', 'api']);
+  const repository = graphqlCall(fake, 'repository(owner:');
+  assert.ok(repository.args.includes('graphql'));
+  assert.equal(repository.options.shell, false);
+  // Read-only means no mutation operation and no mutation field: a capability
+  // boolean is a read, and the fixed command carries no write verb.
+  assert.equal(/mutation\s*\(/.test(repository.args.join(' ')), false);
+  assert.equal(/(createIssue|updateIssue|addComment|addLabelsToLabelable)\s*\(/.test(repository.args.join(' ')), false);
+  // Capability truth: only the field the live schema declares is reported, the
+  // rest stay undeclared (null) instead of becoming an inferred permission.
+  assert.deepEqual(result.mutation_capabilities, { create_issue: null,
+    update_issue: null, label_issue: null });
+  assert.deepEqual(result.capability_provenance, { create_issue: 'schema_response_invalid',
+    update_issue: 'undeclared_field', label_issue: 'undeclared_field' });
+  assert.deepEqual(result.capability_fields, ['viewerCanCreateIssues']);
+});
+
+test('capability discovery selects only fields the schema declares and never invents one', async () => {
+  // Today's verified schema: the hypothetical fields are never selected, so a
+  // query cannot be rejected wholesale for an unknown field.
+  const live = fixture(['gh version 2.45.0\n', repositoryPayload({ viewerCanCreateIssues: true })]);
+  const liveResult = await createGithubIssueTracker({ identity: IDENTITY, exec_file: live.execFile }).probe();
+  const liveQuery = graphqlCall(live, 'repository(owner:').args.join(' ');
+  assert.equal(liveQuery.includes('viewerCanCreateIssues'), true);
+  assert.equal(liveQuery.includes('viewerCanUpdateIssues'), false);
+  assert.equal(liveQuery.includes('viewerCanLabelIssues'), false);
+  assert.equal(liveQuery.includes('viewerMutationCapabilities'), false);
+  assert.deepEqual(liveResult.mutation_capabilities, { create_issue: true,
+    update_issue: null, label_issue: null });
+
+  // A hypothetical schema that declares all three is read verbatim: the wider
+  // selection exists only because GitHub's own introspection asked for it.
+  const wider = fixture(['gh version 2.45.0\n', repositoryPayload({ viewerCanCreateIssues: true,
+    viewerCanUpdateIssues: true, viewerCanLabelIssues: false })],
+  { capability_fields: ['viewerCanCreateIssues', 'viewerCanUpdateIssues', 'viewerCanLabelIssues'] });
+  const widerResult = await createGithubIssueTracker({ identity: IDENTITY, exec_file: wider.execFile }).probe();
+  const widerQuery = graphqlCall(wider, 'repository(owner:').args.join(' ');
+  assert.ok(widerQuery.includes('viewerCanUpdateIssues') && widerQuery.includes('viewerCanLabelIssues'));
+  assert.deepEqual(widerResult.mutation_capabilities, { create_issue: true,
+    update_issue: true, label_issue: false });
+  assert.deepEqual(widerResult.capability_provenance, { create_issue: 'declared_field',
+    update_issue: 'declared_field', label_issue: 'declared_field' });
+  assert.equal(labelsQuery(['viewerCanCreateIssues', 'viewerCanUpdateIssues'])
+    .includes('viewerCanLabelIssues'), false);
+
+  // An unexpected or failing schema refuses without guessing a field name.
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY,
+    exec_file: fixture(['gh version 2.45.0\n'], { introspection: { data: { __type: null } } }).execFile })
+    .probe(), { code: 'CAPABILITY_SCHEMA_UNEXPECTED' });
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY,
+    exec_file: fixture(['gh version 2.45.0\n'],
+    { introspection: { data: { __type: { fields: [{ name: 'id' }] } } } }).execFile })
+    .probe(), { code: 'CAPABILITY_SCHEMA_UNEXPECTED' });
+  await assert.rejects(() => createGithubIssueTracker({ identity: IDENTITY,
+    exec_file: fixture([], { introspection: Object.assign(new Error('boom'), { status: 403 }) }).execFile })
+    .labelDiscovery(), { code: 'GH_FORBIDDEN' });
+  assert.ok(CAPABILITY_INTROSPECTION_QUERY.includes('__type(name:"Repository")'));
+  assert.equal(/mutation\s*\(/.test(CAPABILITY_INTROSPECTION_QUERY), false);
 });
 
 test('probe refuses a repository redirect, disabled issues, and missing native types', async () => {
@@ -248,13 +332,14 @@ test('label discovery selects only schema-verified fields and returns opaque lab
   assert.deepEqual(result.labels.map(label => label.name), ['emcp:report:v1',
     'emcp:area:terminal', 'emcp:op:send-agent-message',
     'emcp:key:22ad1d6c374c0ab830203a60a006f570']);
-  assert.deepEqual(fake.calls.map(call => call.args[0]), ['api']);
-  assert.equal(fake.calls[0].args.includes('graphql'), true);
-  assert.equal(fake.calls[0].args.includes(`query=${LABELS_QUERY}`), true);
-  assert.deepEqual(fake.calls[0].args.slice(-4),
+  assert.deepEqual(fake.calls.map(call => call.args[0]), ['api', 'api']);
+  const discovery = graphqlCall(fake, 'labels(first:100)');
+  assert.equal(discovery.args.includes('graphql'), true);
+  assert.equal(discovery.args.includes(`query=${LABELS_QUERY}`), true);
+  assert.deepEqual(discovery.args.slice(-4),
     ['-F', 'owner=bold-leaps', '-F', 'name=easy-mcp']);
-  assert.equal(fake.calls[0].options.shell, false);
-  assert.equal(fake.calls[0].args.every(arg => typeof arg === 'string'), true);
+  assert.equal(discovery.options.shell, false);
+  assert.equal(discovery.args.every(arg => typeof arg === 'string'), true);
   // No GraphQL mutation operation and no mutation field call may appear, and
   // the capability fields the live schema does not declare must not be
   // selected: such a query would be rejected wholesale.
