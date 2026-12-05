@@ -17,4 +17,3 @@ Strict ten-attempt smokes used installed unmodified Zellij 0.44.1:
 The 4/7 runs were not replayed unchanged. Their result and checkpoint files
 were retained under `/tmp/easy-mcp-ken-combined-smoke-{4,7}-20261204.*` and
 classify the missing receipt boundary explicitly.
-

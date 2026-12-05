@@ -97,7 +97,7 @@ function normalizeNegativeCases(value) {
   return Object.fromEntries(Object.entries(aliases).map(([name, candidates]) => {
     const matches = candidates.map(candidate => byName.get(candidate)).filter(Boolean);
     const first = matches[0];
-    const status = matches.length === candidates.length && matches.every(record => record.status === 'passed');
+    const status = matches.length === candidates.length && matches.every(record => record.status === 'passed' && record.source === 'real_disposable_zellij_fixture');
     const unexpectedEffect = matches.some(record => record.unexpected_effect !== false);
     return [name, first ? { ...first, status: status ? 'passed' : 'failed', unexpected_effect: unexpectedEffect } : null];
   }));
@@ -117,16 +117,16 @@ function validateReceipts(expected, received) {
 
 function evaluateReleaseGate({ profile, count, eligible, submitted, receiver, latencyMs, negativeCases = {}, executionCompleted }) {
   const reasons = [];
-  if (!executionCompleted) reasons.push('execution_incomplete');
+  if (executionCompleted !== true) reasons.push('execution_incomplete');
   if (profile !== 'strict') reasons.push('strict_profile_required');
-  if (count < RELEASE_MIN_COUNT) reasons.push(`count_below_${RELEASE_MIN_COUNT}`);
+  if (!Number.isSafeInteger(count) || count < RELEASE_MIN_COUNT) reasons.push(`count_below_${RELEASE_MIN_COUNT}`);
   if (eligible !== count) reasons.push('not_all_attempts_eligible');
   if (submitted !== count) reasons.push('not_all_attempts_submitted');
-  if (!receiver.exact_receipts || receiver.received !== submitted) reasons.push('required_receipts_missing_or_invalid');
-  if (receiver.independent_receipts !== true) reasons.push('independent_receipt_binding_failed');
-  if (receiver.pasted !== submitted || receiver.entered !== submitted || receiver.read !== submitted || receiver.enter_count !== submitted || receiver.independent_enter_count !== true) reasons.push('independent_effect_totals_failed');
-  if (latencyMs.p95 == null || !Number.isFinite(latencyMs.p95) || latencyMs.p95 > RELEASE_P95_MS) reasons.push('p95_latency_gate_failed');
-  if (latencyMs.p99 == null || !Number.isFinite(latencyMs.p99) || latencyMs.p99 > RELEASE_P99_MS) reasons.push('p99_latency_gate_failed');
+  if (receiver?.exact_receipts !== true || receiver.received !== submitted) reasons.push('required_receipts_missing_or_invalid');
+  if (receiver?.independent_receipts !== true) reasons.push('independent_receipt_binding_failed');
+  if (receiver?.pasted !== submitted || receiver.entered !== submitted || receiver.read !== submitted || receiver.enter_count !== submitted || receiver.independent_enter_count !== true) reasons.push('independent_effect_totals_failed');
+  if (latencyMs?.p95 == null || !Number.isFinite(latencyMs.p95) || latencyMs.p95 < 0 || latencyMs.p95 > RELEASE_P95_MS) reasons.push('p95_latency_gate_failed');
+  if (latencyMs?.p99 == null || !Number.isFinite(latencyMs.p99) || latencyMs.p99 < 0 || latencyMs.p99 > RELEASE_P99_MS) reasons.push('p99_latency_gate_failed');
   for (const scenario of REQUIRED_NEGATIVE_SCENARIOS) {
     const record = negativeCases[scenario];
     if (record?.source !== 'real_disposable_zellij_fixture' || record.status !== 'passed' || record.unexpected_effect !== false) reasons.push(`required_negative_case_missing:${scenario}`);

@@ -24,4 +24,3 @@ receipt assertions:
 The two paste counts are the deliberately authorized fixture paste effects; no
 case produced an unauthorized Enter or instruction read. No production safety
 override, live agent, restart, install, or push was used.
-

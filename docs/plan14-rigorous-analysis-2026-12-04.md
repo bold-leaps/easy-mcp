@@ -28,4 +28,3 @@ independent negative acceptance. Deliberate negative cases must be supplied as
 per-case records with `status: "passed"`, `unexpected_effect: false`, exact
 target/session provenance, and independent receipt totals. Missing cases keep
 the release gate failed.
-

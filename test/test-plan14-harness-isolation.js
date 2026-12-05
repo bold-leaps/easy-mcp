@@ -46,7 +46,9 @@ test('negative outcome refuses missing or malformed receiver receipts', () => {
   const { negativeReceiptOutcome } = require('../scripts/plan14-negative-cases');
   assert.deepEqual(negativeReceiptOutcome({ parseOk: false, error: 'refused', pasteAllowed: false }),
     { status: 'failed', reason: 'receiver_receipt_unverified', unexpected_effect: true });
-  assert.equal(negativeReceiptOutcome({ parseOk: true, receiptValue: {}, error: null, pasteAllowed: false }).status, 'failed');
+  for (const receiptValue of [{}, [], null, { pasted: 0, entered: '0', read: 0 }, { pasted: 0, entered: 0, read: -1 }]) {
+    assert.equal(negativeReceiptOutcome({ parseOk: true, receiptValue, error: 'refused', pasteAllowed: false }).status, 'failed');
+  }
   assert.equal(negativeReceiptOutcome({ parseOk: true, receiptValue: { pasted: 0, entered: 0, read: 0 }, error: 'refused', pasteAllowed: false }).status, 'passed');
   const enterDuringRefusal = negativeReceiptOutcome({ parseOk: true, receiptValue: { pasted: 0, entered: 1, read: 0 }, error: 'refused', pasteAllowed: false });
   assert.equal(enterDuringRefusal.status, 'failed');
@@ -62,12 +64,14 @@ function feedWorker(t, workerFile, mode, instructionRoot, payload, until = value
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(repo, 'fixtures', workerFile), receipt, mode, instructionRoot],
       { stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, ZELLIJ_PANE_ID: 'iso-pane', ZELLIJ_SESSION_NAME: 'iso-session' } });
-    const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error('worker receipt timeout')); }, 8000);
+    let settled = false;
+    const timer = setTimeout(() => { settled = true; child.kill('SIGTERM'); reject(new Error('worker receipt timeout')); }, 8000);
     child.stdin.end(payload);
     const poll = () => {
+      if (settled) return;
       let value = null; let parseOk = false;
       try { value = JSON.parse(fs.readFileSync(receipt, 'utf8')); parseOk = true; } catch {}
-      if (parseOk && until(value)) { clearTimeout(timer); child.kill('SIGTERM'); return resolve({ value, receipt }); }
+      if (parseOk && until(value)) { settled = true; clearTimeout(timer); child.kill('SIGTERM'); return resolve({ value, receipt }); }
       setTimeout(poll, 25);
     };
     poll();
@@ -82,10 +86,9 @@ for (const workerFile of ['plan14-negative-worker.js', 'plan14-codex-worker.js']
     fs.mkdirSync(instructions, { mode: 0o700 });
     // A live-shaped external instruction and a real file inside the private
     // root: only the private one may ever be touched.
-    const external = '/tmp/easy-mcp-agent-instructions/instruction-live.txt';
+    const external = path.join(root, 'outside-instructions', 'instruction-live.txt');
     const internal = path.join(instructions, 'instruction-private.txt');
     fs.mkdirSync(path.dirname(external), { recursive: true });
-    t.after(() => { try { fs.rmSync(external, { force: true }); } catch {} });
     fs.writeFileSync(external, 'live storage must never be read\n', { mode: 0o600 });
     fs.writeFileSync(internal, 'private fixture instruction\n', { mode: 0o600 });
 

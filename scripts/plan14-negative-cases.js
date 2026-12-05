@@ -25,7 +25,10 @@ const cases = ['draft', 'menu', 'busy', 'unknown', 'background', 'conflicting_pa
 // Pure pass evaluation. A missing or malformed receiver receipt can never be
 // a pass: the case failed verification even if the controller refused.
 function negativeReceiptOutcome({ parseOk, receiptValue = {}, error = null, pasteAllowed = false }) {
-  if (!parseOk) return { status: 'failed', reason: 'receiver_receipt_unverified', unexpected_effect: true };
+  if (!parseOk || !receiptValue || Array.isArray(receiptValue) || typeof receiptValue !== 'object' ||
+      !['pasted', 'entered', 'read'].every(key => Number.isSafeInteger(receiptValue[key]) && receiptValue[key] >= 0)) {
+    return { status: 'failed', reason: 'receiver_receipt_unverified', unexpected_effect: true };
+  }
   const unexpectedEffect = Number(receiptValue.entered || 0) !== 0
     || Number(receiptValue.read || 0) !== 0
     || (!pasteAllowed && Number(receiptValue.pasted || 0) !== 0);

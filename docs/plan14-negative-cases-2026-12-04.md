@@ -17,4 +17,3 @@ These are independent deliberate cases, not accidental refusal counts. The
 remaining Plan 14 negative scenarios (menu, busy/background, replacement or
 revocation, slow/partial redraw, and disconnect/crash) remain absent from the
 negative-case evidence set and therefore keep the strict release gate closed.
-
