@@ -443,3 +443,81 @@ test('awaited authority checkpoint runs before every effect and stops a revoked 
     item.scope.project_root_digest === 'a'.repeat(64)).length, 1);
   assert.equal(events.includes('comment'), false);
 });
+
+const completeSearch = { all_states: true, pagination_complete: true,
+  repository_verified: true, legacy_search_complete: true };
+// Distinct fingerprints keep these controls independent of reservations left by
+// other controls in the same durable store.
+function gateRequest(problemKey) {
+  const shape = { kind: request.kind, component: request.component,
+    operation: request.operation, problem_key: problemKey };
+  return { request: { ...request, ...shape }, canonical: canonicalReport(shape) };
+}
+
+test('the effect input carries a trusted asynchronous authority gate and the proven executable', async () => {
+  const { request: gate, canonical: gateCanonical } = gateRequest('authority-gate-freshness');
+  const seen = [];
+  let reauthorized = 0, bound = 0;
+  const tracker = {
+    executable: () => '/usr/local/bin/gh',
+    async prepareReport() {
+      return { canonical: gateCanonical, candidates: [], search_complete: completeSearch,
+        decision: { action: 'create', reason: 'NO_MATCH', candidate: null } };
+    },
+    async createIssue(value) {
+      seen.push({ authorize: typeof value.authorize, executable: value.executable });
+      // The adapter re-awaits the caller's checkpoint at the last instant before
+      // its own mutation, so both the fresh reauthorization and the fresh
+      // policy/executable/proof binding must run again there.
+      await value.authorize();
+      await value.authorize();
+      return { state: 'verified', operation_id: `report-${'c'.repeat(24)}`, issue_number: 8 };
+    }
+  };
+  const service = createIssueReportService({ tracker, store: createIssueReportStore(),
+    reporting_policy: reportingPolicy, native_type: 'Bug', native_type_id: 'IT_bug',
+    before_effect: async () => { reauthorized += 1; },
+    prove_effect: async () => { bound += 1; } });
+  const result = await service.report({ ...input(), correlation_key: 'service-gate-1',
+    validated_request: gate });
+  assert.equal(result.state, 'created');
+  assert.deepEqual(seen, [{ authorize: 'function', executable: '/usr/local/bin/gh' }]);
+  assert.equal(reauthorized >= 3, true);
+  assert.equal(bound >= 2, true);
+});
+
+test('an authority or binding refusal raised at the adapter gate is durable refusal without a second effect', async () => {
+  const { request: gate, canonical: gateCanonical } = gateRequest('authority-gate-refusal');
+  let effects = 0, gates = 0;
+  const tracker = {
+    async prepareReport() {
+      return { canonical: gateCanonical, candidates: [], search_complete: completeSearch,
+        decision: { action: 'create', reason: 'NO_MATCH', candidate: null } };
+    },
+    async createIssue(value) {
+      effects += 1;
+      try { await value.authorize(); } catch { /* the adapter records its own refusal */ }
+      return { state: 'refused', operation_id: `report-${'d'.repeat(24)}`, issue_number: null,
+        reason: 'executable_mismatch' };
+    }
+  };
+  const store = createIssueReportStore();
+  const service = createIssueReportService({ tracker, store,
+    reporting_policy: reportingPolicy, native_type: 'Bug', native_type_id: 'IT_bug',
+    prove_effect: async () => {
+      gates += 1;
+      const error = new Error('capability proof is not fresh');
+      error.code = 'TRACKER_PROOF_STALE';
+      throw error;
+    } });
+  const result = await service.report({ ...input(), correlation_key: 'service-gate-2',
+    validated_request: gate });
+  assert.equal(result.state, 'refused');
+  assert.equal(result.reason, 'TRACKER_EXECUTABLE_MISMATCH');
+  assert.equal(effects, 1);
+  assert.equal(gates, 1);
+  // A refusal before any remote call never leaves the report in the durable
+  // uncertainty lane that a later reconciliation would have to resolve.
+  assert.equal(store.read().find(item => item.kind === 'report' &&
+    item.correlation_key === 'service-gate-2').state, 'refused');
+});
