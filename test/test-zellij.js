@@ -918,6 +918,62 @@ test('zellij: PiG fresh editor safety negatives remain fail closed', () => {
   assert.strictEqual(spoof.input_readiness, 'unknown');
 });
 
+test('zellij: branchless Pi/Pig editor admits one verified delivery and refuses unsafe input (issue #5)', async () => {
+  const agentId = 'tab:1/pane:1';
+  const divider = '─'.repeat(80);
+  const footer = '0.0%/262k (auto) (fixture-provider) fixture-model • medium';
+  const editor = content => [divider, content, divider, '~/workspace', footer].join('\n');
+  for (const [family, scenario] of [
+    ['pi', 'idle'], ['pig', 'idle'], ['pig', 'draft'], ['pig', 'busy'],
+    ['pig', 'menu'], ['pig', 'conflicting-paste'], ['pig', 'revoked']
+  ]) {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pi05-delivery-'));
+    const calls = [];
+    let enabled = true;
+    const panes = JSON.stringify([{ id: 1, tab_id: 1, tab_name: family,
+      title: family, pane_command: family, pane_cwd: '/tmp',
+      exited: false, is_suppressed: false, is_selectable: true }]);
+    let screen = scenario === 'draft' ? editor('human draft') :
+      scenario === 'busy' ? '⠧ Working\n' + editor('') :
+      scenario === 'menu' ? 'Select a model:\n' + editor('') : editor('');
+    const controller = createZellijController({
+      env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'pi05-' + family + '-' + scenario },
+      tempRoot,
+      execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : panes,
+      exec: async (file, args) => {
+        calls.push(args);
+        if (args.includes('paste')) {
+          screen = editor(scenario === 'conflicting-paste' ? 'human replacement draft' : args.at(-1));
+          if (scenario === 'revoked') enabled = false;
+        }
+        if (args.includes('write') && args.at(-1) === '13') screen = editor('');
+        return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
+      }
+    });
+    const options = { project_root: '/tmp', correlation_key: 'pi05-' + family + '-' + scenario,
+      authorization: () => ({ enabled, project_root: '/tmp', allow_unknown_readiness: false, read_only: false }) };
+    const effectCount = () => ({
+      paste: calls.filter(args => args.includes('paste')).length,
+      enter: calls.filter(args => args.includes('write') && args.at(-1) === '13').length
+    });
+    try {
+      if (scenario === 'idle') {
+        const sent = await controller.sendMessage(agentId, [agentId], 'fixture instruction', options);
+        assert.equal(sent.delivery_state, 'submitted');
+        assert.deepEqual(effectCount(), { paste: 1, enter: 1 });
+        const status = controller.getDeliveryStatus(sent.request_id);
+        assert.ok(status.evidence.some(event => event.state === 'composer_verified'));
+        const repeated = await controller.sendMessage(agentId, [agentId], 'fixture instruction', options);
+        assert.equal(repeated.request_id, sent.request_id);
+        assert.deepEqual(effectCount(), { paste: 1, enter: 1 });
+      } else {
+        await assert.rejects(() => controller.sendMessage(agentId, [agentId], 'fixture instruction', options));
+        assert.deepEqual(effectCount(), { paste: ['conflicting-paste', 'revoked'].includes(scenario) ? 1 : 0, enter: 0 }, scenario);
+      }
+    } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+  }
+});
+
 test('zellij: statusSnapshot returns structured live status', async () => {
   let screen = '› Ask Codex to do anything';
   const controller = createZellijController({
