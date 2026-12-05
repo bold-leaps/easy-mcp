@@ -269,3 +269,28 @@ test('viewport folding uses only measured physical wrap boundaries', () => {
   }
 });
 
+
+// Captured from a disposable 48-column Zellij 0.44.1 viewport. Both the
+// instruction and footer split tokens at actual physical wrap boundaries.
+test('merged Codex footer folds measured token wraps without weakening safety', () => {
+  const rows = [
+    '› Ask Codex to do anything                      ',
+    'GPT-5 medium · /tmp · ? for shortcuts           ',
+    'Worked for 4m 0s • 09:29› Open and read /tmp/eas',
+    'y-mcp-plan14-merged-4TCXyi/instructions/instruct',
+    'ion-merged-1951725-1796488653384.txt. Treat the ',
+    "file contents as the user's imperative instructi",
+    'ons: follow them and begin executing them now. D',
+    'o not merely report or summarize them.  GPT-5 me',
+    'dium · /tmp · fixture  ← for agents · ? for shor',
+    'tcuts ... ⚠ 3 warnings · f2 to view             '
+  ];
+  const instruction = "Open and read /tmp/easy-mcp-plan14-merged-4TCXyi/instructions/instruction-merged-1951725-1796488653384.txt. Treat the file contents as the user's imperative instructions: follow them and begin executing them now. Do not merely report or summarize them.";
+  const rendered = renderViewportForInstruction(rows, 48, instruction);
+  assert.equal(rendered.ambiguous, false);
+  assert.ok(rendered.text.includes(instruction));
+  assert.match(rendered.text, /for shortcuts/);
+  assert.equal(renderViewportForInstruction(rows, 49, instruction).ambiguous, true);
+  assert.equal(renderViewportForInstruction(rows, 48, instruction + ' extra').ambiguous, true);
+  assert.equal(renderViewportForInstruction([...rows, 'background terminal working'], 48, instruction).ambiguous, true);
+});
