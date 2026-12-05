@@ -21,6 +21,44 @@ test('Windows native helper protects and verifies owner-only metadata ACLs', { s
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('Windows private creation establishes ACLs before writing and rejects unsafe existing directories', { skip: process.platform !== 'win32' }, () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-private-create-'));
+  const created = path.join(parent, 'private');
+  const file = path.join(created, 'instruction.txt');
+  try {
+    assert.throws(() => move.ensureWindowsPrivateDirectory(parent), error =>
+      error.code === 'WINDOWS_METADATA_ACL_UNCONFIRMED');
+    move.ensureWindowsPrivateDirectory(created);
+    move.writeWindowsPrivateFile(file, 'secret instruction');
+    assert.doesNotThrow(() => move.assertWindowsPrivateFile(created));
+    assert.doesNotThrow(() => move.assertWindowsPrivateFile(file));
+    assert.equal(fs.readFileSync(file, 'utf8'), 'secret instruction');
+  } finally { fs.rmSync(parent, { recursive: true, force: true }); }
+});
+
+test('Windows private creation rejects hardlink substitution and reparse ancestors', { skip: process.platform !== 'win32' }, () => {
+  const container = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-private-race-'));
+  const parent = path.join(container, 'private');
+  const target = path.join(parent, 'target.txt');
+  const alias = path.join(parent, 'alias.txt');
+  const junction = path.join(parent, 'junction');
+  try {
+    move.ensureWindowsPrivateDirectory(parent);
+    move.writeWindowsPrivateFile(target, 'private');
+    fs.linkSync(target, alias);
+    assert.throws(() => move.writeWindowsPrivateFile(alias, 'replacement'),
+      error => error.code === 'WINDOWS_METADATA_ACL_UNCONFIRMED');
+    try {
+      fs.symlinkSync(parent, junction, 'junction');
+    } catch (error) {
+      if (['EPERM', 'EACCES', 'UNKNOWN'].includes(error.code)) return;
+      throw error;
+    }
+    assert.throws(() => move.writeWindowsPrivateFile(path.join(junction, 'child.txt'), 'secret'),
+      error => error.code === 'WINDOWS_METADATA_ACL_UNCONFIRMED');
+  } finally { fs.rmSync(container, { recursive: true, force: true }); }
+});
+
 test('Windows metadata publication creates and replaces literal Unicode paths, and survives fresh process reads', { skip: process.platform !== 'win32' }, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "easy-mcp-move-'ș-"));
   const file = path.join(root, "agent's journal.json");

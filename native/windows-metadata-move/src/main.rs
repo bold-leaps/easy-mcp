@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
 use std::{env, ffi::{c_void, OsStr}, os::windows::ffi::OsStrExt, path::Path, process::ExitCode};
+use std::io::Read;
 
 type Bool = i32;
 type Dword = u32;
@@ -11,9 +12,24 @@ const MOVEFILE_REPLACE_EXISTING: Dword = 0x1;
 const MOVEFILE_WRITE_THROUGH: Dword = 0x8;
 const FILE_ATTRIBUTE_REPARSE_POINT: Dword = 0x400;
 const FILE_ATTRIBUTE_DIRECTORY: Dword = 0x10;
+const INVALID_HANDLE_VALUE: Handle = -1_isize as Handle;
+const ERROR_ALREADY_EXISTS: Dword = 183;
+const GENERIC_READ: Dword = 0x80000000;
+const GENERIC_WRITE: Dword = 0x40000000;
+const FILE_SHARE_READ: Dword = 1;
+const FILE_SHARE_WRITE: Dword = 2;
+const FILE_SHARE_DELETE: Dword = 4;
+const OPEN_EXISTING: Dword = 3;
+const CREATE_NEW: Dword = 1;
+const FILE_ATTRIBUTE_NORMAL: Dword = 0x80;
+const FILE_FLAG_BACKUP_SEMANTICS: Dword = 0x02000000;
+const FILE_FLAG_OPEN_REPARSE_POINT: Dword = 0x00200000;
+const FILE_ATTRIBUTE_TAG_INFO_CLASS: Dword = 9;
+const READ_CONTROL: Dword = 0x00020000;
 const OWNER_SECURITY_INFORMATION: Dword = 0x1;
 const DACL_SECURITY_INFORMATION: Dword = 0x4;
 const PROTECTED_DACL_SECURITY_INFORMATION: Dword = 0x80000000;
+const SECURITY_DESCRIPTOR_REVISION: Dword = 1;
 const SE_FILE_OBJECT: Dword = 1;
 const TOKEN_USER: Dword = 1;
 const ACL_SIZE_INFORMATION_CLASS: Dword = 2;
@@ -49,17 +65,54 @@ struct AceHeader {
     AceSize: u16,
 }
 
+#[repr(C)]
+struct SecurityAttributes {
+    nLength: Dword,
+    lpSecurityDescriptor: Pvoid,
+    bInheritHandle: Bool,
+}
+
+#[repr(C)]
+struct FileAttributeTagInfo {
+    FileAttributes: Dword,
+    ReparseTag: Dword,
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn MoveFileExW(existing: *const u16, new: *const u16, flags: Dword) -> Bool;
     fn GetFileAttributesW(path: *const u16) -> Dword;
     fn GetCurrentProcess() -> Handle;
+    fn GetLastError() -> Dword;
+    fn CreateDirectoryW(path: *const u16, security: *mut SecurityAttributes) -> Bool;
+    fn CreateFileW(
+        path: *const u16,
+        access: Dword,
+        share: Dword,
+        security: *mut SecurityAttributes,
+        creation: Dword,
+        flags: Dword,
+        template: Handle,
+    ) -> Handle;
+    fn GetFileInformationByHandleEx(
+        file: Handle,
+        information_class: Dword,
+        information: Pvoid,
+        information_length: Dword,
+    ) -> Bool;
+    fn WriteFile(
+        file: Handle,
+        buffer: Pvoid,
+        bytes: Dword,
+        written: *mut Dword,
+        overlapped: Pvoid,
+    ) -> Bool;
 }
 
 #[link(name = "advapi32")]
 unsafe extern "system" {
-    fn GetNamedSecurityInfoW(
-        object_name: *const u16,
+    fn GetSecurityInfo(
+        handle: Handle,
         object_type: Dword,
         security_info: Dword,
         owner: *mut Pvoid,
@@ -79,6 +132,13 @@ unsafe extern "system" {
     fn IsValidSid(sid: Pvoid) -> Bool;
     fn IsWellKnownSid(sid: Pvoid, sid_type: Dword) -> Bool;
     fn InitializeAcl(acl: Pvoid, length: Dword, revision: Dword) -> Bool;
+    fn InitializeSecurityDescriptor(descriptor: Pvoid, revision: Dword) -> Bool;
+    fn SetSecurityDescriptorDacl(
+        descriptor: Pvoid,
+        present: Bool,
+        dacl: Pvoid,
+        defaulted: Bool,
+    ) -> Bool;
     fn AddAccessAllowedAce(acl: Pvoid, revision: Dword, access_mask: Dword, sid: Pvoid) -> Bool;
     fn GetLengthSid(sid: Pvoid) -> Dword;
     fn CreateWellKnownSid(
@@ -127,6 +187,10 @@ fn is_reparse(path: &Path) -> Option<bool> {
     Some(attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0)
 }
 
+fn has_reparse_ancestor(path: &Path) -> bool {
+    path.ancestors().any(|ancestor| is_reparse(ancestor) == Some(true))
+}
+
 fn move_metadata(source: &Path, destination: &Path) -> bool {
     if !absolute_same_parent(source, destination) {
         return false;
@@ -138,8 +202,7 @@ fn move_metadata(source: &Path, destination: &Path) -> bool {
     {
         return false;
     }
-    if is_reparse(destination) == Some(true)
-        || is_reparse(source.parent().unwrap_or(source)) == Some(true)
+    if has_reparse_ancestor(source) || has_reparse_ancestor(destination)
     {
         return false;
     }
@@ -186,36 +249,11 @@ fn token_user_sid() -> Option<(Handle, Vec<u8>, Pvoid)> {
     Some((token, buffer, user.User.Sid))
 }
 
-fn private_acl(path: &Path) -> bool {
-    let attributes = unsafe { GetFileAttributesW(wide(path).as_ptr()) };
-    if attributes == u32::MAX || attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+fn acl_is_private(owner: Pvoid, dacl: Pvoid) -> bool {
+    if owner.is_null() || dacl.is_null() {
         return false;
     }
-
-    let mut owner = std::ptr::null_mut();
-    let mut dacl = std::ptr::null_mut();
-    let mut descriptor = std::ptr::null_mut();
-    let result = unsafe {
-        GetNamedSecurityInfoW(
-            wide(path).as_ptr(),
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-            &mut owner,
-            std::ptr::null_mut(),
-            &mut dacl,
-            std::ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if result != 0 || owner.is_null() || dacl.is_null() {
-        if !descriptor.is_null() {
-            unsafe { LocalFree(descriptor) };
-        }
-        return false;
-    }
-
     let Some((token, token_buffer, current_sid)) = token_user_sid() else {
-        unsafe { LocalFree(descriptor) };
         return false;
     };
     let owner_matches = unsafe { EqualSid(owner, current_sid) != 0 };
@@ -237,7 +275,10 @@ fn private_acl(path: &Path) -> bool {
                 break;
             }
             let header = unsafe { &*ace.cast::<AceHeader>() };
-            if header.AceSize < 8 {
+            if header.AceSize < 8
+                || header.AceSize as Dword > acl_size.AclBytesInUse
+                || header.AceSize & 3 != 0
+            {
                 allowed_only_to_owner_or_privileged = false;
                 break;
             }
@@ -249,6 +290,11 @@ fn private_acl(path: &Path) -> bool {
             }
             let sid = unsafe { ace.cast::<u8>().add(8).cast::<c_void>() };
             if unsafe { IsValidSid(sid) == 0 } {
+                allowed_only_to_owner_or_privileged = false;
+                break;
+            }
+            let sid_length = unsafe { GetLengthSid(sid) };
+            if sid_length == 0 || sid_length > (header.AceSize - 8) as Dword {
                 allowed_only_to_owner_or_privileged = false;
                 break;
             }
@@ -266,11 +312,252 @@ fn private_acl(path: &Path) -> bool {
         }
     }
     drop(token_buffer);
-    unsafe {
-        CloseHandle(token);
-        LocalFree(descriptor);
-    }
+    unsafe { CloseHandle(token) };
     owner_matches && allowed_only_to_owner_or_privileged
+}
+
+fn handle_is_not_reparse(handle: Handle) -> bool {
+    let mut information = FileAttributeTagInfo {
+        FileAttributes: 0,
+        ReparseTag: 0,
+    };
+    unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FILE_ATTRIBUTE_TAG_INFO_CLASS,
+            (&mut information as *mut FileAttributeTagInfo).cast(),
+            std::mem::size_of::<FileAttributeTagInfo>() as Dword,
+        ) != 0
+            && information.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    }
+}
+
+fn private_acl(path: &Path) -> bool {
+    let attributes = unsafe { GetFileAttributesW(wide(path).as_ptr()) };
+    if attributes == u32::MAX || attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return false;
+    }
+    let handle = unsafe {
+        CreateFileW(
+            wide(path).as_ptr(),
+            READ_CONTROL,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null_mut(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    let private = handle_is_not_reparse(handle) && private_acl_handle(handle);
+    unsafe { CloseHandle(handle) };
+    private
+}
+
+fn private_acl_handle(handle: Handle) -> bool {
+    let mut owner = std::ptr::null_mut();
+    let mut dacl = std::ptr::null_mut();
+    let mut descriptor = std::ptr::null_mut();
+    let result = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    let private = result == 0
+        && handle_is_not_reparse(handle)
+        && acl_is_private(owner, dacl);
+    if !descriptor.is_null() {
+        unsafe { LocalFree(descriptor) };
+    }
+    private
+}
+
+fn private_security_attributes() -> Option<(
+    Handle,
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    SecurityAttributes,
+)> {
+    let (token, token_buffer, owner) = token_user_sid()?;
+    let Some(system) = well_known_sid(WIN_LOCAL_SYSTEM_SID) else {
+        unsafe { CloseHandle(token) };
+        return None;
+    };
+    let Some(admins) = well_known_sid(WIN_BUILTIN_ADMINISTRATORS_SID) else {
+        unsafe { CloseHandle(token) };
+        return None;
+    };
+    let owner_size = unsafe { GetLengthSid(owner) as usize };
+    let system_size = unsafe {
+        GetLengthSid(system.as_ptr().cast_mut().cast()) as usize
+    };
+    let admins_size = unsafe {
+        GetLengthSid(admins.as_ptr().cast_mut().cast()) as usize
+    };
+    if owner_size == 0 || system_size == 0 || admins_size == 0 {
+        unsafe { CloseHandle(token) };
+        return None;
+    }
+    let acl_size = 8
+        + ((8 + owner_size + 3) & !3)
+        + ((8 + system_size + 3) & !3)
+        + ((8 + admins_size + 3) & !3);
+    let mut acl = vec![0_u8; acl_size];
+    let initialized = unsafe {
+        InitializeAcl(acl.as_mut_ptr().cast(), acl_size as Dword, ACL_REVISION) != 0
+    };
+    let added = initialized
+        && unsafe {
+            AddAccessAllowedAce(
+                acl.as_mut_ptr().cast(),
+                ACL_REVISION,
+                GENERIC_ALL,
+                owner,
+            ) != 0
+        }
+        && unsafe {
+            AddAccessAllowedAce(
+                acl.as_mut_ptr().cast(),
+                ACL_REVISION,
+                GENERIC_ALL,
+                system.as_ptr().cast_mut().cast(),
+            ) != 0
+        }
+        && unsafe {
+            AddAccessAllowedAce(
+                acl.as_mut_ptr().cast(),
+                ACL_REVISION,
+                GENERIC_ALL,
+                admins.as_ptr().cast_mut().cast(),
+            ) != 0
+        };
+    if !added {
+        unsafe { CloseHandle(token) };
+        return None;
+    }
+    let mut descriptor = vec![0_u8; 64];
+    let descriptor_ready = unsafe {
+        InitializeSecurityDescriptor(
+            descriptor.as_mut_ptr().cast(),
+            SECURITY_DESCRIPTOR_REVISION,
+        ) != 0
+            && SetSecurityDescriptorDacl(
+                descriptor.as_mut_ptr().cast(),
+                1,
+                acl.as_mut_ptr().cast(),
+                0,
+            ) != 0
+    };
+    if !descriptor_ready {
+        unsafe { CloseHandle(token) };
+        return None;
+    }
+    let attributes = SecurityAttributes {
+        nLength: std::mem::size_of::<SecurityAttributes>() as Dword,
+        lpSecurityDescriptor: descriptor.as_mut_ptr().cast(),
+        bInheritHandle: 0,
+    };
+    Some((token, token_buffer, acl, descriptor, attributes))
+}
+
+fn create_private_directory(path: &Path) -> bool {
+    if has_reparse_ancestor(path) {
+        return false;
+    }
+    let Some((token, token_buffer, _acl, _descriptor, mut attributes)) =
+        private_security_attributes()
+    else {
+        return false;
+    };
+    let path_wide = wide(path);
+    let created = unsafe { CreateDirectoryW(path_wide.as_ptr(), &mut attributes) } != 0;
+    let already_exists = !created && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let valid = if created || already_exists {
+        let handle = unsafe {
+            CreateFileW(
+                path_wide.as_ptr(),
+                GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            false
+        } else {
+            let private = private_acl_handle(handle);
+            unsafe { CloseHandle(handle) };
+            private
+        }
+    } else {
+        false
+    };
+    drop(attributes);
+    drop(_acl);
+    drop(token_buffer);
+    unsafe { CloseHandle(token) };
+    valid
+}
+
+fn write_private_file(path: &Path, contents: &[u8]) -> bool {
+    if has_reparse_ancestor(path) {
+        return false;
+    }
+    let Some((token, token_buffer, _acl, _descriptor, mut attributes)) =
+        private_security_attributes()
+    else {
+        return false;
+    };
+    let path_wide = wide(path);
+    let handle = unsafe {
+        CreateFileW(
+            path_wide.as_ptr(),
+            GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            &mut attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    let mut valid = handle != INVALID_HANDLE_VALUE;
+    if valid {
+        valid = private_acl_handle(handle);
+    }
+    if valid && !contents.is_empty() {
+        let mut written = 0;
+        valid = contents.len() <= Dword::MAX as usize
+            && unsafe {
+                WriteFile(
+                    handle,
+                    contents.as_ptr().cast_mut().cast(),
+                    contents.len() as Dword,
+                    &mut written,
+                    std::ptr::null_mut(),
+                ) != 0
+            }
+            && written as usize == contents.len();
+    }
+    if handle != INVALID_HANDLE_VALUE {
+        unsafe { CloseHandle(handle) };
+    }
+    drop(attributes);
+    drop(_acl);
+    drop(token_buffer);
+    unsafe { CloseHandle(token) };
+    valid
 }
 
 fn well_known_sid(sid_type: Dword) -> Option<Vec<u8>> {
@@ -380,6 +667,24 @@ fn main() -> ExitCode {
             if flag == OsStr::new("--protect-private") && protect_private(Path::new(file)) =>
         {
             ExitCode::SUCCESS
+        }
+        [flag, directory]
+            if flag == OsStr::new("--create-private-dir")
+                && create_private_directory(Path::new(directory)) =>
+        {
+            ExitCode::SUCCESS
+        }
+        [flag, file] if flag == OsStr::new("--write-private") => {
+            let mut contents = Vec::new();
+            let read = std::io::stdin()
+                .take(1024 * 1024 + 1)
+                .read_to_end(&mut contents)
+                .is_ok();
+            if read && write_private_file(Path::new(file), &contents) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         _ => ExitCode::FAILURE,
     }

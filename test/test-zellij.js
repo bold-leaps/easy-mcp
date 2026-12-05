@@ -7,6 +7,17 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
+const { ensureWindowsPrivateDirectory, protectWindowsPrivatePath } = require('../lib/windows-metadata-move');
+
+const originalMkdtempSync = fs.mkdtempSync;
+fs.mkdtempSync = (...args) => {
+  const directory = originalMkdtempSync(...args);
+  if (process.platform === 'win32') {
+    fs.rmdirSync(directory);
+    ensureWindowsPrivateDirectory(directory);
+  }
+  return directory;
+};
 
 const TEST_STORAGE = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-agent-storage-test-'));
 process.env.EASY_MCP_AGENT_STORAGE_DIR = TEST_STORAGE;
@@ -18,8 +29,6 @@ const { handleRpc } = require('../lib/mcp');
 const { ROOT: TASK_ROOT, getTask } = require('../lib/agent-tasks');
 const { configure, getLoggerSettings } = require('../lib/logger');
 const deliveryStore = require('../lib/delivery-store');
-const { protectWindowsPrivatePath } = require('../lib/windows-metadata-move');
-
 const paneJson = JSON.stringify([
   { id: 0, tab_id: 0, tab_name: 'Work', title: 'shell', pane_command: 'bash', pane_cwd: '/tmp', is_focused: false, is_plugin: false, is_exited: false, exited: false, is_suppressed: false, is_selectable: true },
   { id: 1, tab_id: 1, tab_name: 'Work', title: 'Codex', pane_command: 'bash', process_identity: { family: 'codex', source: 'fixture_process' }, pane_cwd: '/repo', is_focused: true, is_plugin: false, exited: false, is_suppressed: false, is_selectable: true },

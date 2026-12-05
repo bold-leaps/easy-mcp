@@ -89,3 +89,22 @@ unsupported-ACE handling and the undeclared VC runtime dependency. Residual
 open items are the pinned clean-machine SDK/MSVC build environment, pathname
 TOCTOU and ancestor-reparse coverage, hostile-ACL regression coverage, live
 native delivery, and power-loss testing. Integration and restart remain open.
+
+## Creation and handle-validation correction
+
+The next review found that the previous implementation protected an existing
+directory and wrote instruction contents before protecting the newly-created
+file. The correction creates new directories and files through native
+`SECURITY_ATTRIBUTES` carrying a private DACL, verifies the created file while
+its native handle remains open, and rejects unsafe existing directories rather
+than changing their permissions. Path ACL checks now open with
+`FILE_FLAG_OPEN_REPARSE_POINT`, inspect handle attributes, and obtain security
+information through `GetSecurityInfo` on that handle. ACE size, alignment, SID
+validity and SID-length bounds are checked; token and descriptor resources are
+closed on every failure path.
+
+Bounded lanes were rerun individually: Windows metadata 8/8, locking 9/9,
+pending corrections 6/6, agent coordination 8/8, delivery retention 13/13,
+and Zellij 54/55 with one Windows `/proc` fixture skip. The opt-in live
+pending-Enter matrix remains skipped. Clean-machine, live delivery, race,
+crash/power-loss and restart acceptance remain open.

@@ -350,7 +350,7 @@ P14-WINDOWS-JOURNAL follow-up (2026-12-05, issue #18):
   package-relative path, so end users do not need Rust.
 - [ ] P14-WJ-PROVENANCE: runtime rejects missing, symlinked, non-regular, or
   SHA-256-mismatched helpers; two clean builds produced the identical pinned
-  hash `5b02c828fad88507d3408d59f6b42b22716411da9bd215918384b6eb29864737`.
+  hash `1b3f350a3881b3a67c46bb73f374e252c580db6e302b168884af3cc4d2fd8775`.
   Toolchain pinning and static CRT packaging are implemented, but the pinned
   Windows SDK/MSVC build environment still needs a maintained clean-machine
   acceptance gate.
@@ -365,8 +365,15 @@ P14-WINDOWS-JOURNAL follow-up (2026-12-05, issue #18):
   Windows DACL for the instruction directory/file and retains POSIX checks on
   POSIX hosts. Hostile callback/object ACE and malformed-ACL regressions remain
   open.
+- [x] P14-WJ-CREATE: new Windows instruction directories and files receive
+  their private DACL through native security attributes before creation/write;
+  unsafe existing directories are rejected. The maintained creation test
+  passes.
+- [ ] P14-WJ-HANDLES: ACL checks use the opened handle and native handle
+  reparse metadata, but adversarial hardlink, substitution and concurrent-race
+  tests remain open.
 - [x] P14-WJ-REGRESSION: metadata, locking, delivery, pending-Enter and
-  Zellij focused lanes pass 96 tests with two documented skips (one opt-in
+  Zellij focused lanes pass 98 tests with two documented skips (one opt-in
   live matrix and one Windows `/proc` fixture).
 - [x] P14-WJ-LATENCY: complete journal writes measured 20/20, median 30.43 ms,
   p95 36.21 ms, max 41.29 ms on this host.
