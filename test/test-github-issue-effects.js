@@ -180,3 +180,99 @@ test('incomplete search and locked matches never reach a mutation', async () => 
   assert.equal(lockedResult.state, 'refused');
   assert.equal(lockedFake.calls.some(call => call.args.some(arg => arg.includes('addComment'))), false);
 });
+
+// The trusted asynchronous authority gate. The adapter's own synchronous
+// snapshot is never sufficient: the caller's async checkpoint is re-awaited
+// after the remote native-type probe, immediately before every fixed mutation,
+// and again before the receipt.
+test('a revoked async checkpoint refuses durably after a completed probe and before any mutation', async () => {
+  const report = { kind: 'bug', tool_name: 'send_agent_message', problem_key: 'revoked-during-probe' };
+  const fake = fixture([issuePage([]), 'gh version 2.45.0\n', repository()]);
+  let checkpoints = 0;
+  const authorize = async () => {
+    checkpoints += 1;
+    if (checkpoints > 1) throw new Error('registered-agent continuity lost');
+    return AUTH;
+  };
+  const tracker = createGithubIssueTracker({ identity: IDENTITY, exec_file: fake.execFile, store: createIssueReportStore() });
+  const result = await tracker.createIssue({ ...input(report, 'revoked-during-probe'), authorize });
+  assert.equal(result.state, 'refused');
+  assert.equal(result.reason, 'authorization_revoked');
+  assert.equal(fake.calls.filter(call => call.args.some(arg => arg.includes('createIssue'))).length, 0);
+  // The remote probe really did happen first, which is exactly the window the
+  // cached synchronous snapshot used to leave unguarded.
+  assert.ok(fake.calls.some(call => call.args.some(arg => arg.includes('issueTypes'))));
+  assert.ok(checkpoints >= 2);
+});
+
+test('revocation in the last instant before the mutation refuses without issuing any mutation', async () => {
+  const report = { kind: 'bug', tool_name: 'send_agent_message', problem_key: 'revoked-at-the-gate' };
+  const fake = fixture([issuePage([]), 'gh version 2.45.0\n', repository()]);
+  let checkpoints = 0;
+  const authorize = async () => {
+    checkpoints += 1;
+    if (checkpoints === 3) return { principal_id: AUTH.principal_id, epoch: 'epoch-rotated' };
+    return AUTH;
+  };
+  const tracker = createGithubIssueTracker({ identity: IDENTITY, exec_file: fake.execFile, store: createIssueReportStore() });
+  const result = await tracker.createIssue({ ...input(report, 'revoked-at-the-gate'), authorize });
+  assert.equal(result.state, 'refused');
+  assert.equal(result.reason, 'authorization_revoked');
+  assert.equal(fake.calls.filter(call => call.args.some(arg => arg.includes('createIssue'))).length, 0);
+  assert.equal(checkpoints, 3);
+});
+
+test('revocation during the final read-back stays durable uncertainty and never replays the mutation', async () => {
+  const report = { kind: 'bug', tool_name: 'send_agent_message', problem_key: 'revoked-in-readback' };
+  const fake = fixture([issuePage([]), 'gh version 2.45.0\n', repository(),
+    { data: { createIssue: { issue: { id: 'I_kwDOissue', number: 42, url: 'https://github.com/issues/42', issueType: { id: 'IT_bug', name: 'Bug' } } } } },
+    readback(report)]);
+  let checkpoints = 0;
+  const authorize = async () => {
+    checkpoints += 1;
+    if (checkpoints === 4) throw new Error('authorization revoked during read-back');
+    return AUTH;
+  };
+  const tracker = createGithubIssueTracker({ identity: IDENTITY, exec_file: fake.execFile, store: createIssueReportStore() });
+  const result = await tracker.createIssue({ ...input(report, 'revoked-in-readback'), authorize });
+  assert.equal(result.state, 'uncertain');
+  assert.equal(result.reason, 'REMOTE_EFFECT_UNCERTAIN');
+  assert.equal(fake.calls.filter(call => call.args.some(arg => arg.includes('createIssue'))).length, 1);
+  assert.equal(checkpoints, 4);
+});
+
+test('an effect only executes on the executable the capability proof was produced with', async () => {
+  const report = { kind: 'bug', tool_name: 'send_agent_message', problem_key: 'executable-binding' };
+  const mismatched = fixture([issuePage([]), 'gh version 2.45.0\n', repository()]);
+  const guarded = createGithubIssueTracker({ identity: IDENTITY, exec_file: mismatched.execFile, store: createIssueReportStore() });
+  assert.equal(guarded.executable(), 'gh');
+  const refused = await guarded.createIssue({ ...input(report, 'executable-mismatch'), executable: '/other/gh' });
+  assert.equal(refused.state, 'refused');
+  assert.equal(refused.reason, 'executable_mismatch');
+  assert.equal(mismatched.calls.filter(call => call.args.some(arg => arg.includes('createIssue'))).length, 0);
+
+  const bound = fixture([issuePage([]), 'gh version 2.45.0\n', repository(),
+    { data: { createIssue: { issue: { id: 'I_kwDOissue', number: 43, url: 'https://github.com/issues/43', issueType: { id: 'IT_bug', name: 'Bug' } } } } },
+    readback(report, { id: 'I_kwDOissue43', number: 43 })]);
+  const accepted = await createGithubIssueTracker({ identity: IDENTITY, exec_file: bound.execFile, store: createIssueReportStore() })
+    .createIssue({ ...input(report, 'executable-bound'), executable: 'gh' });
+  assert.equal(accepted.state, 'verified');
+  assert.equal(bound.calls.filter(call => call.args.some(arg => arg.includes('createIssue'))).length, 1);
+});
+
+test('a legacy issue hint on a create never becomes the create target or its durable intent', async () => {
+  const report = { kind: 'bug', tool_name: 'send_agent_message', problem_key: 'legacy-create-hint' };
+  const fake = fixture([issuePage([]), 'gh version 2.45.0\n', repository(),
+    { data: { createIssue: { issue: { id: 'I_kwDOissue44', number: 44, url: 'https://github.com/issues/44', issueType: { id: 'IT_bug', name: 'Bug' } } } } },
+    readback(report, { id: 'I_kwDOissue44', number: 44 })]);
+  const store = createIssueReportStore();
+  const result = await createGithubIssueTracker({ identity: IDENTITY, exec_file: fake.execFile, store })
+    .createIssue({ ...input(report, 'legacy-create-hint'), issue_number: 99 });
+  assert.equal(result.state, 'verified');
+  assert.equal(result.issue_number, 44);
+  const operation = store.read().find(item => item.kind === 'operation' &&
+    item.correlation_key === 'legacy-create-hint');
+  assert.equal(operation.effect.issue_number, null);
+  assert.equal(operation.receipt.issue_number, 44);
+  assert.equal(fake.calls.filter(call => call.args.some(arg => /number=99/.test(arg))).length, 0);
+});
