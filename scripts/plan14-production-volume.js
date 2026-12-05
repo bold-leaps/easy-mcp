@@ -31,6 +31,22 @@ const profile = process.env.PLAN14_PROFILE || 'baseline-unknown-readiness';
 if (!['strict', 'baseline-unknown-readiness'].includes(profile)) throw new Error('PLAN14_PROFILE must be strict or baseline-unknown-readiness');
 const seed = String(process.env.PLAN14_SEED || 'plan14-release-2026-12-03');
 const resultFile = process.env.PLAN14_RESULT_FILE || null;
+// The strict release gate consumes negative-case evidence produced by the
+// isolated negative campaign (scripts/plan14-negative-cases.js). Absence is
+// tolerated at load time and fails closed inside evaluateReleaseGate.
+const negativeCasesFile = process.env.PLAN14_NEGATIVE_CASES_FILE || null;
+let negativeCases = {};
+let negativeCasesSource = 'absent';
+if (require.main === module && negativeCasesFile) {
+  try {
+    negativeCases = normalizeNegativeCases(JSON.parse(fs.readFileSync(negativeCasesFile, 'utf8')));
+    negativeCasesSource = 'loaded';
+  } catch (error) {
+    negativeCases = {};
+    negativeCasesSource = 'unreadable';
+    process.stderr.write(`negative cases evidence unreadable: ${String(error.message || error).slice(0, 160)}\n`);
+  }
+}
 
 function run(args, env) {
   return spawnSync(binary, args, { env, encoding: 'utf8', timeout: 30000 });
@@ -115,6 +131,25 @@ function validateReceipts(expected, received) {
   return { exact: !missing.length && !duplicates.length && !foreign.length && expectedKeys.length === receivedKeys.length, missing, duplicates, foreign, expected: expectedKeys.length, received: receivedKeys.length };
 }
 
+// Pure gate assembly from receipt records: independent verification lives
+// here so unit tests can exercise fail-closed behavior without Zellij.
+function assembleGateEvidence({ records, perRequest, session, submitted, attempts, count, receiptTimeouts }) {
+  const received = records.flatMap((item, index) => (item.received || []).map(receipt => ({ ...receipt, worker: index, pane_id: item.pane_id, session_name: item.session_name })));
+  const expected = perRequest.map(item => ({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id, session_name: item.session_name }));
+  const receiptValidation = validateReceipts(expected, received);
+  const receivedKeySet = new Set(received.map(receiptIdentityKey));
+  const receiver = { pasted: records.reduce((sum, item) => sum + item.pasted || 0, 0), entered: records.reduce((sum, item) => sum + item.entered || 0, 0), enter_count: records.reduce((sum, item) => sum + (item.enter_count || 0), 0), read: records.reduce((sum, item) => sum + item.read || 0, 0), exact_receipts: receiptValidation.exact, independent_enter_count: records.length > 0 && records.every(item => item.enter_count === item.entered && item.enter_count > 0), received, workers: records };
+  receiver.received_count = received.length;
+  receiver.consumed = perRequest.filter(item => receivedKeySet.has(receiptIdentityKey({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id, session_name: item.session_name }))).length;
+  receiver.independent_receipts = receiver.consumed === submitted && receiver.exact_receipts
+    && new Set(records.map(item => item.pane_id)).size === records.length
+    && records.every(item => item.session_name === session);
+  const executionCompleted = receiptTimeouts.length === 0 && attempts.length === count
+    && attempts.every(item => item.outcome !== 'started')
+    && (attempts.filter(item => item.outcome === 'confirmed').length + attempts.filter(item => item.outcome === 'refused').length) === attempts.length;
+  return { received, receiptValidation, receivedKeySet, receiver, executionCompleted };
+}
+
 function evaluateReleaseGate({ profile, count, eligible, submitted, receiver, latencyMs, negativeCases = {}, executionCompleted }) {
   const reasons = [];
   if (executionCompleted !== true) reasons.push('execution_incomplete');
@@ -122,7 +157,7 @@ function evaluateReleaseGate({ profile, count, eligible, submitted, receiver, la
   if (!Number.isSafeInteger(count) || count < RELEASE_MIN_COUNT) reasons.push(`count_below_${RELEASE_MIN_COUNT}`);
   if (eligible !== count) reasons.push('not_all_attempts_eligible');
   if (submitted !== count) reasons.push('not_all_attempts_submitted');
-  if (receiver?.exact_receipts !== true || receiver.received !== submitted) reasons.push('required_receipts_missing_or_invalid');
+  if (receiver?.exact_receipts !== true || receiver.received_count !== submitted) reasons.push('required_receipts_missing_or_invalid');
   if (receiver?.independent_receipts !== true) reasons.push('independent_receipt_binding_failed');
   if (receiver?.pasted !== submitted || receiver.entered !== submitted || receiver.read !== submitted || receiver.enter_count !== submitted || receiver.independent_enter_count !== true) reasons.push('independent_effect_totals_failed');
   if (latencyMs?.p95 == null || !Number.isFinite(latencyMs.p95) || latencyMs.p95 < 0 || latencyMs.p95 > RELEASE_P95_MS) reasons.push('p95_latency_gate_failed');
@@ -245,7 +280,7 @@ async function main() {
           if (paste && enter) latencies.push(Date.parse(enter) - Date.parse(paste));
           else latencies.push(Date.now() - started);
           const payload_digest = crypto.createHash('sha256').update(fs.readFileSync(result.path)).digest('hex');
-          perRequest.push({ worker: workerIndex, index: i, agent_id: agentId, pane_id: pane.id, request_id: requestId, payload_digest, instruction_path: result.path, delivery_state: result.delivery_state, evidence });
+          perRequest.push({ worker: workerIndex, index: i, agent_id: agentId, pane_id: pane.id, session_name: session, request_id: requestId, payload_digest, instruction_path: result.path, delivery_state: result.delivery_state, evidence });
           submitted += 1;
           if (submitted % progressEvery === 0) process.stderr.write(`plan14 progress profile=${profile} submitted=${submitted}/${count}\n`);
         } catch (error) {
@@ -258,17 +293,26 @@ async function main() {
       }
     }));
     const sorted = latencies.filter(Number.isFinite).sort((a, b) => a - b);
-    const percentile = p => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : null;
-    const records = await Promise.all(receipts.map(receipt => waitFor(() => fs.existsSync(receipt) && JSON.parse(fs.readFileSync(receipt, 'utf8')), 20000)));
+    const receiptTimeouts = [];
+    const records = await Promise.all(receipts.map(async (receipt, index) => {
+      try {
+        return await waitFor(() => fs.existsSync(receipt) && JSON.parse(fs.readFileSync(receipt, 'utf8')), 20000);
+      } catch {
+        receiptTimeouts.push({ worker: index });
+        return { receipt_timeout: true, pasted: 0, entered: 0, enter_count: 0, read: 0, received: [], pane_id: null, session_name: null };
+      }
+    }));
     const received = records.flatMap((item, index) => (item.received || []).map(receipt => ({ ...receipt, worker: index, pane_id: item.pane_id, session_name: item.session_name })));
-    const expected = perRequest.map(item => ({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id }));
-    const receiptKey = item => `${item.path}\0${item.payload_digest}\0${item.worker}\0${item.pane_id}`;
-    const expectedKeys = expected.map(receiptKey);
-    const receivedKeys = received.map(receiptKey);
-    const exactReceipts = expected.length === received.length && new Set(expectedKeys).size === expectedKeys.length && expectedKeys.every(key => receivedKeys.includes(key)) && new Set(receivedKeys).size === receivedKeys.length;
+    const expected = perRequest.map(item => ({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id, session_name: item.session_name }));
+    // Session-bound 5-field identities: a receipt from another run, pane or
+    // worker, or any duplicate/foreign entry, fails validation instead of
+    // being counted as independent evidence.
+    const receiptValidation = validateReceipts(expected, received);
+    const exactReceipts = receiptValidation.exact;
+    const receivedKeySet = new Set(received.map(receiptIdentityKey));
     for (const item of perRequest) {
-      const key = receiptKey({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id });
-      if (receivedKeys.includes(key)) continue;
+      const key = receiptIdentityKey({ path: item.instruction_path, payload_digest: item.payload_digest, worker: item.worker, pane_id: item.pane_id, session_name: item.session_name });
+      if (receivedKeySet.has(key)) continue;
       const attempt = attempts.find(candidate => candidate.request_id === item.request_id);
       if (!attempt) continue;
       const receiverRecord = records[item.worker];
@@ -297,8 +341,7 @@ async function main() {
         phase: attempt.phase
       });
     }
-    const receiver = { pasted: records.reduce((sum, item) => sum + item.pasted, 0), entered: records.reduce((sum, item) => sum + item.entered, 0), enter_count: records.reduce((sum, item) => sum + (item.enter_count || 0), 0), read: records.reduce((sum, item) => sum + item.read, 0), exact_receipts: exactReceipts, independent_enter_count: records.every(item => item.enter_count === item.entered), received, workers: records };
-    const resource = process.resourceUsage();
+        const resource = process.resourceUsage();
     const processListing = spawnSync('ps', ['-eo', 'pid=,rss=,pcpu=,args='], { encoding: 'utf8' }).stdout || '';
     const processRows = processListing.split('\n').map(line => line.trim()).filter(line => line.includes(`easy-mcp-plan14-production-${process.pid}`) || line.includes('plan14-codex-worker'));
     const applicationProcesses = processRows.map(line => {
@@ -306,11 +349,17 @@ async function main() {
       return match ? { pid: Number(match[1]), rss_kb: Number(match[2]), cpu_percent: Number(match[3]), command: match[4].slice(0, 160) } : null;
     }).filter(Boolean);
     const measurement = summarizeAttempts(attempts);
-    const output = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, attempts, per_request: perRequest, safety_negatives: safetyNegatives, failures, duration_ms: Date.now() - startedAt, latency_ms: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: sorted.at(-1) || null, samples: sorted.length }, receiver, process_metrics: { user_cpu_us: resource.userCPUTime, system_cpu_us: resource.systemCPUTime, max_rss_kb: resource.maxRSS, worker_processes: records.length, application_process_count: applicationProcesses.length, application_rss_kb: applicationProcesses.reduce((sum, item) => sum + item.rss_kb, 0), application_cpu_percent: applicationProcesses.reduce((sum, item) => sum + item.cpu_percent, 0), processes: applicationProcesses } };
+    const { receiver, executionCompleted } = assembleGateEvidence({ records, perRequest, session, submitted, attempts, count, receiptTimeouts });
+    const latencyMs = { p50: nearestRank(sorted, 0.5), p95: nearestRank(sorted, 0.95), p99: nearestRank(sorted, 0.99), max: sorted.at(-1) || null, samples: sorted.length };
+    const releaseGate = evaluateReleaseGate({ profile, count, eligible: measurement.eligible, submitted, receiver, latencyMs, negativeCases, executionCompleted });
+    const output = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, attempts, per_request: perRequest, safety_negatives: safetyNegatives, failures, duration_ms: Date.now() - startedAt, latency_ms: latencyMs, receiver, receipt_validation: { missing: receiptValidation.missing.length, duplicates: receiptValidation.duplicates.length, foreign: receiptValidation.foreign.length }, execution_completed: executionCompleted, negative_cases: negativeCases, negative_cases_source: negativeCasesSource, release_gate: releaseGate, process_metrics: { user_cpu_us: resource.userCPUTime, system_cpu_us: resource.systemCPUTime, max_rss_kb: resource.maxRSS, worker_processes: records.length, application_process_count: applicationProcesses.length, application_rss_kb: applicationProcesses.reduce((sum, item) => sum + item.rss_kb, 0), application_cpu_percent: applicationProcesses.reduce((sum, item) => sum + item.cpu_percent, 0), processes: applicationProcesses } };
     if (resultFile) atomicWrite(resultFile, output);
-    const summary = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, receiver: { pasted: receiver.pasted, entered: receiver.entered, enter_count: receiver.enter_count, read: receiver.read, exact_receipts: receiver.exact_receipts, independent_enter_count: receiver.independent_enter_count }, safety_negatives: safetyNegatives, failures: failures.slice(0, 3), duration_ms: output.duration_ms, latency_ms: output.latency_ms, process_metrics: output.process_metrics, result_file: resultFile };
+    const summary = { profile, seed, run_id: session, count, workers, eligible: measurement.eligible, submitted, refused, measurement, receiver: { pasted: receiver.pasted, entered: receiver.entered, enter_count: receiver.enter_count, read: receiver.read, exact_receipts: receiver.exact_receipts, independent_enter_count: receiver.independent_enter_count, consumed: receiver.consumed, independent_receipts: receiver.independent_receipts }, safety_negatives: safetyNegatives, failures: failures.slice(0, 3), duration_ms: output.duration_ms, latency_ms: output.latency_ms, execution_completed: executionCompleted, release_gate: { pass: releaseGate.pass, reasons: releaseGate.reasons }, process_metrics: output.process_metrics, result_file: resultFile };
     process.stdout.write(JSON.stringify(resultFile ? summary : output) + '\n');
-    if (submitted !== count || receiver.pasted !== count || receiver.entered !== count || receiver.enter_count !== count || receiver.read !== count || !receiver.independent_enter_count || !exactReceipts) process.exitCode = 1;
+    // Strict-profile runs defer the final verdict to the gate: completed
+    // execution with a failed gate exits 10, incomplete execution 11.
+    if (profile === 'strict' && !releaseGate.pass) process.exitCode = executionCompleted ? 10 : 11;
+    else if (submitted !== count || receiver.pasted !== count || receiver.entered !== count || receiver.enter_count !== count || receiver.read !== count || !receiver.independent_enter_count || !exactReceipts) process.exitCode = 1;
   } finally {
     controller?.close();
     try { run(['kill-session', session], zellijCliEnv || env); } catch {}
@@ -339,5 +388,5 @@ async function main() {
 }
 if (require.main === module) main().catch(error => { console.error(error.stack || error); process.exitCode = 1; });
 
-module.exports = { nearestRank, atomicWrite, readReceiptFiles, activeWorkerCount, normalizeNegativeCases, validateReceipts, evaluateReleaseGate, REQUIRED_NEGATIVE_SCENARIOS };
+module.exports = { nearestRank, atomicWrite, readReceiptFiles, activeWorkerCount, normalizeNegativeCases, validateReceipts, evaluateReleaseGate, assembleGateEvidence, REQUIRED_NEGATIVE_SCENARIOS };
 

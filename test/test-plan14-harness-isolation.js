@@ -145,9 +145,51 @@ test('the negative worker reads private-root instructions only in normal mode', 
   assert.equal(value.received[0].payload_digest, crypto.createHash('sha256').update(contents).digest('hex'));
 });
 
+test('the release gate is integrated through gate-evidence assembly and stays fail-closed', () => {
+  const { assembleGateEvidence, evaluateReleaseGate } = require('../scripts/plan14-production-volume');
+  const session = 'easy-mcp-plan14-production-1-1';
+  const p = index => `/private/instructions/instruction-${index}.txt`;
+  const mk = index => ({ instruction_path: p(index), payload_digest: `d${index}`, worker: 0, pane_id: 1, session_name: session });
+  const perRequest = [mk(1), mk(2)];
+  const goodRecords = [{ pasted: 2, entered: 2, enter_count: 2, read: 2, received: [{ path: p(1), payload_digest: 'd1' }, { path: p(2), payload_digest: 'd2' }], pane_id: 1, session_name: session }];
+  const attempts = [{ outcome: 'confirmed' }, { outcome: 'confirmed' }];
+  const base = { perRequest, session, submitted: 2, attempts, count: 2, receiptTimeouts: [] };
+  const clean = assembleGateEvidence({ ...base, records: goodRecords });
+  assert.equal(clean.receiver.exact_receipts, true);
+  assert.equal(clean.receiver.independent_receipts, true);
+  assert.equal(clean.executionCompleted, true);
+  const negativeCases = Object.fromEntries(['draft', 'menu', 'busy', 'unknown', 'background', 'conflicting_paste', 'replacement_or_revocation', 'slow_or_partial_redraw', 'disconnect_or_crash']
+    .map(name => [name, { source: 'real_disposable_zellij_fixture', status: 'passed', unexpected_effect: false }]));
+  const gate = evaluateReleaseGate({ profile: 'strict', count: 2, eligible: 2, submitted: 2, receiver: clean.receiver, latencyMs: { p95: 500, p99: 900 }, negativeCases, executionCompleted: clean.executionCompleted });
+  assert.deepEqual(gate.reasons.filter(r => !r.startsWith('count_below')), [], 'wired receiver must satisfy every non-count gate condition');
+
+  const crossSession = assembleGateEvidence({ ...base, records: [{ ...goodRecords[0], session_name: 'other-run' }] });
+  assert.equal(crossSession.receiver.independent_receipts, false, 'receipts from another session are not independent evidence');
+  assert.equal(crossSession.receiver.exact_receipts, false);
+
+  const duplicated = assembleGateEvidence({ ...base, records: [{ pasted: 3, entered: 3, enter_count: 3, read: 3, received: [{ path: p(1), payload_digest: 'd1' }, { path: p(1), payload_digest: 'd1' }, { path: p(2), payload_digest: 'd2' }], pane_id: 1, session_name: session }] });
+  assert.equal(duplicated.receiver.exact_receipts, false, 'duplicate application receipts must be rejected');
+  assert.equal(duplicated.receiver.independent_receipts, false);
+
+  const timedOut = assembleGateEvidence({ records: [{ receipt_timeout: true, pasted: 0, entered: 0, enter_count: 0, read: 0, received: [], pane_id: null, session_name: null }], ...base, receiptTimeouts: [{ worker: 0 }] });
+  assert.equal(timedOut.executionCompleted, false, 'a timed-out receiver never completes the strict denominator');
+  assert.equal(timedOut.receiver.independent_enter_count, false);
+  assert.equal(evaluateReleaseGate({ profile: 'strict', count: 2, eligible: 2, submitted: 2, receiver: timedOut.receiver, latencyMs: { p95: 500, p99: 900 }, negativeCases, executionCompleted: timedOut.executionCompleted }).pass, false);
+
+  const openEnded = assembleGateEvidence({ ...base, records: goodRecords, attempts: [{ outcome: 'confirmed' }, { outcome: 'started' }] });
+  assert.equal(openEnded.executionCompleted, false, 'non-terminal attempts fail the strict denominator closed');
+});
+
+test('the negative-cases loader fails closed on unreadable evidence without touching storage', async () => {
+  const env = { ...process.env, PLAN14_RUN_NEGATIVE: undefined, PLAN14_NEGATIVE_CASES_FILE: path.join(os.tmpdir(), `absent-negative-${process.pid}.json`) };
+  const result = spawnSync(process.execPath, [path.join(repo, 'scripts', 'plan14-production-volume.js')], { env, encoding: 'utf8', timeout: 20000 });
+  assert.equal(result.status, 2, 'the volume runner still refuses without its own opt-in flag');
+  assert.match(result.stderr, /negative cases evidence unreadable/);
+});
+
 test('the release gate stays fail-closed against null, NaN and foreign evidence', () => {
   const { evaluateReleaseGate, validateReceipts } = require('../scripts/plan14-production-volume');
-  const baseReceiver = { exact_receipts: true, received: 1000, independent_receipts: true, pasted: 1000, entered: 1000, read: 1000, enter_count: 1000, independent_enter_count: true };
+  const baseReceiver = { exact_receipts: true, received_count: 1000, independent_receipts: true, pasted: 1000, entered: 1000, read: 1000, enter_count: 1000, independent_enter_count: true };
   const negativeCases = Object.fromEntries(['draft', 'menu', 'busy', 'unknown', 'background', 'conflicting_paste', 'replacement_or_revocation', 'slow_or_partial_redraw', 'disconnect_or_crash']
     .map(name => [name, { source: 'real_disposable_zellij_fixture', status: 'passed', unexpected_effect: false }]));
   const base = { profile: 'strict', count: 1000, eligible: 1000, submitted: 1000, receiver: baseReceiver, latencyMs: { p95: 900, p99: 2000 }, negativeCases, executionCompleted: true };
