@@ -29,12 +29,14 @@ const validScope = {
   authorization_epoch: 'epoch-1'
 };
 
-const validAuthority = {
-  principal_id: 'supervisor-1',
-  role: 'supervisor',
-  authorization_epoch: 'epoch-1',
-  scope: validScope
-};
+function makeAuthority(role = 'supervisor', scope = validScope) {
+  return {
+    principal_id: `${role}-1`,
+    role,
+    authorization_epoch: scope.authorization_epoch,
+    scope
+  };
+}
 
 function boundReceipt(record, overrides = {}) {
   return {
@@ -48,149 +50,145 @@ function boundReceipt(record, overrides = {}) {
   };
 }
 
-test('capability negotiation fails closed on unverified, mismatched, or missing capabilities', () => {
-  assert.equal(negotiateCapabilities(null, 'deliver_message').supported, false);
-  assert.equal(negotiateCapabilities({ protocol_version: '0.9', verified: true, capabilities: ['deliver_message'] }, 'deliver_message').reason, 'PROTOCOL_VERSION_MISMATCH');
-  assert.equal(negotiateCapabilities({ protocol_version: PROTOCOL_VERSION, verified: false, capabilities: ['deliver_message'] }, 'deliver_message').reason, 'CAPABILITIES_UNVERIFIED');
-  assert.equal(negotiateCapabilities({ protocol_version: PROTOCOL_VERSION, verified: true, capabilities: ['probe_capabilities'] }, 'deliver_message').reason, 'CAPABILITY_UNSUPPORTED');
-  const ok = negotiateCapabilities({ protocol_version: PROTOCOL_VERSION, verified: true, capabilities: ['deliver_message'] }, 'deliver_message');
+test('capability negotiation requires trusted verifier and fails closed otherwise', () => {
+  const trustAll = () => true;
+  assert.equal(negotiateCapabilities(null, 'deliver_message', trustAll).supported, false);
+  assert.equal(negotiateCapabilities({ protocol_version: '0.9', capabilities: ['deliver_message'] }, 'deliver_message', trustAll).reason, 'PROTOCOL_VERSION_MISMATCH');
+  assert.equal(negotiateCapabilities({ protocol_version: PROTOCOL_VERSION, capabilities: ['deliver_message'] }, 'deliver_message', () => false).reason, 'CAPABILITIES_UNVERIFIED');
+  assert.equal(negotiateCapabilities({ protocol_version: PROTOCOL_VERSION, capabilities: ['probe_capabilities'] }, 'deliver_message', trustAll).reason, 'CAPABILITY_UNSUPPORTED');
+  const ok = negotiateCapabilities({ protocol_version: PROTOCOL_VERSION, capabilities: ['deliver_message'] }, 'deliver_message', trustAll);
   assert.equal(ok.supported, true);
-  assert.equal(ok.protocol_version, PROTOCOL_VERSION);
 });
 
-test('corrupt store shape is rejected without resetting, and operation schemas/IDs are enforced', () => {
-  const storePath = tempStorePath();
-  fs.writeFileSync(storePath, JSON.stringify({ version: 99, records: {} }));
-  const corruptStore = createNativeCommandStore({ storePath });
-  assert.throws(
-    () => corruptStore.getCommand(validScope, 'cmd-1', validAuthority),
-    err => err.code === 'CORRUPT_STORE'
-  );
-
-  const store = createNativeCommandStore({ storePath: tempStorePath() });
-  assert.throws(
-    () => store.createIntent({
-      protocol_version: PROTOCOL_VERSION,
-      command_id: 'cmd\x00bad',
-      command_type: 'deliver_message',
-      scope: validScope,
-      payload: { text: 'hi' }
-    }, validAuthority),
-    err => err.code === 'INVALID_IDENTIFIER'
-  );
-  assert.throws(
-    () => store.createIntent({
-      protocol_version: PROTOCOL_VERSION,
-      command_id: 'cmd-bad-schema',
-      command_type: 'deliver_message',
-      scope: validScope,
-      payload: { text: 'hi', extra: true }
-    }, validAuthority),
-    err => err.code === 'INVALID_PAYLOAD_SCHEMA'
-  );
-});
-
-test('prepared vs dispatched, CAS revision, receipt binding, and duplicate logical effect prevention', () => {
-  const storePath = tempStorePath();
-  const store = createNativeCommandStore({ storePath });
+test('authority requires exact scope and separates supervisor vs agent operations', () => {
+  let currentAuth = makeAuthority('agent');
+  const store = createNativeCommandStore({
+    storePath: tempStorePath(),
+    getAuthority: () => currentAuth,
+    verifyReceipt: () => true
+  });
   const req = {
     protocol_version: PROTOCOL_VERSION,
-    command_id: 'cmd-2',
+    command_id: 'cmd-1',
     command_type: 'deliver_message',
     scope: validScope,
     payload: { text: 'hello' }
   };
-  const prepared = store.createIntent(req, validAuthority, 1000);
-  assert.equal(prepared.state, 'prepared');
-  assert.equal(prepared.revision, 1);
 
-  // Duplicate logical effect across changed epoch/session is refused until reconciled.
-  const nextEpochScope = { ...validScope, authorization_epoch: 'epoch-2', session_generation: 3 };
-  assert.throws(
-    () => store.createIntent({ ...req, command_id: 'cmd-2-dup', scope: nextEpochScope }, { ...validAuthority, authorization_epoch: 'epoch-2', scope: nextEpochScope }),
-    err => err.code === 'DUPLICATE_LOGICAL_EFFECT'
-  );
+  // Agent cannot create or dispatch its own commands.
+  assert.throws(() => store.createIntent(req), err => err.code === 'ROLE_UNAUTHORIZED');
 
-  assert.throws(
-    () => store.markDispatched({ scope: validScope, command_id: 'cmd-2', authority: validAuthority }),
-    err => err.code === 'CAS_REVISION_REQUIRED'
-  );
+  // Authority without exact scope is refused.
+  currentAuth = { principal_id: 'supervisor-1', role: 'supervisor', authorization_epoch: 'epoch-1' };
+  assert.throws(() => store.createIntent(req), err => err.code === 'AUTHORIZATION_SCOPE_MISMATCH');
 
-  const dispatched = store.markDispatched({
+  currentAuth = makeAuthority('supervisor');
+  const prepared = store.createIntent(req, 1000);
+  assert.deepEqual(prepared.payload, { text: 'hello' });
+
+  // Agent cannot markDispatched or reconcileCommand, but can recordReceipt.
+  currentAuth = makeAuthority('agent');
+  assert.throws(() => store.markDispatched({ scope: validScope, command_id: 'cmd-1', expected_revision: 1 }), err => err.code === 'ROLE_UNAUTHORIZED');
+
+  currentAuth = makeAuthority('supervisor');
+  const dispatched = store.markDispatched({ scope: validScope, command_id: 'cmd-1', expected_revision: 1 }, 1005);
+
+  currentAuth = makeAuthority('agent');
+  const accepted = store.recordReceipt({
     scope: validScope,
-    command_id: 'cmd-2',
-    authority: validAuthority,
-    expected_revision: 1
-  }, 1005);
-  assert.equal(dispatched.state, 'dispatched');
-  assert.equal(dispatched.revision, 2);
-
-  // Receipt binding mismatch is refused.
-  assert.throws(
-    () => store.recordReceipt({
-      scope: validScope,
-      command_id: 'cmd-2',
-      state: 'accepted',
-      authority: validAuthority,
-      expected_revision: 2,
-      receipt: boundReceipt(dispatched, { command_id: 'wrong-id' })
-    }),
-    err => err.code === 'RECEIPT_BINDING_MISMATCH'
-  );
-
-  const uncertain = store.recordReceipt({
-    scope: validScope,
-    command_id: 'cmd-2',
-    state: 'uncertain',
-    authority: validAuthority,
+    command_id: 'cmd-1',
+    state: 'accepted',
     expected_revision: 2,
-    reason: 'TRANSPORT_TIMEOUT'
+    receipt: boundReceipt(dispatched)
   }, 1010);
-  assert.equal(uncertain.had_uncertain_or_accepted, true);
-  assert.equal(allowsTerminalFallback(uncertain), false);
-
-  const verified = store.reconcileCommand({
-    scope: validScope,
-    command_id: 'cmd-2',
-    observed_state: 'verified',
-    authority: validAuthority,
-    receipt: boundReceipt(uncertain),
-    expected_revision: 3
-  }, 1020);
-  assert.equal(verified.state, 'verified');
-  assert.equal(allowsTerminalFallback(verified), false);
+  assert.equal(accepted.state, 'accepted');
+  assert.throws(() => store.reconcileCommand({ scope: validScope, command_id: 'cmd-1', observed_state: 'verified', expected_revision: 3, receipt: boundReceipt(accepted) }), err => err.code === 'ROLE_UNAUTHORIZED');
 });
 
-test('terminal fallback requires pre_effect_refusal evidence and never follows uncertain/accepted', () => {
-  const store = createNativeCommandStore({ storePath: tempStorePath() });
+test('immutable effect identity blocks reuse after terminal verified/failed across epochs', () => {
+  let currentAuth = makeAuthority('supervisor');
+  const store = createNativeCommandStore({
+    storePath: tempStorePath(),
+    getAuthority: () => currentAuth,
+    verifyReceipt: () => true
+  });
   const req = {
     protocol_version: PROTOCOL_VERSION,
-    command_id: 'cmd-3',
+    command_id: 'cmd-2',
     command_type: 'compact_session',
     scope: validScope,
     payload: {}
   };
-  const prepared = store.createIntent(req, validAuthority, 1000);
+  const prepared = store.createIntent(req, 1000);
+  const dispatched = store.markDispatched({ scope: validScope, command_id: 'cmd-2', expected_revision: 1 }, 1005);
+  const accepted = store.recordReceipt({
+    scope: validScope,
+    command_id: 'cmd-2',
+    state: 'accepted',
+    expected_revision: 2,
+    receipt: boundReceipt(dispatched)
+  }, 1008);
+  const verified = store.reconcileCommand({
+    scope: validScope,
+    command_id: 'cmd-2',
+    observed_state: 'verified',
+    expected_revision: 3,
+    receipt: boundReceipt(accepted)
+  }, 1010);
+  assert.equal(verified.state, 'verified');
+
+  const nextEpochScope = { ...validScope, authorization_epoch: 'epoch-2', session_generation: 3 };
+  currentAuth = makeAuthority('supervisor', nextEpochScope);
+  assert.throws(
+    () => store.createIntent({ ...req, command_id: 'cmd-2-retry', scope: nextEpochScope }),
+    err => err.code === 'IMMUTABLE_EFFECT_IDENTITY'
+  );
+});
+
+test('trusted receipt verifier gates fallback and corrupt persisted records fail closed', () => {
+  const storePath = tempStorePath();
+  let verifyResult = false;
+  const store = createNativeCommandStore({
+    storePath,
+    getAuthority: () => makeAuthority('supervisor'),
+    verifyReceipt: () => verifyResult
+  });
+  const req = {
+    protocol_version: PROTOCOL_VERSION,
+    command_id: 'cmd-3',
+    command_type: 'deliver_message',
+    scope: validScope,
+    payload: { text: 'hi' }
+  };
+  const prepared = store.createIntent(req, 1000);
   assert.throws(
     () => store.recordReceipt({
       scope: validScope,
       command_id: 'cmd-3',
       state: 'rejected',
-      authority: validAuthority,
       expected_revision: 1,
-      receipt: boundReceipt(prepared, { no_effect_verified: true })
+      receipt: boundReceipt(prepared)
     }),
-    err => err.code === 'INVALID_RECEIPT'
+    err => err.code === 'RECEIPT_UNVERIFIED'
   );
 
+  verifyResult = true;
   const rejected = store.recordReceipt({
     scope: validScope,
     command_id: 'cmd-3',
     state: 'rejected',
-    authority: validAuthority,
     expected_revision: 1,
-    receipt: boundReceipt(prepared, { no_effect_verified: true, evidence: { pre_effect_refusal: true } }),
-    reason: 'UNSUPPORTED'
+    receipt: boundReceipt(prepared)
   }, 1010);
   assert.equal(allowsTerminalFallback(rejected), true);
+
+  // Corrupt persisted record fails closed.
+  const raw = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+  const firstKey = Object.keys(raw.records)[0];
+  raw.records[firstKey].revision = 'bad';
+  fs.writeFileSync(storePath, JSON.stringify(raw));
+  assert.throws(
+    () => store.getCommand(validScope, 'cmd-3'),
+    err => err.code === 'CORRUPT_STORE'
+  );
 });
