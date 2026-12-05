@@ -210,12 +210,24 @@ test('default-off discovery performs no tracker access and hides the writer on e
 
 test('opt-in discovery against the live schema shape stays fail-closed with zero mutations', async t => {
   const f = await fixtureServer(t, { probeEnabled: true, declared: false });
-  await harness.waitForAsync(async () => ghCalls(f.log).length > 0, 10000, 'read-only discovery calls');
+  // Wait for the whole bounded discovery sequence, not just the first call:
+  // introspection, then a repository probe and a label query, all read-only.
+  await harness.waitForAsync(async () => {
+    const calls = ghCalls(f.log);
+    return calls.length >= 3 &&
+      calls.some(call => Array.isArray(call) && call.join(' ').includes('__type(')) &&
+      calls.some(call => Array.isArray(call) && call.join(' ').includes('viewerCanCreateIssues'));
+  }, 10000, 'read-only discovery calls');
   const calls = ghCalls(f.log);
   assert.equal(calls.includes('MUTATION_ATTEMPT'), false);
   assert.equal(calls.every(call => Array.isArray(call)), true);
   assert.equal(calls.every(call => !/mutation\s*\(/.test(call.join(' '))), true);
   assert.ok(calls.some(call => call.join(' ').includes('viewerCanCreateIssues')));
+  // The adapter never selects a capability field GitHub's schema does not
+  // declare, so it can never be rejected wholesale for an invented field.
+  assert.equal(calls.every(call => !call.join(' ').includes('viewerCanUpdateIssues') &&
+    !call.join(' ').includes('viewerCanLabelIssues') &&
+    !call.join(' ').includes('viewerMutationCapabilities')), true);
   // The verified live schema declares only create, so write capability stays
   // unproven even for an ADMIN viewer, on every surface.
   const write = await writeState(f.mcp, master);
