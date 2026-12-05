@@ -1375,6 +1375,113 @@ test('GH-17: redraw recheck cannot cross revocation, replacement or capture fail
   }
 });
 
+test('GH-17: authorization revocation during redraw recheck stays fail-closed', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-prepaste-revoke-'));
+  let captures = 0;
+  let authorizationReads = 0;
+  const calls = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'prepaste-revoke' }, tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson,
+    exec: async (file, args) => {
+      calls.push(args);
+      if (!args.includes('dump-screen')) return { stdout: '', stderr: '' };
+      captures += 1;
+      const stdout = captures === 2 ? 'incomplete frame' :
+        '› Ask Codex to do anything\nGPT low · /repo · ? for shortcuts';
+      return { stdout, stderr: '' };
+    }
+  });
+  try {
+    await assert.rejects(() => controller.sendMessage(
+      'tab:1/pane:1', ['tab:1/pane:1'], 'revoke before paste', {
+        authorization: () => {
+          authorizationReads += 1;
+          return {
+            enabled: authorizationReads < 5,
+            project_root: '/repo',
+            allow_unknown_readiness: false,
+            read_only: false
+          };
+        },
+        project_root: '/repo'
+      }
+    ), /authorization was revoked/);
+    assert.ok(authorizationReads >= 5);
+    assert.equal(calls.some(args => args.includes('paste') || args.includes('write')), false);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
+test('GH-17: process replacement during redraw recheck blocks terminal effects', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-prepaste-replace-'));
+  const stable = paneJson.replace(
+    '"process_identity":{"family":"codex","source":"fixture_process"}',
+    '"process_identity":{"family":"codex","pid":4242,"start_time_ticks":100,"source":"fixture_process"}'
+  );
+  const replacement = stable.replace('"start_time_ticks":100', '"start_time_ticks":101');
+  let captures = 0;
+  let screens = 0;
+  const calls = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'prepaste-replace' }, tempRoot,
+    execSync: (file, args) => {
+      if (args[0] === '--version') return 'zellij 0.40';
+      captures += 1;
+      return captures === 3 ? replacement : stable;
+    },
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('dump-screen')) screens += 1;
+      const stdout = args.includes('dump-screen')
+        ? (screens === 2 ? 'incomplete frame' :
+          '› Ask Codex to do anything\nGPT low · /repo · ? for shortcuts')
+        : '';
+      return { stdout, stderr: '' };
+    }
+  });
+  try {
+    await assert.rejects(() => controller.sendMessage(
+      'tab:1/pane:1', ['tab:1/pane:1'], 'do not cross replacement'
+    ), /target changed or was replaced|continuity unavailable/);
+    assert.equal(calls.some(args => args.includes('paste') || args.includes('write')), false);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
+test('GH-17: redraw inventory errors refuse delivery without terminal effects', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-prepaste-error-'));
+  let captures = 0;
+  let screens = 0;
+  const calls = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'prepaste-error' }, tempRoot,
+    execSync: (file, args) => {
+      if (args[0] === '--version') return 'zellij 0.40';
+      captures += 1;
+      if (captures >= 3) throw new Error('inventory unavailable');
+      return paneJson;
+    },
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('dump-screen')) screens += 1;
+      const stdout = args.includes('dump-screen')
+        ? (screens === 2 ? 'incomplete frame' :
+          '› Ask Codex to do anything\nGPT low · /repo · ? for shortcuts')
+        : '';
+      return { stdout, stderr: '' };
+    }
+  });
+  try {
+    const requestId = '00000000-0000-4000-8000-000000000097';
+    await assert.rejects(() => controller.sendMessage(
+      'tab:1/pane:1', ['tab:1/pane:1'], 'do not send on capture error', {
+        request_id: requestId
+      }
+    ), /target changed or was replaced|continuity unavailable/);
+    assert.equal(calls.some(args => args.includes('paste') || args.includes('write')), false);
+    assert.equal(controller.getDeliveryStatus(requestId).transport_state, 'not_attempted');
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
 test('zellij: Codex working editor requires explicit steering mode', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-codex-steer-test-'));
   let screen = '• Working (2m 25s • esc to interrupt)\n› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
