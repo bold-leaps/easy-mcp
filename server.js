@@ -105,7 +105,7 @@ state.nativeTelemetryForAgent = agentId => nativeTelemetry.snapshotForAgent(agen
 // dashboard path intentionally avoids synchronous refreshes, but an entirely
 // cold cache otherwise renders an empty agent panel and leaves every toggle
 // without a target until a later asynchronous refresh completes.
-if (ZELLIJ.available) ZELLIJ.listPanes(true);
+// Initial inventory is collected asynchronously before listening below.
 const currentWorkspace = () => workspaceId(state.projectRoot);
 function authenticateCoordinationPrincipal(credential) {
   let principal = coordination.authenticate(credential, TOKEN, oauthTokens);
@@ -203,13 +203,13 @@ function applyAuthorizationLayers(report, layers = {}) {
   }
   return report;
 }
-function restoreWorkspace(record, workspace, rememberedOptIn = state.rememberedEnablementSessionOptIn === true, layers = {}) {
+function restoreWorkspace(record, workspace, rememberedOptIn = state.rememberedEnablementSessionOptIn === true, layers = {}, observation = null) {
   const grants = Array.isArray(record?.grants) ? record.grants : [];
   const preferences = Array.isArray(record?.pending) ? record.pending : [];
   const eligible = rememberedOptIn === true && record?.policy === 'on' && record.revoked !== true;
   const skipped = record?.revoked === true ? 'remembered_enablement_revoked' : record?.policy !== 'on' ? 'workspace_policy_disabled' : 'remembered_enablement_disabled';
   const result = eligible
-    ? ZELLIJ.restoreRememberedAgents(grants, workspace, preferences)
+    ? ZELLIJ.restoreRememberedAgents(grants, workspace, preferences, observation)
     : {
       enabledAgents: [], restored: 0, skipped, present: unknownPresent(skipped),
       details: grants.map(item => ({ agent_id: item?.agent_id || null, state: record?.revoked === true ? 'revoked' : 'policy_disabled', reason: record?.revoked === true ? 'remembered_enablement_revoked' : 'remembered_enablement_disabled', source: record?.revoked === true ? 'durable_revocation' : 'remembered_grant', observed_at: item?.revoked_at || null, recorded_at: item?.revoked_at || item?.observed_at || null, requires_rebind: true })),
@@ -260,7 +260,7 @@ if (managedLaunch.handoff) state.rememberEnabledAgents = initialRecord.policy ==
 state.rememberedEnablementSessionOptIn = state.rememberEnabledAgents === true;
 if (state.rememberEnabledAgents) {
   state.rememberedAgents = initialRecord.grants;
-  state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace, state.rememberedEnablementSessionOptIn);
+  state.enablementRestore = restoreWorkspace(initialRecord, initialWorkspace, state.rememberedEnablementSessionOptIn, {}, { panes: [], complete: false, observedAt: Date.now(), error: "initial_observation_pending" });
   invalidateReplacedRegistrations(state.enablementRestore.details);
   state.enabledAgents = state.enablementRestore.enabledAgents;
   state.rememberedAuthorizedAgents = [...state.enabledAgents];
@@ -302,7 +302,7 @@ if (managedLaunch.handoff) {
   if (JSON.stringify(verified) !== JSON.stringify(managedLaunch.handoff.tunnel)) throw new Error('managed restart endpoint changed');
 }
 const TOOLS = createTools(state, activateProject, ZELLIJ, { issueReporting, serverRestart });
-function reconcileRememberedWorkspace() {
+function reconcileRememberedWorkspace(observation) {
   const workspace = currentWorkspace();
   const record = durableWorkspaceRecord(workspace);
   const config = loadConfig();
@@ -317,7 +317,7 @@ function reconcileRememberedWorkspace() {
   // this process to change its live authorization. Only an explicit local
   // opt-in (or startup/workspace activation) may enable remembered grants.
   const sessionReport = state.ephemeralAuthorizationGrants?.length && ZELLIJ.available
-    ? ZELLIJ.verifySessionAuthorizations(state.ephemeralAuthorizationGrants)
+    ? ZELLIJ.verifySessionAuthorizations(state.ephemeralAuthorizationGrants, observation)
     : { complete: true, evidence: 'no_session_grants', observed_at: null, retained: [...ephemeral], details: [] };
   if (state.rememberedEnablementSessionOptIn !== true) {
     // A memory-only session keeps its human selections, but it is still worth
@@ -372,7 +372,7 @@ function reconcileRememberedWorkspace() {
     };
     return;
   }
-  const report = restoreWorkspace(record, workspace, true);
+  const report = restoreWorkspace(record, workspace, true, {}, observation);
   state.enablementRestore = report;
   // Preference rows are never evidence about a live process; only durable
   // grant decisions compared against the fresh inventory can change authority.
@@ -397,7 +397,31 @@ function reconcileRememberedWorkspace() {
   // Keep the source sets bounded to the live authorization set.
   state.ephemeralAuthorizedAgents = [...sessionIds].filter(agentId => state.enabledAgents.includes(agentId));
 }
-const rememberedReconciliationTimer = setInterval(reconcileRememberedWorkspace, 5000);
+let reconciliationInFlight = null;
+function refreshRememberedWorkspace() {
+  if (state.restartPending) return Promise.resolve();
+  if (reconciliationInFlight) return reconciliationInFlight;
+  const scope = currentWorkspace();
+  // Do not publish an observation over a concurrent local selection or
+  // project change. Durable revocation is reread by reconciliation.
+  const signature = () => JSON.stringify([currentWorkspace(), state.workspaceGeneration,
+    state.rememberedEnablementSessionOptIn, state.ephemeralAuthorizationGrants, state.rememberedAgentWorkspaces[scope]]);
+  const before = signature();
+  const durableBefore = JSON.stringify(loadConfig().rememberedAgentWorkspaces?.[scope] ?? null);
+  reconciliationInFlight = ZELLIJ.refreshInventory().then(observation => {
+    if (!state.restartPending && before === signature()) {
+      // A newer durable policy must not acquire authorization from an
+      // inventory started under the previous policy. Still apply revocation.
+      const unchanged = durableBefore === JSON.stringify(loadConfig().rememberedAgentWorkspaces?.[scope] ?? null);
+      reconcileRememberedWorkspace(unchanged ? observation : {
+        panes: [], complete: false, observedAt: Date.now(), error: 'durable_policy_changed'
+      });
+    }
+  }).catch(() => logEvent('warn', 'agent_reconciliation_failed', { category: 'inventory_unavailable' }))
+    .finally(() => { reconciliationInFlight = null; });
+  return reconciliationInFlight;
+}
+const rememberedReconciliationTimer = setInterval(() => { void refreshRememberedWorkspace(); }, 5000);
 rememberedReconciliationTimer.unref?.();
 let contextRecoveryCache = null;
 let contextRecoveryInFlight = null;
@@ -1280,6 +1304,7 @@ function shutdown(exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   try { if (exitCode === RESTART_EXIT) supervisorRuntime?.quiesce(); else supervisorRuntime?.stop(); } catch {}
+  clearInterval(rememberedReconciliationTimer);
   try { ZELLIJ.close(); } catch {}
   logEvent('info', 'server_stopping', { reason: exitCode === RESTART_EXIT ? 'managed_restart' : 'signal' });
   cleanupMeta();
@@ -1303,7 +1328,8 @@ server.on('error', (err) => {
   throw err;
 });
 
-server.listen(PORT, '127.0.0.1', () => {
+// Bound initial observation before publishing startup readiness.
+refreshRememberedWorkspace().then(() => server.listen(PORT, '127.0.0.1', () => {
   try {
     fs.mkdirSync(path.dirname(serverMetaFile), { recursive: true, mode: 0o700 });
     fs.writeFileSync(serverMetaFile, JSON.stringify({
@@ -1330,4 +1356,4 @@ server.listen(PORT, '127.0.0.1', () => {
     : startTunnel(state.tunnelMode, PORT, TOKEN, state);
   Promise.resolve(tunnelStartup).then(() => serverRestart.markReady()).catch(err => { state.tunnelError = err.message; });
   if (state.skipJail) console.log('WARNING: --dangerously-skip-jail is ON. The AI can access the whole machine.');
-});
+}));

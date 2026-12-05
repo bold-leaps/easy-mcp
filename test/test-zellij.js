@@ -185,7 +185,7 @@ test('zellij: sends file-backed instructions and reads scrollback', async () => 
     exec: async (file, args) => {
       calls.push([file, ...args]);
       if (args.includes('paste')) screen = `› ${args.at(-1)}\nGPT low · /tmp · ? for shortcuts`;
-      if (args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13') screen = 'old\nlatest';
+      if (args.includes('action') && args.includes('write') && args.at(-1) === '13') screen = 'old\nlatest';
       if (args.includes('dump-screen')) return { stdout: screen, stderr: '' };
       return { stdout: '', stderr: '' };
     }
@@ -240,7 +240,7 @@ test('zellij: supervisor submits one proven pending paste without repasting', as
     });
     assert.equal(result.delivery_state, 'submitted');
     assert.equal(calls.filter(args => args.includes('paste')).length, 0);
-    assert.equal(calls.filter(args => args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13').length, 1);
+    assert.equal(calls.filter(args => args.includes('action') && args.includes('write') && args.at(-1) === '13').length, 1);
     assert.equal(deliveryStore.get(requestId).enter_attempted_proof, true);
     deliveryStore.upsert({ ...record, transport_state: 'paste_accepted', delivery_state: 'unknown', enter_attempted_proof: false });
     assert.equal(deliveryStore.get(requestId).transport_state, 'submitted');
@@ -296,7 +296,7 @@ test('zellij: pending Enter is CAS-bound and timeout remains uncertain', async (
     workspaceGeneration: () => 'generation-a',
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson,
     exec: async (file, args) => {
-      if (args[0] === 'action' && args[1] === 'write') { writeCount += 1; throw new Error('fixture Enter timeout'); }
+      if (args.includes('action') && args.includes('write')) { writeCount += 1; throw new Error('fixture Enter timeout'); }
       return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
     }
   });
@@ -376,7 +376,7 @@ test('zellij: wrapped Codex draft after a delayed redraw submits exactly once wi
     const sent = await controller.sendMessage(agentId, [agentId], 'test a delayed wrapped redraw');
     assert.equal(sent.delivery_state, 'submitted');
     assert.equal(calls.filter(args => args.includes('paste')).length, 1);
-    assert.equal(calls.filter(args => args[1] === 'write' && args.at(-1) === '13').length, 1);
+    assert.equal(calls.filter(args => args.includes('write') && args.at(-1) === '13').length, 1);
     assert.equal(afterPasteCaptures, 2);
     const status = controller.getDeliveryStatus(sent.request_id);
     assert.equal(status.enter_attempted, true);
@@ -405,7 +405,7 @@ test('zellij: flattened Codex post-paste redraw settles before the single Enter'
           screen = `Worked for 9m 38s • 16:36› ${instruction}  GPT-5.6-Luna medium · ~/repos/ai/easy-mcp · Read agent instructions  Goal achieved (3m) · ⚠ 1 warning · f2 to view`;
         }
       }
-      if (args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
+      if (args.includes('action') && args.includes('write') && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
       return { stdout: args.includes('list-panes') || (!args.includes('action') && !args.includes('dump-screen')) ? paneJson : args.includes('dump-screen') ? screen : '', stderr: '' };
     }
   });
@@ -413,7 +413,7 @@ test('zellij: flattened Codex post-paste redraw settles before the single Enter'
     const sent = await controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'flattened redraw must settle');
     assert.equal(sent.delivery_state, 'submitted');
     assert.equal(calls.filter(args => args.includes('paste')).length, 1);
-    assert.equal(calls.filter(args => args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13').length, 1);
+    assert.equal(calls.filter(args => args.includes('action') && args.includes('write') && args.at(-1) === '13').length, 1);
     assert.ok(dumpCount >= 2);
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
@@ -950,7 +950,7 @@ test('zellij: safe delivery lifecycle refuses busy panes and detects replacement
     exec: async (file, args) => {
       calls.push(args);
       if (args.includes('paste')) screen = `› ${args.at(-1)}\nGPT low · /tmp · ? for shortcuts`;
-      if (args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
+      if (args.includes('action') && args.includes('write') && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
       return args.includes('dump-screen') ? { stdout: screen, stderr: '' } : { stdout: '', stderr: '' };
     }
   });
@@ -1124,7 +1124,7 @@ test('zellij: transient incomplete inventory retries read-only and writes termin
     exec: async (file, args) => {
       calls.push(args);
       if (args.includes('paste')) screen = `› ${args.at(-1)}\nGPT low · /tmp · ? for shortcuts`;
-      if (args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
+      if (args.includes('action') && args.includes('write') && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
       return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
     }
   });
@@ -1133,7 +1133,7 @@ test('zellij: transient incomplete inventory retries read-only and writes termin
     const sent = await controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'retry the read-only inventory');
     assert.equal(sent.delivery_state, 'submitted');
     assert.equal(calls.filter(args => args.includes('paste')).length, 1);
-    assert.equal(calls.filter(args => args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13').length, 1);
+    assert.equal(calls.filter(args => args.includes('action') && args.includes('write') && args.at(-1) === '13').length, 1);
     assert.ok(captures >= 4);
     const log = fs.readFileSync(getLoggerSettings().file, 'utf8');
     assert.match(log, /"event":"agent_inventory_observation"/);
@@ -1180,7 +1180,7 @@ test('zellij: conflicting human draft after paste blocks Enter', async () => {
   try {
     await assert.rejects(() => controller.sendMessage('tab:1/pane:1', ['tab:1/pane:1'], 'must not overwrite human text'), /could not verify the pasted instruction/);
     assert.equal(calls.filter(args => args.includes('paste')).length, 1);
-    assert.equal(calls.some(args => args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13'), false);
+    assert.equal(calls.some(args => args.includes('action') && args.includes('write') && args.at(-1) === '13'), false);
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
@@ -1297,7 +1297,7 @@ test('zellij: explicit model prompt action verifies navigation and removes menu'
     exec: async (file, args) => {
       calls.push(args);
       if (args.includes('dump-screen')) return { stdout: modelMenu(), stderr: '' };
-      if (args[0] === 'action' && args[1] === 'write') {
+      if (args.includes('action') && args.includes('write')) {
         if (args.at(-1) === '66') selected += 1;
         else if (args.at(-1) === '65') selected -= 1;
         else if (args.at(-1) === '13') menuVisible = false;
@@ -1316,7 +1316,7 @@ test('zellij: explicit model prompt action verifies navigation and removes menu'
     assert.equal(result.menu_removed, true);
     assert.equal(result.task_readiness, 'ready');
     assert.equal(result.model_change_verified, false);
-    const writes = calls.filter(args => args[0] === 'action' && args[1] === 'write');
+    const writes = calls.filter(args => args.includes('action') && args.includes('write'));
     assert.deepEqual(writes.map(args => args.slice(-3)), [
       ['27', '91', '66'], ['27', '91', '66'], ['--pane-id', 'terminal_1', '13']
     ]);
@@ -1347,7 +1347,7 @@ test('zellij: status polling reports a candidate without sending terminal input'
   assert.equal(writes.length, 1);
   assert.ok(writes[0].includes('dump-screen'));
   assert.ok(!writes[0].includes('--full'));
-  assert.ok(!writes.some(args => args[1] === 'write' || args[1] === 'paste'));
+  assert.ok(!writes.some(args => args.includes('write') || args.includes('paste')));
 });
 
 test('zellij: model prompt action refuses absent confirmation, wrong project, and read-only input', async () => {
@@ -1359,7 +1359,7 @@ test('zellij: model prompt action refuses absent confirmation, wrong project, an
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"Codex","pane_command":"codex"'),
     exec: async (file, args) => {
       if (args.includes('dump-screen')) return { stdout: 'Ordinary command output', stderr: '' };
-      if (args[1] === 'write') writeCount += 1;
+      if (args.includes('write')) writeCount += 1;
       return { stdout: '', stderr: '' };
     }
   });
@@ -1400,7 +1400,7 @@ test('zellij: concurrent model prompt actions serialize to one menu selection', 
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"Codex","pane_command":"codex"'),
     exec: async (file, args) => {
       if (args.includes('dump-screen')) return { stdout: screen(), stderr: '' };
-      if (args[1] === 'write') {
+      if (args.includes('write')) {
         if (args.at(-1) === '66') selected += 1;
         if (args.at(-1) === '13') { enterCount += 1; visible = false; }
       }
@@ -1434,7 +1434,7 @@ test('zellij: uncertain model action is recorded and never replayed after restar
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : paneJson.replace('"title":"Codex"', '"title":"Codex","pane_command":"codex"'),
     exec: async (file, args) => {
       if (args.includes('dump-screen')) return { stdout: screen, stderr: '' };
-      if (args[1] === 'write') {
+      if (args.includes('write')) {
         writeCalls += 1;
         if (args.at(-1) === '66') throw new Error('injected navigation timeout');
       }
@@ -1476,7 +1476,7 @@ test('zellij: a replaced pane stops model navigation before Enter', async () => 
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : panes,
     exec: async (file, args) => {
       if (args.includes('dump-screen')) return { stdout: screen, stderr: '' };
-      if (args[1] === 'write') {
+      if (args.includes('write')) {
         writes += 1;
         panes = panes.replace('"title":"Codex"', '"title":"replacement"');
       }
@@ -1515,7 +1515,7 @@ test('zellij: per-agent send lock recovers after concurrent success and failure'
         if (pasteCount === 1) throw new Error('simulated paste failure');
         screen = `› ${args.at(-1)}\nGPT low · /tmp · ? for shortcuts`;
       }
-      if (args[0] === 'action' && args[1] === 'write' && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
+      if (args.includes('action') && args.includes('write') && args.at(-1) === '13') screen = '› Ask Codex to do anything\nGPT low · /tmp · ? for shortcuts';
       return { stdout: '', stderr: '' };
     }
   });
