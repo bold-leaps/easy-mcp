@@ -12,6 +12,8 @@ const passedNegativeCases = Object.fromEntries(scenarios.map(name => [name, { st
 
 test('harness uses nearest-rank percentiles and preserves missing, duplicate, and foreign receipts', () => {
   assert.equal(nearestRank([40, 10, 30, 20], 0.95), 40);
+  assert.equal(nearestRank([40, NaN, 30], 0.95), null);
+  assert.equal(nearestRank([40, -1, 30], 0.95), null);
   const expected = [{ path: 'a', payload_digest: 'd', worker: 0, pane_id: 'p' }];
   assert.equal(validateReceipts(expected, []).missing.length, 1);
   assert.equal(validateReceipts(expected, [expected[0], expected[0]]).duplicates.length, 1);

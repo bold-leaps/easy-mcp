@@ -185,7 +185,8 @@ test('R16-A1: real production server.js with disposable nonempty zellij inventor
   fs.mkdirSync(binDir, { recursive: true });
   const panesFile = path.join(testHome, 'panes.json');
   const modeFile = path.join(testHome, 'mode.txt');
-  const project = path.resolve(__dirname, '..');
+  const project = path.join(testHome, 'project');
+  fs.mkdirSync(project);
   const session = `r16-a1-${process.pid}-${Date.now()}`;
   const agent1 = harness.spawnAgentProcess({ binDir, name: 'codex', cwd: project, paneId: 1, session });
   const agent2 = harness.spawnAgentProcess({ binDir, name: 'codex', cwd: project, paneId: 2, session });
@@ -277,10 +278,12 @@ test('R16-A1: real production server.js with disposable nonempty zellij inventor
   } finally {
     if (tui) tui.stop();
     http.globalAgent.destroy();
-    try { agent1.kill('SIGKILL'); } catch {}
-    try { agent2.kill('SIGKILL'); } catch {}
-    try { srv.stdout?.destroy(); srv.stderr?.destroy(); srv.kill('SIGKILL'); srv.unref(); } catch {}
-    await Promise.race([new Promise(resolve => srv.on('exit', resolve)), new Promise(r => setTimeout(r, 300))]);
+    // spawnAgentProcess returns { file, child }, not a ChildProcess.
+    // Await every exact fixture process before removing its private root.
+    await harness.stopServer(srv);
+    await Promise.all([harness.stopServer(agent1.child), harness.stopServer(agent2.child)]);
+    assert.equal(harness.processAlive(agent1.child.pid), false);
+    assert.equal(harness.processAlive(agent2.child.pid), false);
     fs.rmSync(testHome, { recursive: true, force: true });
   }
 });

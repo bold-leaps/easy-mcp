@@ -149,10 +149,10 @@ test('the release gate is integrated through gate-evidence assembly and stays fa
   const { assembleGateEvidence, evaluateReleaseGate } = require('../scripts/plan14-production-volume');
   const session = 'easy-mcp-plan14-production-1-1';
   const p = index => `/private/instructions/instruction-${index}.txt`;
-  const mk = index => ({ instruction_path: p(index), payload_digest: `d${index}`, worker: 0, pane_id: 1, session_name: session });
+  const mk = index => ({ instruction_path: p(index), payload_digest: `d${index}`, worker: 0, pane_id: 1, session_name: session, request_id: `r${index}` });
   const perRequest = [mk(1), mk(2)];
   const goodRecords = [{ pasted: 2, entered: 2, enter_count: 2, read: 2, received: [{ path: p(1), payload_digest: 'd1' }, { path: p(2), payload_digest: 'd2' }], pane_id: 1, session_name: session }];
-  const attempts = [{ outcome: 'confirmed' }, { outcome: 'confirmed' }];
+  const attempts = [{ outcome: 'confirmed', request_id: 'r1' }, { outcome: 'confirmed', request_id: 'r2' }];
   const base = { perRequest, session, submitted: 2, attempts, count: 2, receiptTimeouts: [] };
   const clean = assembleGateEvidence({ ...base, records: goodRecords });
   assert.equal(clean.receiver.exact_receipts, true);
@@ -178,6 +178,8 @@ test('the release gate is integrated through gate-evidence assembly and stays fa
 
   const openEnded = assembleGateEvidence({ ...base, records: goodRecords, attempts: [{ outcome: 'confirmed' }, { outcome: 'started' }] });
   assert.equal(openEnded.executionCompleted, false, 'non-terminal attempts fail the strict denominator closed');
+  const duplicateAttempts = assembleGateEvidence({ ...base, records: goodRecords, attempts: [attempts[0], attempts[0]] });
+  assert.equal(duplicateAttempts.executionCompleted, false, 'duplicate attempt ids cannot establish completion');
 });
 
 test('the negative-cases loader fails closed on unreadable evidence without touching storage', async () => {
@@ -262,6 +264,9 @@ test('duplicate negative-case names, invalid envelopes, counters, identities and
   assert.ok(evaluateReleaseGate({ ...gateBase, receiver: foreignBinding.receiver }).reasons.includes('foreign_receipt_bindings'));
   assert.ok(evaluateReleaseGate({ ...gateBase, unclassifiedFailures: 1 }).reasons.includes('unclassified_failures_present'));
   assert.ok(evaluateReleaseGate({ ...gateBase, unclassifiedFailures: NaN }).reasons.includes('unclassified_failures_present'));
+  assert.ok(evaluateReleaseGate({ ...gateBase, unclassifiedFailures: -1 }).reasons.includes('unclassified_failures_present'));
+  assert.ok(evaluateReleaseGate({ ...gateBase, eligible: 3 }).reasons.includes('invalid_denominators'));
+  assert.ok(evaluateReleaseGate({ ...gateBase, eligible: 0, submitted: 0, confirmed: 0 }).reasons.includes('invalid_denominators'));
 
   // The plan ratio: >=99.9% confirmed of eligible, exact counts per confirmed.
   const ratioReceiver = (confirmedCount) => ({ exact_receipts: true, received_count: confirmedCount, consumed: confirmedCount, confirmed: confirmedCount, pasted: confirmedCount, entered: confirmedCount, read: confirmedCount, enter_count: confirmedCount, independent_enter_count: true, independent_receipts: true });

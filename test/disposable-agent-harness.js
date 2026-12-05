@@ -107,11 +107,20 @@ function setTransportMode(modeFile, mode) {
   fs.writeFileSync(modeFile, mode);
 }
 
+// A test launched through the live MCP shell inherits its kept-tunnel ID,
+// public URL and managed-launch state. Never let a disposable fixture adopt
+// that endpoint or create a recovery tunnel when its private registry is empty.
+function isolatedServerEnvironment(source = process.env) {
+  const inherited = Object.fromEntries(Object.entries(source).filter(([key]) =>
+    !/^(?:EASY_MCP_|ZELLIJ|HOME$|USERPROFILE$)/.test(key)));
+  return { ...inherited, EASY_MCP_TUNNEL: 'none', EASY_MCP_KEEP_TUNNEL: '0',
+    EASY_MCP_TUNNEL_ID: '', EASY_MCP_PUBLIC_URL: '' };
+}
+
 function serverEnvironment({ home, port, project, session, zellijBin, admin, socketDir = null, extra = {} }) {
   // Strip any ambient Zellij identity so a disposable server can never bind
   // the operator's real session.
-  const inherited = { ...process.env };
-  for (const key of ['ZELLIJ', 'ZELLIJ_SESSION_NAME', 'ZELLIJ_SESSION_ID', 'ZELLIJ_PANE_ID', 'ZELLIJ_SOCKET_DIR', 'EASY_MCP_ZELLIJ_SESSION', 'EASY_MCP_ZELLIJ_BIN']) delete inherited[key];
+  const inherited = isolatedServerEnvironment();
   return {
     ...inherited,
     ZELLIJ: '1',
@@ -126,6 +135,7 @@ function serverEnvironment({ home, port, project, session, zellijBin, admin, soc
     EASY_MCP_ADMIN_SECRET: admin,
     EASY_MCP_TUNNEL: 'none',
     EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage'),
+    EASY_MCP_LOG_DIR: path.join(home, 'logs'),
     ...(socketDir ? { ZELLIJ_SOCKET_DIR: socketDir } : {}),
     ...(extra || {})
   };
@@ -318,6 +328,7 @@ module.exports = {
   writePanes,
   writeZellijShim,
   setTransportMode,
+  isolatedServerEnvironment,
   serverEnvironment,
   transportEnvironment,
   createDisposableSession,

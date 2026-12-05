@@ -41,3 +41,14 @@ test('responsiveness shims self-limit: no unbounded fixture may be spawned by th
   const unbounded = lane.split('\n').filter(line => line.includes('process.on("SIGTERM"') && !line.includes('process.exit(0)'));
   assert.deepEqual(unbounded, [], 'no SIGTERM-ignoring shim may lack a self-exit deadline');
 });
+
+
+test('disposable server environment cannot inherit live tunnel, credentials or managed generation', () => {
+  const env = h.isolatedServerEnvironment({ PATH: '/fixture/bin', HOME: '/operator',
+    EASY_MCP_KEEP_TUNNEL: '1', EASY_MCP_TUNNEL_ID: 'live-id',
+    EASY_MCP_PUBLIC_URL: 'https://live.invalid', EASY_MCP_TOKEN: 'live-token',
+    EASY_MCP_MANAGED_GENERATION: 'live-generation', EASY_MCP_AGENT_STORAGE_DIR: '/operator/state',
+    ZELLIJ_SESSION_NAME: 'live-session' });
+  assert.deepEqual(env, { PATH: '/fixture/bin', EASY_MCP_TUNNEL: 'none',
+    EASY_MCP_KEEP_TUNNEL: '0', EASY_MCP_TUNNEL_ID: '', EASY_MCP_PUBLIC_URL: '' });
+});

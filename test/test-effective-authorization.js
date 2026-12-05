@@ -10,7 +10,7 @@ const { spawn } = require('child_process');
 // Collision-free port allocation: the previous fixed random ranges flaked
 // when concurrent lanes (or the full suite in another worktree) bound the
 // same port. These tests keep their own server lifecycle; only ports change.
-const { freePort } = require('./disposable-agent-harness');
+const { freePort, isolatedServerEnvironment, stopServer } = require('./disposable-agent-harness');
 
 function request(port, route, method, body, admin) {
   return new Promise((resolve, reject) => {
@@ -36,11 +36,7 @@ function waitForStart(child, port) {
   });
 }
 
-async function stop(child) {
-  if (!child || child.exitCode != null) return;
-  child.kill('SIGTERM');
-  await new Promise(resolve => { const timer = setTimeout(resolve, 3000); child.once('exit', () => { clearTimeout(timer); resolve(); }); });
-}
+const stop = stopServer;
 
 function fakeZellij(bin, modeFile) {
   const file = path.join(bin, 'zellij');
@@ -53,7 +49,7 @@ echo '[{"id":0,"tab_id":0,"tab_name":"Fixture","title":"codex","pane_command":"c
 }
 
 function envFor(home, port, admin, bin, project, modeFile) {
-  return { ...process.env, HOME: home, EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: project, EASY_MCP_TOKEN: 'fixture-token', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage'), ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'fixture-effective-auth', EASY_MCP_ZELLIJ_SESSION: 'fixture-effective-auth', PATH: `${bin}:${process.env.PATH}`, FAKE_ZELLIJ_MODE_FILE: modeFile };
+  return { ...isolatedServerEnvironment(), HOME: home, EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: project, EASY_MCP_TOKEN: 'fixture-token', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage'), EASY_MCP_LOG_DIR: path.join(home, 'logs'), ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'fixture-effective-auth', EASY_MCP_ZELLIJ_SESSION: 'fixture-effective-auth', PATH: `${bin}:${process.env.PATH}`, FAKE_ZELLIJ_MODE_FILE: modeFile };
 }
 
 test('disposable server preserves ephemeral grants and does not adopt external remembered policy', async () => {
@@ -142,7 +138,7 @@ test('disposable server startup with unavailable Zellij does not retain remember
   fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ rememberedAgentWorkspaces: { [workspace]: { version: 2, policy: 'on', revoked: false, revision: 1, grants: [{ agent_id: 'tab:0/pane:0' }] } }, rememberEnabledAgents: true }));
   const admin = 'fixture-effective-auth-unavailable-admin';
   const port = await freePort();
-  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env: { ...process.env, HOME: home, EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: project, EASY_MCP_TOKEN: 'fixture-token', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage'), ZELLIJ: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-tunnel'], { env: { ...isolatedServerEnvironment(), HOME: home, EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: project, EASY_MCP_TOKEN: 'fixture-token', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage'), EASY_MCP_LOG_DIR: path.join(home, 'logs'), ZELLIJ: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await waitForStart(child, port);
     const settings = await request(port, '/api/settings', 'GET', null, admin);

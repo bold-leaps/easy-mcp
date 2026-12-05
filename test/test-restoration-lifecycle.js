@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { freePort, startServer, stopServer, processAlive } = require('./disposable-agent-harness');
+const { freePort, startServer, stopServer, processAlive, isolatedServerEnvironment } = require('./disposable-agent-harness');
 
 function request(port, route, method, body, admin) {
   return new Promise((resolve, reject) => {
@@ -23,7 +23,7 @@ test('disposable server startup and A-to-B-to-A workspace switching preserve rev
   const configDir = path.join(home, '.easy-mcp'); fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ rememberedAgentWorkspaces: { [rootA]: { version: 2, policy: 'on', revoked: true, revision: 4, grants: [{ agent_id: 'tab:1/pane:1' }] } }, rememberEnabledAgents: true }));
   const port = await freePort(); const admin = 'fixture-restoration-admin';
-  const env = { ...process.env, HOME: home, EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: rootA, EASY_MCP_TOKEN: 'fixture-token', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage') };
+  const env = { ...isolatedServerEnvironment(), HOME: home, EASY_MCP_HOME: home, EASY_MCP_PORT: String(port), EASY_MCP_PROJECT: rootA, EASY_MCP_TOKEN: 'fixture-token', EASY_MCP_ADMIN_SECRET: admin, EASY_MCP_TUNNEL: 'none', EASY_MCP_AGENT_STORAGE_DIR: path.join(home, 'agent-storage'), EASY_MCP_LOG_DIR: path.join(home, 'logs') };
   let child = null;
   try {
     // Deterministic startup: the harness resolves only on the real ready
