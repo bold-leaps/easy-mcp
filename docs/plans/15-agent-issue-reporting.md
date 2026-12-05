@@ -256,6 +256,7 @@ later durable/authorization packages.
     receipt, and verified-readback transitions.
   - [x] C6c: one report orchestration service holds one reservation across
     multiple effects and stops on an uncertain or non-verified receipt.
+  - [x] C6g (GitHub #8): durable operation receipt integrity. Reproduced wrong-target receipt, false read-back promotion and direct transition bypass on `d92dc56`; reject mismatched immutable effect/issue, enforce exact persisted true read-back before verification inside the transaction, require uncertain -> receipt -> verified, and fail closed on malformed historical verified records. Five new regression controls; reporting/store/tracker/proof/service suite 65/65 passed in isolated fixtures. No remote effects or live reporting activation; external acceptance remains open.
   - [x] C6f: unchanged matches require complete read-back metadata before
     verified status; public receipts expose sanitized references, type, labels,
     fingerprint, and search completeness.
