@@ -61,5 +61,6 @@ Version current remembered-enabled record format. Migrate trusted existing recor
 - Browser restart, server restart, new tunnel with pinned server identity, two servers with identical agent IDs, multiple ChatGPT conversations: correct monitoring list and destination, no cross-server notification.
 - Observer attempts enable/rebind or inspect unauthorized workspace: denied. Browser cancellation/queue pause does not revoke agent authorization or cancel tasks.
 - Isolated full Node tests and browser mock integration; disposable same-session restart acceptance, then explicitly authorized live test.
+- [x] P07-UNAVAILABLE-01: disposable server without Zellij reports the specific zellij_unavailable reason, no restored or authorized agents, unknown presence/no observation timestamp, and retains remembered preferences. The focused startup control passed 1/1 after correcting the obsolete aggregate reason assertion; no live grants or production settings changed.
 
 Acceptance: after the human enables remembered grants for a workspace, stopping and starting Easy MCP in that workspace restores only verified surviving approved agents, reports missing/replaced/uncertain ones, and the extension resumes matching monitoring subscriptions without broadening permissions or rerouting queued input.

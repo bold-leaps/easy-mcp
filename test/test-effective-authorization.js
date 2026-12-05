@@ -143,7 +143,20 @@ test('disposable server startup with unavailable Zellij does not retain remember
     await waitForStart(child, port);
     const settings = await request(port, '/api/settings', 'GET', null, admin);
     assert.deepEqual(settings.enabledAgents, []);
-    assert.equal(settings.enablementRestore.skipped, 'some_grants_not_restored');
+    // No Zellij transport means no current observation, not a complete
+    // inventory in which some grants failed identity reconciliation.
+    const restore = settings.enablementRestore;
+    assert.equal(restore.skipped, 'zellij_unavailable');
+    assert.equal(restore.restored, 0);
+    assert.deepEqual(restore.authorized_agent_ids, []);
+    assert.deepEqual(restore.restored_agent_ids, []);
+    assert.equal(restore.observed_at, null);
+    assert.deepEqual(restore.present, {
+      agent_ids: null, unsupported_agent_ids: null, observed_at: null,
+      complete: false, reason: 'zellij_unavailable'
+    });
+    assert.ok(restore.desired_agent_ids.includes('tab:0/pane:0'),
+      'transport unavailability must preserve the remembered preference');
   } finally {
     await stop(child);
     fs.rmSync(home, { recursive: true, force: true });
