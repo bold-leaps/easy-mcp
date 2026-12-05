@@ -9,6 +9,18 @@ const { spawnSync } = require('node:child_process');
 const store = require('../lib/persistent-store');
 const move = require('../lib/windows-metadata-move');
 
+test('Windows native helper protects and verifies owner-only metadata ACLs', { skip: process.platform !== 'win32' }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-move-acl-'));
+  const file = path.join(root, 'journal.json');
+  try {
+    fs.writeFileSync(file, '{}');
+    move.protectWindowsPrivatePath(root);
+    move.protectWindowsPrivatePath(file);
+    assert.doesNotThrow(() => move.assertWindowsPrivateFile(root));
+    assert.doesNotThrow(() => move.assertWindowsPrivateFile(file));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('Windows metadata publication creates and replaces literal Unicode paths, and survives fresh process reads', { skip: process.platform !== 'win32' }, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "easy-mcp-move-'ș-"));
   const file = path.join(root, "agent's journal.json");
@@ -90,4 +102,17 @@ test('native helper failures never fall back to rename or report publication', (
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('native helper provenance is checked before any child process starts', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-move-provenance-'));
+  const source = path.join(root, 'journal.tmp');
+  const destination = path.join(root, 'journal.json');
+  try {
+    fs.writeFileSync(source, 'new');
+    assert.throws(() => move.replaceWindowsMetadata(source, destination, {
+      helperSha256: '0'.repeat(64),
+      spawnSync: () => { throw new Error('child must not start'); }
+    }), /provenance mismatch/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

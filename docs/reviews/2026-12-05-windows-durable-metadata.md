@@ -72,3 +72,20 @@ by Node's POSIX mode argument and remains an explicit limitation.
   the available connector could not verify/set the required native issue type;
   labels-only creation would violate the repository's canonical reporting
   policy.
+
+## Follow-up correction
+
+Issue #18 supplied a native Rust feasibility result. The follow-up replaces
+PowerShell with a packaged, SHA-256-pinned Rust executable, adds reproducible
+MSVC `/Brepro`, static CRT and no-PDB build settings, validates paths before
+replacement, and uses the helper to protect and verify Windows ACLs for
+pending-Enter metadata. Two clean builds produced the same hash. The complete
+persistence path measured 20/20 writes with a 30.43 ms median and 36.21 ms
+p95. Focused metadata, locking, delivery, pending-Enter, and Zellij lanes pass
+96 tests with two documented skips.
+
+Independent follow-up review found and prompted correction of permissive
+unsupported-ACE handling and the undeclared VC runtime dependency. Residual
+open items are the pinned clean-machine SDK/MSVC build environment, pathname
+TOCTOU and ancestor-reparse coverage, hostile-ACL regression coverage, live
+native delivery, and power-loss testing. Integration and restart remain open.

@@ -1,0 +1,12 @@
+[package]
+name = "easy-mcp-windows-metadata-move"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[profile.release]
+codegen-units = 1
+debug = false
+lto = true
+panic = "abort"
+strip = "symbols"

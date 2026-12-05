@@ -18,6 +18,7 @@ const { handleRpc } = require('../lib/mcp');
 const { ROOT: TASK_ROOT, getTask } = require('../lib/agent-tasks');
 const { configure, getLoggerSettings } = require('../lib/logger');
 const deliveryStore = require('../lib/delivery-store');
+const { protectWindowsPrivatePath } = require('../lib/windows-metadata-move');
 
 const paneJson = JSON.stringify([
   { id: 0, tab_id: 0, tab_name: 'Work', title: 'shell', pane_command: 'bash', pane_cwd: '/tmp', is_focused: false, is_plugin: false, is_exited: false, exited: false, is_suppressed: false, is_selectable: true },
@@ -30,7 +31,9 @@ function pendingRecord(controller, tempRoot, requestId, projectRoot = '/repo') {
   const file = path.join(tempRoot, `instruction-${requestId}.txt`);
   const content = 'pending continuation body';
   const digest = crypto.createHash('sha256').update(content).digest('hex');
+  protectWindowsPrivatePath(tempRoot);
   fs.writeFileSync(file, content, { mode: 0o600 });
+  protectWindowsPrivatePath(file);
   return {
     request_id: requestId,
     agent_id: pane.agentId,
@@ -56,6 +59,15 @@ function pendingRecord(controller, tempRoot, requestId, projectRoot = '/repo') {
     failed_phase: 'paste_accepted', enter_attempted_proof: false,
     evidence: [{ state: 'prepared' }, { state: 'paste_accepted' }]
   };
+}
+
+async function stopChild(child) {
+  if (child.exitCode !== null) return;
+  await new Promise(resolve => {
+    const timer = setTimeout(resolve, 2000);
+    child.once('exit', () => { clearTimeout(timer); resolve(); });
+    child.kill('SIGTERM');
+  });
 }
 
 test('zellij: parses terminal panes and disambiguates duplicate tab names', () => {
@@ -89,7 +101,7 @@ test('zellij: installed metadata uses terminal_command for worker discovery', ()
   assert.equal(pane.agentId, 'tab:3/pane:8');
 });
 
-test('zellij: pane-scoped environment binding separates duplicate command and cwd workers', async () => {
+test('zellij: pane-scoped environment binding separates duplicate command and cwd workers', { skip: process.platform === 'win32' }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pane-binding-'));
   const worker = path.join(root, 'codex-worker.js');
   fs.writeFileSync(worker, 'setInterval(() => {}, 1000);\n');
@@ -110,7 +122,7 @@ test('zellij: pane-scoped environment binding separates duplicate command and cw
     assert.notEqual(first.processIdentity.pid, second.processIdentity.pid);
     assert.equal(unbound.processIdentity, null);
   } finally {
-    for (const child of children) child.kill('SIGTERM');
+    await Promise.all(children.map(stopChild));
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -276,9 +288,11 @@ test('zellij: pending Enter refuses a changed durable reference, invalid expiry 
     deliveryStore.upsert({ ...record, instruction_reference: { ...record.instruction_reference, retention_expires_at: 'invalid' } });
     await assert.rejects(submit, /missing, expired, or out of scope/);
     deliveryStore.upsert(record);
-    fs.chmodSync(record.path, 0o644);
-    await assert.rejects(submit, /private file/);
-    fs.chmodSync(record.path, 0o600);
+    if (process.platform !== 'win32') {
+      fs.chmodSync(record.path, 0o644);
+      await assert.rejects(submit, /private file/);
+      fs.chmodSync(record.path, 0o600);
+    }
     changeDuringCapture = true;
     await assert.rejects(submit, /record changed before Enter/);
     assert.equal(writeCount, 0);
@@ -483,7 +497,8 @@ test('zellij: expired unresolved instructions leave a durable tombstone before c
 });
 
 test('zellij: agent MCP tools are conditional and target enabled agents', async () => {
-  const state = { projectRoot: '/tmp', skipJail: false, readOnly: false, disableShell: true, disabledTools: [], enabledAgents: [] };
+  const projectRoot = path.resolve(os.tmpdir());
+  const state = { projectRoot, skipJail: false, readOnly: false, disableShell: true, disabledTools: [], enabledAgents: [] };
   const fakeZellij = {
     available: true,
     snapshot: enabled => ({ available: true, panes: [{ agentId: 'tab:1/pane:1', label: 'Codex', title: 'Codex', enabled: enabled.includes('tab:1/pane:1') }] }),
@@ -572,7 +587,7 @@ test('zellij: agent MCP tools are conditional and target enabled agents', async 
   assert.strictEqual(JSON.parse(await taskStatusToolImpl.run({ task_id: task.task_id })).state, 'completed');
   const verification = JSON.parse(await taskVerifyToolImpl.run({ task_id: task.task_id, outcome: 'verified', evidence: 'Independent test evidence', scope: 'unit test' }));
   assert.strictEqual(verification.verification.outcome, 'verified');
-  assert.strictEqual(verification.verification.project_root, '/tmp');
+  assert.strictEqual(verification.verification.project_root, projectRoot);
   fs.rmSync(task.result_path, { force: true });
 
   state.enabledAgents = [];

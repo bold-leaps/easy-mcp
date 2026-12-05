@@ -22,6 +22,7 @@ test.after(() => fs.rmSync(TEST_STORAGE, { recursive: true, force: true }));
 
 const { createZellijController } = require('../lib/zellij');
 const deliveryStore = require('../lib/delivery-store');
+const { protectWindowsPrivatePath } = require('../lib/windows-metadata-move');
 
 const SESSION = 'pending-correct';
 const PANE_ONE = { id: 1, tab_id: 1, tab_name: 'Work', title: 'Codex', pane_command: 'bash', process_identity: { family: 'codex', source: 'fixture_process' }, pane_cwd: '/repo', is_focused: true, is_plugin: false, exited: false, is_exited: false, is_held: false, is_suppressed: false, is_selectable: true };
@@ -62,8 +63,10 @@ function seedPending(tempRoot, h, { agentId = 'tab:1/pane:1', fileMode = 0o600 }
   const pane = h.controller.snapshot([]).panes.find(item => item.agentId === agentId);
   const file = path.join(tempRoot, `instruction-${requestId}.txt`);
   const content = 'pending continuation body';
+  protectWindowsPrivatePath(tempRoot);
   fs.writeFileSync(file, content, { mode: 0o600 });
   fs.chmodSync(file, fileMode);
+  if (fileMode === 0o600) protectWindowsPrivatePath(file);
   const digest = crypto.createHash('sha256').update(content).digest('hex');
   const record = {
     request_id: requestId,

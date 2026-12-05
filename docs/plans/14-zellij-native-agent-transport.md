@@ -342,6 +342,39 @@ Current installed versions, exact checksum asset name/content, actual server fea
 
 Independent review evidence (2026-12-05): Node 24.18.0 on native Windows reproduced the original directory `fsync` failure as `EPERM`; the candidate publication tests and nine locking tests passed. Fresh-process Unicode replacement and file-backed delivery passed. Ten measured journal writes took 1.14–1.42 s each on this host because PowerShell is started for every update. Microsoft documents `MOVEFILE_WRITE_THROUGH` as waiting for the move to be flushed to disk before return, but this review does not treat it as a stronger or universal power-loss guarantee than that documented contract; same-directory operation avoids the documented cross-volume copy path. Native-helper failure, timeout, termination and unconfirmed completion are tested as fail-closed with no fallback. Pending-Enter still has a separate Windows incompatibility because it assumes POSIX permission bits; live native terminal delivery and power-loss testing remain outstanding.
 
+P14-WINDOWS-JOURNAL follow-up (2026-12-05, issue #18):
+
+- [x] P14-WJ-SOURCE: checked-in Rust source and lockfile build the helper with
+  no third-party crates on native Windows.
+- [x] P14-WJ-DISTRIBUTION: the release executable is packaged at a fixed
+  package-relative path, so end users do not need Rust.
+- [ ] P14-WJ-PROVENANCE: runtime rejects missing, symlinked, non-regular, or
+  SHA-256-mismatched helpers; two clean builds produced the identical pinned
+  hash `5b02c828fad88507d3408d59f6b42b22716411da9bd215918384b6eb29864737`.
+  Toolchain pinning and static CRT packaging are implemented, but the pinned
+  Windows SDK/MSVC build environment still needs a maintained clean-machine
+  acceptance gate.
+- [ ] P14-WJ-PATHS: native and Node boundaries reject unsafe source/destination
+  paths and do not permit cross-volume copy or shell/PATH resolution. A
+  pathname TOCTOU window and complete ancestor-reparse test matrix remain open.
+- [x] P14-WJ-BOUNDS: helper execution uses a fixed executable, bounded output,
+  hidden window, no shell, and a 15-second timeout.
+- [x] P14-WJ-FAIL-CLOSED: failure, timeout, termination, missing confirmation,
+  and unsafe path cases preserve the existing no-fallback journal semantics.
+- [ ] P14-WJ-ACL: pending-Enter now establishes and verifies a protected
+  Windows DACL for the instruction directory/file and retains POSIX checks on
+  POSIX hosts. Hostile callback/object ACE and malformed-ACL regressions remain
+  open.
+- [x] P14-WJ-REGRESSION: metadata, locking, delivery, pending-Enter and
+  Zellij focused lanes pass 96 tests with two documented skips (one opt-in
+  live matrix and one Windows `/proc` fixture).
+- [x] P14-WJ-LATENCY: complete journal writes measured 20/20, median 30.43 ms,
+  p95 36.21 ms, max 41.29 ms on this host.
+- [ ] P14-WJ-LIVE: native installed-agent delivery, Windows crash/power-loss
+  testing, and managed restart continuity remain outstanding.
+- [ ] P14-WJ-INTEGRATION: independent review of this follow-up, current-main
+  synchronization, main integration, and managed restart remain outstanding.
+
 - [x] P14-NARROW-FOOTER: preserve measured physical wrap boundaries in merged Codex footer proof (`38d313f`); the 48-column disposable Zellij 0.44.1 snapshot split `shortcuts` over two rows. Exact instruction matching and unsafe-footer checks remain required. Captured regression and 8/8 capability tests passed; the actual merged observation-manager test passed after the correction. Additional opt-in production-controller cases passed individually across runs but were not consistently green: intermittent disposable inventory/session disappearance refused delivery before authorization could be established. Do not mark the full live acceptance, rollback or 1,000-attempt release gate complete on this evidence.
 
 Six-worktree integration (2026-12-05): tested source `38d313f` passed all bounded lanes (headless TUI 1, browser 100, core 620; 721 passed, 0 failed, 12 opt-in skips), plus PiG Python outbox 19/19. Final separately isolated real-Zellij runs: 4/6 pass, two pre-delivery fresh inventory refusals; earlier combined runs demonstrated successful receipts for those cases but also intermittent session loss. The real merged-footer observation regression passes. Engineering integration is authorized by the owner; live release acceptance remains open and no service restart, remote push or production report mutation was performed. No subagents were used; supervisor self-reviewed its own additional corrections, rather than claiming an additional independent reviewer.
