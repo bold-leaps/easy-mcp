@@ -154,7 +154,7 @@ P15-B — gh adapter and tracker capability (depends A): explicit tracker node i
     label names on exact-issue read-back.
   - [x] B6d: locked, closed, native-type-conflicting, and ambiguous existing
     candidates refuse mutation during adversarial fake-gh preflight.
-  - [ ] B6b: role, configuration, disabled-tracker, and safe label setup gates.
+  - [x] B6b: role, configuration, disabled-tracker, and safe label setup gates.
   - [ ] B6c: authorized disposable tracker proof and external acceptance.
 
 P15-B1–B4 are verified only against the hermetic fake `gh` fixture; no real
