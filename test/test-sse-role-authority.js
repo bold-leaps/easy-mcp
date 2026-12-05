@@ -77,6 +77,14 @@ test('disposable SSE endpoint tokens preserve the originating role, path, stream
     const agentMcp=await open('/mcp',registration.body.token);
     const observerOld=await open('/sse',observer.body.token);
     const masterOld=await open('/sse',MASTER);
+    for(const endpoint of [agentOld,agentMcp,observerOld,masterOld]){
+      assert.notEqual(endpoint.token,registration.body.token);
+      assert.notEqual(endpoint.token,observer.body.token);
+      assert.notEqual(endpoint.token,MASTER);
+      assert.equal(endpoint.path.includes(registration.body.token),false);
+      assert.equal(endpoint.path.includes(observer.body.token),false);
+      assert.equal(endpoint.path.includes(MASTER),false);
+    }
     for(const [ep,role] of [[agentOld,'agent'],[agentMcp,'agent'],[observerOld,'observer'],[masterOld,'supervisor']]){
       const list=await getResult(ep,rpc('tools/list',10));
       assert.equal(list.result._meta.role,role,'endpoint capability must preserve the authenticated role');
@@ -124,6 +132,7 @@ test('SSE binding expires on workspace/session generation change and reauthentic
   const open=()=>authority.open({principal:current,credential:'fixture-original-credential',endpoint:'/messages'});
   const resolve=b=>authority.authorize({id:b.id,credential:b.token,endpoint:'/messages',method:'POST'});
   const first=open();assert.equal(resolve(first).role,'agent');
+  assert.equal(JSON.stringify(first).includes('fixture-original-credential'),false);
   current={...current,session_generation:2};assert.equal(resolve(first),null);
   const second=open();project='/other';assert.equal(resolve(second),null);
   project='/fixture';const third=open();current=null;assert.equal(resolve(third),null);
