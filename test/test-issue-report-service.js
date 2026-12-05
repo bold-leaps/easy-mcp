@@ -331,4 +331,59 @@ test('safe label setup gate refuses invalid label ids before tracker preflight',
   assert.equal(result.state, 'refused');
   assert.equal(result.reason, 'LABEL_SETUP_UNAVAILABLE');
   assert.equal(prepared, false);
+
+  let acceptedPrepared = false;
+  const acceptedTracker = {
+    async prepareReport() {
+      acceptedPrepared = true;
+      return {
+        search_complete: { all_states: true, pagination_complete: true,
+          repository_verified: true, legacy_search_complete: true },
+        decision: { action: 'existing', candidate: { number: 7,
+          url: 'https://github.com/acme/easy-mcp/issues/7',
+          native_type: 'Bug', native_type_id: 'IT_bug',
+          labels: ['kind:bug'], repository_verified: true } }
+      };
+    }
+  };
+  const acceptedService = createIssueReportService({ tracker: acceptedTracker,
+    reporting_policy: reportingPolicy,
+    store: createIssueReportStore(),
+    native_type: 'Bug', native_type_id: 'IT_bug',
+    label_ids: ['LA_kwDO-123_abc'], label_names: ['kind:bug'] });
+  const accepted = await acceptedService.report({ ...input(),
+    correlation_key: 'service-b6b-labels-hyphen-underscore',
+    validated_request: { ...request, problem_key: 'label-hyphen-underscore-ok' } });
+  assert.equal(acceptedPrepared, true);
+  assert.equal(accepted.state, 'existing');
+});
+
+test('policy disabled between reopen and comment preserves durable uncertainty', async () => {
+  let policy = { ...reportingPolicy };
+  const tracker = {
+    async prepareReport() {
+      return {
+        search_complete: { all_states: true, pagination_complete: true,
+          repository_verified: true, legacy_search_complete: true },
+        decision: { action: 'reopen', candidate: { number: 43,
+          url: 'https://github.com/acme/easy-mcp/issues/43',
+          native_type: 'Bug', native_type_id: 'IT_bug',
+          labels: [], repository_verified: true } }
+      };
+    },
+    async reopenIssue() {
+      policy = { enabled: false, reason: 'tracker_issues_disabled' };
+      return { state: 'verified', operation_id: 'report-' + 'f'.repeat(24), issue_number: 43,
+        url: 'https://github.com/acme/easy-mcp/issues/43',
+        native_type: 'Bug', native_type_id: 'IT_bug', labels: [] };
+    },
+    async commentIssue() { throw new Error('must not run after policy disabled'); }
+  };
+  const service = createIssueReportService({ tracker,
+    get_reporting_policy: () => policy, store: createIssueReportStore(),
+    native_type: 'Bug', native_type_id: 'IT_bug' });
+  const result = await service.report({ ...input(),
+    correlation_key: 'service-b6b-policy-between-effects',
+    validated_request: { ...request, problem_key: 'policy-disabled-between-effects' } });
+  assert.equal(result.state, 'uncertain');
 });
