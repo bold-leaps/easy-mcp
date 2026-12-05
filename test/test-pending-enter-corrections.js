@@ -33,17 +33,18 @@ function panesJson(mutate) {
   return JSON.stringify(panes);
 }
 
-function harness(tempRoot, { screen = '', mutateLate = null, lateAfterExecCalls = Infinity } = {}) {
+function harness(tempRoot, { screen = '', mutateLate = null, lateAfterExecCalls = Infinity, onInventory = null, screenProvider = null } = {}) {
   const calls = [];
   let execCount = 0;
   const controller = createZellijController({
     env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: SESSION }, tempRoot,
     workspaceGeneration: () => 'generation-a',
     execSync: (file, args) => args[0] === '--version' ? 'zellij 0.44.1' : panesJson(execCount > lateAfterExecCalls ? mutateLate : null),
+    ...(onInventory ? { inventoryExec: async () => { await onInventory(execCount); return { stdout: panesJson() }; } } : {}),
     exec: async (file, args) => {
       calls.push(args);
       execCount += 1;
-      return { stdout: args.includes('dump-screen') ? screen : '', stderr: '' };
+      return { stdout: args.includes('dump-screen') ? (screenProvider ? screenProvider() : screen) : '', stderr: '' };
     }
   });
   return {
@@ -153,5 +154,23 @@ test('supplementary: pending intent requires the durable uncertain paste-accepte
     const h = harness(tempRoot, { screen: `› ${instructionFor(file)}\nGPT low · /repo · ? for shortcuts` });
     await assert.rejects(() => h.controller.submitPending('tab:1/pane:1', ['tab:1/pane:1'], requestId, { confirmation: true, project_root: '/repo', authorization: auth }), /not proven|not ready|paste/);
     assert.equal(h.enterWrites(), 0);
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
+test('pending Enter refuses a human edit during its final asynchronous inventory', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-pending-final-edit-'));
+  try {
+    const boot = harness(tempRoot);
+    const { requestId, file } = seedPending(tempRoot, boot);
+    let screen = `› ${instructionFor(file)}\nGPT low · /repo · ? for shortcuts`;
+    const h = harness(tempRoot, {
+      onInventory: async count => { if (count >= 2) screen = '› unrelated human draft\nGPT low · /repo · ? for shortcuts'; },
+      screenProvider: () => screen
+    });
+    await assert.rejects(() => h.controller.submitPending('tab:1/pane:1', ['tab:1/pane:1'], requestId,
+      { confirmation: true, project_root: '/repo', authorization: auth }), /exact current owned composer/);
+    assert.equal(h.enterWrites(), 0);
+    assert.equal(h.pastes(), 0);
+    assert.equal(deliveryStore.getCurrent(requestId).enter_attempted_proof, false);
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });

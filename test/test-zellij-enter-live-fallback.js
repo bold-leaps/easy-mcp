@@ -90,7 +90,8 @@ for(const mode of ['normal','merged']){
         const proofs=durable.evidence.filter(e=>e.state==='composer_verified');
         assert.equal(proofs.length,1);
         assert.equal(durable.evidence.filter(e=>e.state==='enter_attempted').length,1);
-        if(fault==='silent'){assert.ok(baselineCount>=1&&baselineCount<=2);assert.ok(['direct_capture','fresh_structured_snapshot'].includes(proofs[0].observation_source));}
+        if(fault==='silent'){// One baseline, at most one lossy-dump recovery, and at most one final fresh proof.
+          assert.ok(baselineCount>=1&&baselineCount<=3);assert.ok(['direct_capture','fresh_structured_snapshot'].includes(proofs[0].observation_source));}
         await controller.sendMessage(agentId,[agentId],text,{project_root:work,correlation_key:session});
         const final=JSON.parse(fs.readFileSync(receipt,'utf8'));
         assert.equal(final.pasted,1);assert.equal(final.enter_count,1);
