@@ -331,7 +331,10 @@ const issueReporting = createIssueReportingRuntime({
   // successful bounded discovery refresh proves the current capability.
   getProof: policy => reportingProof.get(policy),
   createService: spec => createGithubIssueReportService({ ...spec,
-    store: reportingStore, gh_path: loadIssueReportingPolicy().ghPath }),
+    store: reportingStore, gh_path: loadIssueReportingPolicy().ghPath,
+    // The writer is bound to the same short-lived proof the capability surface
+    // reports: same current policy revision, same fixed executable, unexpired.
+    get_proof: policy => reportingProof.get(policy) }),
   readReceipt: ({ operation_id, scope }) => {
     const record = reportingStore.getReport(operation_id, scope);
     return { operation_id: record.id, state: record.public_state || record.state, kind: record.report_kind,

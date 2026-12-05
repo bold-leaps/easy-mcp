@@ -224,3 +224,35 @@ test('the proof uses only the fixed executable named by the human-owned policy',
   assert.equal(rejected.reason, 'tracker_gh_path_invalid');
   assert.equal(rejected.ghPath, 'gh');
 });
+
+test('proof evidence binds the fixed executable and the schema-declared capability fields', async () => {
+  const f = fixture({ discovery: { capability_fields: ['viewerCanCreateIssues'] } });
+  const evidence = await f.proof.refresh();
+  assert.equal(evidence.executable, 'gh');
+  assert.deepEqual(evidence.capability_fields, ['viewerCanCreateIssues']);
+
+  // A policy that pins a different fixed executable produces proof for that
+  // executable only: a writer bound to another path cannot reuse it.
+  const pinned = readReportingPolicy({ ...config, reportingTracker: {
+    ...config.reportingTracker, gh_path: '/opt/pinned/gh' } });
+  const seen = [];
+  const proof = createGithubIssueProof({ getPolicy: () => pinned,
+    trackerFactory: (identity, policy) => {
+      seen.push(policy.ghPath);
+      return {
+        probe: async () => ({ identity: pinned.identity, identity_verified: true,
+          issues_enabled: true, native_types: [{ id: 'IT_Bug', name: 'Bug' },
+            { id: 'IT_feature', name: 'Feature' }] }),
+        labelDiscovery: async () => ({ labels: [], mutation_capabilities: capability(),
+          capability_fields: ['viewerCanCreateIssues', 'viewerCanUpdateIssues',
+            'viewerCanLabelIssues'] })
+      };
+    } });
+  const bound = await proof.refresh();
+  assert.equal(bound.executable, '/opt/pinned/gh');
+  assert.deepEqual(bound.capability_fields, ['viewerCanCreateIssues',
+    'viewerCanUpdateIssues', 'viewerCanLabelIssues']);
+  assert.deepEqual(seen, ['/opt/pinned/gh']);
+  assert.equal(reportingCapability(pinned, bound).available, true);
+  assert.equal(reportingCapability(readReportingPolicy(config), bound).available, false);
+});

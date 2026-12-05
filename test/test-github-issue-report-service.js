@@ -195,3 +195,63 @@ test('verified labels and native type reach the effect after fresh proof', async
   assert.equal(tracker.effects[0].native_type, nativeType.name);
   assert.equal(tracker.effects[0].native_type_id, nativeType.id);
 });
+
+// Fresh policy/executable/proof binding. A capability proof is only usable while
+// it is unexpired, bound to the current policy revision, and bound to the same
+// fixed executable the writer will actually invoke.
+const boundProof = { write_verified: true, identity_verified: true, host: identity.host,
+  owner: identity.owner, repository: identity.repository, repository_id: identity.repository_id,
+  policy_revision: 'fixture-policy-1', executable: 'gh' };
+
+function bound(tracker, options = {}) {
+  return createGithubIssueReportService({ identity, nativeType, tracker,
+    store: createIssueReportStore(), budget: { admit: () => ({ admitted: true }) },
+    getPolicy: options.getPolicy || (() => policy),
+    get_proof: 'get_proof' in options ? options.get_proof : () => boundProof });
+}
+
+test('a writer only acts on a fresh proof bound to the current policy and executable', async () => {
+  for (const [value, label] of [[null, 'absent'],
+      [{ ...boundProof, policy_revision: 'fixture-policy-0' }, 'stale policy revision'],
+      [{ ...boundProof, executable: '/other/gh' }, 'other executable'],
+      [{ ...boundProof, write_verified: false }, 'unverified write'],
+      [{ ...boundProof, repository_id: 'R_Other' }, 'other destination']]) {
+    const tracker = trackerStub();
+    await assert.rejects(() => bound(tracker, { get_proof: () => value }).report(inputFor(identity)),
+      error => error instanceof GithubIssueReportServiceError &&
+        error.code === 'TRACKER_PROOF_STALE', label);
+    assert.equal(tracker.effects.length, 0, label);
+  }
+  const accepted = trackerStub();
+  const result = await bound(accepted).report(inputFor(identity));
+  assert.equal(result.state, 'created');
+  assert.equal(accepted.effects.length, 1);
+});
+
+test('the tracker executable must be the executable the human-owned policy names', async () => {
+  const tracker = trackerStub();
+  const moved = bound(tracker, { getPolicy: () => ({ ...policy, ghPath: '/opt/pinned/gh' }) });
+  await assert.rejects(() => moved.report(inputFor(identity)), error =>
+    error.code === 'TRACKER_EXECUTABLE_MISMATCH');
+  assert.equal(tracker.effects.length, 0);
+});
+
+test('a proof that stops being fresh between discovery and the mutation refuses at the last-moment gate', async () => {
+  let proofs = 0;
+  const tracker = trackerStub();
+  const create = tracker.createIssue;
+  tracker.createIssue = async value => {
+    // The adapter re-awaits the trusted checkpoint immediately before its own
+    // mutation; the binding gate runs again there.
+    await value.authorize();
+    return create(value);
+  };
+  const service = bound(tracker, { get_proof: () => {
+    proofs += 1;
+    return proofs > 1 ? null : boundProof;
+  } });
+  await assert.rejects(() => service.report(inputFor(identity)), error =>
+    error.code === 'TRACKER_PROOF_STALE');
+  assert.equal(tracker.effects.length, 0);
+  assert.ok(proofs >= 2);
+});
