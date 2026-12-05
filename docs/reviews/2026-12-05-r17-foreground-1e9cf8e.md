@@ -13,3 +13,8 @@
 ## Findings
 - **No defects found.**
 - Foreground Zellij inventory, send, list, status, and enabling paths remain non-blocking under stalled periodic inventory; revocation while async post-paste inventory is pending prevents Enter; stale cached panes cannot authorize sends after fresh inventory fails; role/SSE/issue-report runtime and catalog regressions pass.
+
+## Follow-up Review: `af017a2` (`90e8ff9` composer recheck after final async inventory)
+- **Command:** `node --test test/test-zellij-enter-observation-fallback.js test/test-pending-enter-corrections.js test/test-zellij-enter-live-fallback.js test/test-effective-authorization.js test/test-supervisor-server-adapter.js test/test-r17-10c-acceptance.js`
+- **Result:** 50 passed, 4 skipped (live-PTY `real Zellij ...` tests), 0 failed.
+- **Findings:** No defects found. Verified pre-paste and final Enter composer rechecks (including pending Enter, human edit during final async inventory, human draft during final pre-paste inventory, and local supervisor target authorization).
