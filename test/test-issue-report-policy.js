@@ -81,10 +81,10 @@ test('actual local config loader defaults off and sees human-owned policy change
   const cfgDir=path.join(home,'.easy-mcp');
   const cfgFile=path.join(cfgDir,'config.json');
   fs.mkdirSync(cfgDir,{recursive:true});
-  const env={...process.env,HOME:home,EASY_MCP_PROJECT:home,EASY_MCP_LOG_DIR:path.join(home,'logs'),
+  const env={...process.env,HOME:home,USERPROFILE:home,EASY_MCP_HOME:home,EASY_MCP_PROJECT:home,EASY_MCP_LOG_DIR:path.join(home,'logs'),
     EASY_MCP_TOKEN:'fixture-token',EASY_MCP_ADMIN_SECRET:'fixture-admin',EASY_MCP_TUNNEL:'none'};
   try{
-    const child=spawnSync(process.execPath,['-e',`const assert=require('node:assert/strict');const fs=require('node:fs');const cfg=require(${JSON.stringify(configModule)});assert.equal(cfg.loadIssueReportingPolicy().enabled,false);fs.writeFileSync(cfg.configFile,${JSON.stringify(JSON.stringify(fixture))});assert.equal(cfg.loadIssueReportingPolicy().enabled,true);fs.writeFileSync(cfg.configFile,'{malformed');assert.equal(cfg.loadIssueReportingPolicy().enabled,false);`],{env,cwd:home,timeout:10000,encoding:'utf8'});
+    const child=spawnSync(process.execPath,['-e',`const assert=require('node:assert/strict');const fs=require('node:fs');const os=require('node:os');const cfg=require(${JSON.stringify(configModule)});assert.equal(os.homedir(),${JSON.stringify(home)});assert.equal(cfg.loadIssueReportingPolicy().enabled,false);fs.writeFileSync(cfg.configFile,${JSON.stringify(JSON.stringify(fixture))});assert.equal(cfg.loadIssueReportingPolicy().enabled,true);fs.writeFileSync(cfg.configFile,'{malformed');assert.equal(cfg.loadIssueReportingPolicy().enabled,false);`],{env,cwd:home,timeout:10000,encoding:'utf8'});
     assert.equal(child.status,0,child.stderr);
     assert.ok(fs.existsSync(cfgFile));
   }finally{fs.rmSync(home,{recursive:true,force:true});}

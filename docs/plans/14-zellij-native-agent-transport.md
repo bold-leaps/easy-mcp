@@ -35,6 +35,60 @@ No claim of atomic paste+Enter or guaranteed agent consumption from any of these
 9. No secret-bearing payloads, terminal contents or credentials in logs, metrics, plugin diagnostics or committed fixtures. Bounded storage; redact/strip control sequences for display; treat all terminal output as untrusted data.
 10. No software installation, live session restart, enabling plugin permissions or production cutover by an agent without applicable human authorization. Ordinary tested local merges into main are already authorized; every agent works in its own worktree and merges reviewed checkpoints regularly.
 
+### 3.1 Explicit owner-authorized force-submit exception (GH-20)
+
+The owner explicitly requests a separate manual recovery operation when paste
+succeeds but terminal composer observation prevents submission. This narrow
+exception supersedes the composer/readiness precondition and single-Enter
+rule in invariants 3, 5, 6 and 7 **only** for the separately confirmed
+`agent_force_submit` operation; ordinary automated sends and strict
+`agent_submit_pending_message` remain unchanged.
+
+Contract: `agent_force_submit({ agent_id, request_id, confirmation: true })`.
+One explicitly confirmed call authorizes a bounded sequence of up to three
+fixed Enter (byte 13) actions on the exact enabled target of the current
+durable pending-paste request. The first Enter does not depend on a composer,
+readiness or execution-state observation. Observe status after each attempt;
+stop on a positive indication that the draft cleared or execution began;
+otherwise send the next Enter, including when observation is inconclusive,
+until three attempts have been made. Observation is not agent acknowledgement.
+Report the actual transport outcome and observation for each attempt, and
+whether submission was observed or remains unconfirmed. Never repaste or send
+other keys. The owner accepts the possibility of an extra Enter, submission
+of an unexpected current draft or interaction with the current UI under this
+manual override. Do not silently use this override for autonomous delivery.
+
+Keep all role, read-only, tool-disable, workspace, target identity and
+authorization boundaries, and stop if these boundaries are no longer valid.
+Claim the sequence once in the canonical delivery journal under CAS and the
+per-target lock, recording each intentional key attempt durably before the
+effect. A repeated call or process restart must not replay the sequence.
+Record transport timeouts and observation uncertainty distinctly; no claim of
+task consumption or exactly-once agent execution. No alternative shell action
+or focus fallback.
+
+- [x] P14-FORCE-20.1: owner-authorized contract reviewed and committed as planning baseline.
+- [x] P14-FORCE-20.2: supervisor-only MCP operation, taxonomy, schema and capability revision; explicit confirmation, exact request and target binding.
+- [x] P14-FORCE-20.3: durable sequence/attempt fencing; no duplicate or concurrent replay; authorization before every fixed Enter.
+- [x] P14-FORCE-20.4: unconditional first Enter regardless of composer/readiness; observe after each; early stop or maximum three attempts, with bounded receipts.
+- [x] P14-FORCE-20.5: disposable Linux and Windows tests for unknown/wrapped composer, three attempts, early stop, observation/transport uncertainty, repeat call, revocation, replacement and journal failures; do not run unsafe Windows home-mutating fixtures until GH-19 is addressed.
+- [ ] P14-FORCE-20.6: independent review, required integration tests, main integration and task branch retirement.
+- [ ] P14-FORCE-20.7: separately authorized deployment and harmless live acceptance; distinguish transport, observed submission and agent acknowledgment.
+
+Verification to date: the Windows force-submit/catalog/policy lane passes 21
+tests, including the GH-19 `HOME`/`USERPROFILE` and `os.homedir()` isolation
+assertion. The dedicated force-submit tests pass 8/8, covering three bounded
+attempts, early positive observation, authorization revocation, process
+replacement, concurrent callers, restart fencing, transport timeout and
+journal failure. The Windows Zellij lane passes 54/54 with one existing
+`/proc` fixture skip; pending-enter corrections pass 6/6, the live acceptance
+lane is skipped unless explicitly enabled, coordination passes 8/8, and
+locking plus retention passes 22/22. The Linux force/catalog/policy lane
+passes 21/21 and its Zellij lane has the same 54-pass/one-skip result. These
+are bounded lanes; the unsafe full-suite invocation was not run. Clean-machine,
+live-delivery, crash/power-loss and deployment acceptance remain open until
+separately verified.
+
 ## 4. Version discovery and upgrade runbook
 
 ### 4.1 Inventory each actual agent host and account

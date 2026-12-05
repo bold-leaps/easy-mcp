@@ -85,6 +85,30 @@ test('the prepended supervisor tools keep their role, write and annotation gates
   assert.notEqual(annotations.get('supervisor_cycle').readOnlyHint, true, 'a cycle can dispatch, so it is never annotated read-only');
 });
 
+test('force-submit is supervisor-only, confirmation-gated and safety-gated', async () => {
+  const s = state({ enabledAgents: ['tab:1/pane:2'] });
+  const tools = createTools(s, () => {}, { available: true, forceSubmit: async () => ({}) });
+  const force = tools.find(tool => tool.name === 'agent_force_submit');
+  assert.ok(force);
+  assert.equal(force.requiresSupervisor, true);
+  assert.equal(force.requiresEnabledAgent, true);
+  assert.equal(force.inputSchema.properties.confirmation.const, true);
+  assert.ok(toolList(tools, s.skipJail, s, 'supervisor').some(tool => tool.name === 'agent_force_submit'));
+  for (const role of ['agent', 'observer', 'browser_worker']) {
+    assert.ok(!toolList(tools, s.skipJail, s, role).some(tool => tool.name === 'agent_force_submit'));
+    await assert.rejects(() => callTool(tools, 'agent_force_submit', {}, s, role), /not available to role/);
+  }
+  await assert.rejects(() => callTool(tools, 'agent_force_submit', {
+    agent_id: 'tab:1/pane:2', request_id: 'request', confirmation: false
+  }, s), /explicit confirmation/);
+  await assert.rejects(() => callTool(tools, 'agent_force_submit', {
+    agent_id: 'tab:1/pane:2', request_id: 'request', confirmation: true
+  }, { ...s, readOnly: true }), /read-only/);
+  await assert.rejects(() => callTool(tools, 'agent_force_submit', {
+    agent_id: 'tab:1/pane:2', request_id: 'request', confirmation: true
+  }, { ...s, disabledTools: ['agent_force_submit'] }), /disabled/);
+});
+
 // Capability reason codes are a published contract: an emitted code that the
 // tool description does not name is invisible to clients.
 test('every emitted capability reason code is documented in the tool contract', async () => {
