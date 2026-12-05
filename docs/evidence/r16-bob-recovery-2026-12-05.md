@@ -116,3 +116,17 @@ access, no real tracker state, and no server or supervisor restart.
   none of that is claimed here.
 - Activating the recovered proof/factory in `server.js` is deliberately left to
   an owner decision (P15-E). Recovery does not make reporting available.
+
+## Final integration review
+
+Integrated against main `add2bf8` with the proof-cache correction at
+`244799f`. Failed refresh, superseded refresh, expiry and clock rollback
+discard cached proof. Reporting remains unwired; no live tracker was queried.
+
+- Focused reporting tests: 38 passed, exit 0.
+- Initial full run (concurrency 2): 661 passed, one failed, 12 skipped.
+  The existing exact-process restoration test lacked an initial durable grant.
+- Isolated restoration rerun: 2 passed, exit 0.
+- Complete serial rerun at `244799f`: 662 passed, zero failed, 12 opt-in
+  skipped, exit 0 (674 total). The initial transient failure is retained
+  in the local cleanup evidence logs, not hidden.
