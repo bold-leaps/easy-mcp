@@ -11,8 +11,22 @@ const {
 } = require('../lib/zellij-capabilities');
 const {
   ZellijObservationManager,
-  renderViewportForInstruction
+  renderViewportForInstruction,
+  viewportRows
 } = require('../lib/zellij-observation-manager');
+
+test('viewport rows are bounded by fresh pane geometry and preserve top-down order', () => {
+  const rows = viewportRows({ viewport: ['current', 'footer', 'obsolete draft', 'old model menu'] }, {
+    rows: 2, columns: 240, cursor: [2, 1]
+  });
+  assert.deepEqual(rows, ['current', 'footer']);
+  assert.equal(viewportRows({ viewport: ['short'] }, {
+    rows: 2, columns: 240, cursor: [2, 1]
+  }), null);
+  assert.equal(viewportRows({ viewport: ['current', 'footer'] }, {
+    rows: 2, columns: 240, cursor: [2, 2]
+  }), null);
+});
 
 test('zellij capabilities probe is field-specific and session-targeted', () => {
   const calls = [];
@@ -118,6 +132,42 @@ test(
   const fresh = await freshPromise;
   assert.equal(fresh.sequence, 3);
   assert.equal(fresh.text, 'conflicting');
+  manager.close();
+});
+
+test('observation manager rejects stale binding and accepts a resized viewport', async () => {
+  const observers = [];
+  let geometry = { paneId: 4, binding: 'binding-a', rows: 2, columns: 80, cursor: [0, 1] };
+  const manager = new ZellijObservationManager({
+    getPaneMetadata: () => geometry,
+    createObserver: paneId => {
+      const observer = new EventEmitter();
+      observer.start = () => {};
+      observer.stop = () => {};
+      observers.push(observer);
+      return observer;
+    }
+  });
+  const baselinePromise = manager.establish(4, 'binding-a');
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_4', is_initial: true, viewport: ['ready', 'footer', 'obsolete'] }
+  });
+  const baseline = await baselinePromise;
+  assert.deepEqual(baseline.rows, ['ready', 'footer']);
+  geometry = { ...geometry, rows: 3, cursor: [0, 2] };
+  const freshPromise = manager.waitForFresh(4, baseline, 0);
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_4', viewport: ['ready', 'new footer', 'current'] }
+  });
+  assert.deepEqual((await freshPromise).rows, ['ready', 'new footer', 'current']);
+  geometry = { ...geometry, binding: 'binding-b' };
+  observers[0].emit('observation', {
+    epoch: 1,
+    value: { pane_id: 'terminal_4', viewport: ['stale'] }
+  });
+  assert.equal(manager.entries.get(4).latest.rows.join('\n'), 'ready\nnew footer\ncurrent');
   manager.close();
 });
 

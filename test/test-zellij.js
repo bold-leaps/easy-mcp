@@ -1070,6 +1070,26 @@ test('zellij: statusSnapshot returns structured live status', async () => {
   await assert.rejects(() => controller.statusSnapshot([], agentId), /Agent is not enabled/);
 });
 
+test('zellij: status ignores rows beyond the fresh pane viewport', async () => {
+  const geometryPanes = paneJson.replace(
+    '"title":"Codex"',
+    '"title":"Codex","pane_content_rows":2,"pane_content_columns":240,' +
+      '"cursor_coordinates_in_pane":[2,1]'
+  );
+  const controller = createZellijController({
+    env: { ZELLIJ: '0' },
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : geometryPanes,
+    exec: async (file, args) => args.includes('dump-screen') ? {
+      stdout: '› Ask Codex to do anything\nGPT-5 medium · /repo · ? for shortcuts\n' +
+        '› obsolete human draft\nselect a model', stderr: ''
+    } : { stdout: '', stderr: '' }
+  });
+  const result = await controller.statusSnapshot(['tab:1/pane:1']);
+  assert.equal(result.agents[0].input_readiness, 'ready');
+  assert.equal(result.agents[0].draft_present, false);
+  assert.equal(result.agents[0].interactive_menu_state, 'none');
+});
+
 test('zellij: safe delivery lifecycle refuses busy panes and detects replacement', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-delivery-test-'));
   let panes = paneJson.replace('"title":"Codex"', '"title":"codex"');
