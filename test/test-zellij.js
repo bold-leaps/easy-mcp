@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { EventEmitter } = require('events');
 const { spawn, spawnSync } = require('child_process');
 const { ensureWindowsPrivateDirectory, protectWindowsPrivatePath } = require('../lib/windows-metadata-move');
 
@@ -1088,6 +1089,49 @@ test('zellij: status ignores rows beyond the fresh pane viewport', async () => {
   assert.equal(result.agents[0].input_readiness, 'ready');
   assert.equal(result.agents[0].draft_present, false);
   assert.equal(result.agents[0].interactive_menu_state, 'none');
+});
+
+test('zellij: async inventory uses structured viewport geometry for status', async () => {
+  const geometryPanes = paneJson.replace(
+    '"title":"Codex"',
+    '"title":"Codex","pane_content_rows":2,"pane_content_columns":240,' +
+      '"cursor_coordinates_in_pane":[2,1]'
+  );
+  const observers = [];
+  const controller = createZellijController({
+    env: { ZELLIJ: '1' },
+    asyncInventoryOnly: true,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.46.1' : '',
+    inventoryExec: async () => ({ stdout: geometryPanes, stderr: '' }),
+    observationObserverFactory: () => {
+      const observer = new EventEmitter();
+      observer.start = () => queueMicrotask(() => observer.emit('observation', {
+        epoch: 1,
+        value: {
+          pane_id: 'terminal_1',
+          is_initial: true,
+          viewport: [
+            '› Ask Codex to do anything',
+            'GPT-5 medium · /repo · ? for shortcuts',
+            '› obsolete human draft',
+            'select a model'
+          ]
+        }
+      }));
+      observer.stop = () => {};
+      observers.push(observer);
+      return observer;
+    }
+  });
+  try {
+    const result = await controller.statusSnapshot(['tab:1/pane:1']);
+    assert.equal(result.agents[0].input_readiness, 'ready');
+    assert.equal(result.agents[0].draft_present, false);
+    assert.equal(result.agents[0].interactive_menu_state, 'none');
+    assert.equal(observers.length, 1);
+  } finally {
+    controller.close();
+  }
 });
 
 test('zellij: safe delivery lifecycle refuses busy panes and detects replacement', async () => {
