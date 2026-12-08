@@ -457,7 +457,15 @@ test('GH-21 Windows Codex path-first live composer ownership', () => {
     assert.equal(composerMatchesInstruction(screen, expected + ' extra', 'codex'), false);
   }
   const screen = render(draft);
+  // GH-21 live WinJohn: Codex includes the default collaboration-mode label.
+  const john = render(draft, false, 'Goal achieved (7m) · ⚠ 2 warnings · f2 to view')
+    .replace('· Standard', '· Standard · Main [default]');
+  assert.equal(composerMatchesInstruction(john, expected, 'codex'), true);
+  assert.equal(statusResult(pane('codex'), john, null, 1000).input_readiness, 'draft_present');
   for (const altered of [
+    john.replace('Main [default]', 'Main [unknown]'),
+    john.replace('Main [default]', 'Main [default] unexpected'),
+    john.replace('instruction-123', 'instruction-124'),
     screen.replace('instruction-123', 'instruction-124'),
     screen.replace(first, first.replace("user's", "user's  ")),
     screen.replace(second, second + ' human edit'),
