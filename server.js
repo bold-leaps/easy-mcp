@@ -1416,9 +1416,8 @@ async function handleHttpRequest(req, res) {
 }
 
 const serverMetaFile = path.join(require('os').homedir(), '.easy-mcp', 'server.json');
-const cleanupMeta = () => {
-  try { fs.unlinkSync(serverMetaFile); } catch {}
-};
+const { cleanupOwnedServerMetadata } = require('./lib/launcher-readiness');
+const cleanupMeta = () => cleanupOwnedServerMetadata(serverMetaFile, process.pid);
 process.on('exit', cleanupMeta);
 
 let shuttingDown = false;

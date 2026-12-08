@@ -18,6 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { waitForLocalServer } = require('./lib/launcher-readiness');
 const { loadDotEnv } = require('./lib/env');
 const { configure: configureLogger, write: logEvent } = require('./lib/logger');
 
@@ -31,6 +32,8 @@ const {
 } = require('./lib/launcher');
 const { startTui } = require('./lib/tui');
 const { listTunnels, findTunnel, terminateTunnel, terminateAllTunnels } = require('./lib/tunnel-registry');
+
+
 
 let VERSION = '0.0.0';
 try {
@@ -154,6 +157,7 @@ async function main() {
   if (args.includes('--disable-shell')) serverArgs.push('--disable-shell');
   if (SKIP_JAIL) serverArgs.push('--dangerously-skip-jail');
   let stopping = false;
+  let startupComplete = false;
   const managedServer = startManagedServer({ args: serverArgs, enabled: ENABLE_RESTART,
     env: {
       ...process.env,
@@ -172,9 +176,12 @@ async function main() {
     stdio: USE_TUI ? ['ignore', 'ignore', 'pipe'] : ['ignore', 'pipe', 'pipe'],
     onChild: child => {
       if (!USE_TUI) child.stdout?.on('data', d => process.stdout.write(d));
-      child.stderr?.on('data', d => { if (!USE_TUI) process.stderr.write(d); });
+      child.stderr?.on('data', d => process.stderr.write(d));
     },
-    onExit: code => { if (!stopping) process.exit(code); }
+    onExit: (code, signal) => {
+      if (!startupComplete) return;
+      if (!stopping) process.exit(code ?? (signal ? 1 : 0));
+    }
   });
 
   const stop = () => {
@@ -186,11 +193,17 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
+  try {
+    await waitForLocalServer(PORT, TOKEN, ADMIN_SECRET, managedServer.child);
+    startupComplete = true;
+  } catch (error) {
+    stop();
+    throw error;
+  }
+
   if (USE_TUI) {
-    // Launch TUI in the active terminal
-    setTimeout(() => {
-      startTui({ port: PORT, token: TOKEN, adminSecret: ADMIN_SECRET, onExit: stop });
-    }, 500);
+    // Launch TUI only after this launcher's child proves its identity.
+    startTui({ port: PORT, token: TOKEN, adminSecret: ADMIN_SECRET, onExit: stop });
   } else {
     const localDashboard = `http://127.0.0.1:${PORT}/?token=${TOKEN}`;
     console.log(`Easy MCP v${VERSION}`);
