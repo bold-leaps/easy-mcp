@@ -147,6 +147,44 @@ test('force submit does not treat an unchanged working screen as submitted', asy
   assert.ok(result.force_submit_attempts.every(attempt => attempt.observation_state === 'inconclusive'));
 });
 
+test('force submit uses authorized workspace continuity, not pane shell cwd metadata', async () => {
+  for (const [label, cwd] of [
+    ['parent', path.dirname(PROJECT)],
+    ['sibling-worktree', path.join(path.dirname(PROJECT), 'project-task-worktree')],
+    ['missing', '']
+  ]) {
+    const requestId = 'force-cwd-' + label;
+    seed(requestId);
+    const writes = [];
+    const pane = { ...makePane(), pane_cwd: cwd };
+    const result = await controller({ writes, pane, afterScreen: '• Working (2m • esc to interrupt)\n› Ask Codex to do anything' }).forceSubmit(AGENT_ID, [AGENT_ID], requestId, {
+      confirmation: true,
+      project_root: PROJECT,
+      authorization: () => ({ enabled: true, read_only: false, project_root: PROJECT })
+    });
+    assert.equal(writes.length, 1, label);
+    assert.deepEqual(writes[0].slice(-5), ['action', 'write', '--pane-id', 'terminal_2', '13']);
+    assert.equal(result.force_submit_status, 'observed_submitted');
+  }
+});
+
+test('force submit still refuses actual stored or authorized project root mismatch', async () => {
+  const other = path.join(path.dirname(PROJECT), 'other-project');
+  for (const [label, options] of [
+    ['stored', { project_root: other, authorization: () => ({ enabled: true, read_only: false, project_root: other }) }],
+    ['authorized', { project_root: PROJECT, authorization: () => ({ enabled: true, read_only: false, project_root: other }) }]
+  ]) {
+    const requestId = 'force-actual-workspace-' + label;
+    seed(requestId);
+    const writes = [];
+    await assert.rejects(() => controller({ writes, pane: { ...makePane(), pane_cwd: path.dirname(PROJECT) } }).forceSubmit(AGENT_ID, [AGENT_ID], requestId, {
+      confirmation: true, ...options
+    }), /workspace or session identity is unavailable or changed|workspace authorization changed/);
+    assert.equal(writes.length, 0);
+    assert.equal(deliveryStore.getCurrent(requestId).force_submit_sequence_id, undefined);
+  }
+});
+
 test('Windows-shaped pane with no PID or lifetime sends Enter without composer proof', async () => {
   const requestId = 'force-no-process-proof';
   seed(requestId, { ...target, continuity: { ...target.continuity, process_pid: null, process_lifetime: null } });
