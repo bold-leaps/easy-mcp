@@ -64,7 +64,8 @@ function seed(requestId, expectedTarget = target) {
   });
 }
 
-function controller({ writes, screen = '', pane = makePane(), replacementPane = null, writeError = null } = {}) {
+function controller({ writes, screen = '', afterScreen = null, pane = makePane(), replacementPane = null, writeError = null } = {}) {
+  let currentScreen = screen;
   const execSync = (_file, args) => {
     if (args.includes('--version')) return 'zellij 0.44.1';
     if (args.includes('list-panes')) return JSON.stringify([writes.length && replacementPane ? replacementPane : pane]);
@@ -74,9 +75,10 @@ function controller({ writes, screen = '', pane = makePane(), replacementPane = 
     if (args.includes('write')) {
       writes.push([...args]);
       if (writeError) throw writeError;
+      if (afterScreen !== null) currentScreen = afterScreen;
       return { stdout: '', stderr: '' };
     }
-    if (args.includes('dump-screen')) return { stdout: screen, stderr: '' };
+    if (args.includes('dump-screen')) return { stdout: currentScreen, stderr: '' };
     return { stdout: '', stderr: '' };
   };
   return createZellijController({
@@ -117,7 +119,10 @@ test('force submit stops early after a positive post-Enter observation', async (
   const requestId = 'force-early-stop';
   seed(requestId);
   const writes = [];
-  const result = await controller({ writes, screen: '• Working (2m • esc to interrupt)\n› Ask Codex to do anything' }).forceSubmit(AGENT_ID, [AGENT_ID], requestId, {
+  const result = await controller({
+    writes,
+    afterScreen: '• Working (2m • esc to interrupt)\n› Ask Codex to do anything'
+  }).forceSubmit(AGENT_ID, [AGENT_ID], requestId, {
     confirmation: true,
     project_root: PROJECT,
     authorization: () => ({ enabled: true, read_only: false, project_root: PROJECT })

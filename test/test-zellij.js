@@ -193,7 +193,7 @@ test('zellij: missing stable process identity remains pending instead of restori
   assert.equal(result.details[0].state, 'unsupported_identity');
 });
 
-test('zellij: sends file-backed instructions and reads scrollback', async () => {
+test('zellij: sends file-backed instructions and reads current terminal rows', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-zellij-test-'));
   const calls = [];
   let screen = 'old\nlatest';
@@ -226,8 +226,43 @@ test('zellij: sends file-backed instructions and reads scrollback', async () => 
     assert.ok(calls.some(call => call.includes('write') && call.includes('13')));
     const read = await controller.readTerminal(agentId, [agentId], 1);
     assert.strictEqual(read.lines, 'latest');
+    assert.ok(!calls.some(call => call.includes('--full')));
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('zellij: terminal reads exclude stale rows beyond the async viewport', async () => {
+  const geometryPanes = paneJson.replace(
+    '"title":"Codex"',
+    '"title":"Codex","pane_content_rows":2,"pane_content_columns":240,' +
+      '"cursor_coordinates_in_pane":[2,1]'
+  );
+  const controller = createZellijController({
+    env: { ZELLIJ: '1' },
+    asyncInventoryOnly: true,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.46.1' : '',
+    inventoryExec: async () => ({ stdout: geometryPanes, stderr: '' }),
+    observationObserverFactory: () => {
+      const observer = new EventEmitter();
+      observer.start = () => queueMicrotask(() => observer.emit('observation', {
+        epoch: 1,
+        value: {
+          pane_id: 'terminal_1',
+          is_initial: true,
+          viewport: ['current', 'footer', 'obsolete draft', 'obsolete menu']
+        }
+      }));
+      observer.stop = () => {};
+      return observer;
+    }
+  });
+  try {
+    const result = await controller.readTerminal('tab:1/pane:1', ['tab:1/pane:1'], 10);
+    assert.equal(result.lines, 'current\nfooter');
+    assert.doesNotMatch(result.lines, /obsolete/);
+  } finally {
+    controller.close();
   }
 });
 
