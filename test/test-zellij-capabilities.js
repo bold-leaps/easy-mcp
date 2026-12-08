@@ -39,7 +39,7 @@ test('zellij capabilities probe is field-specific and session-targeted', () => {
     if (args.includes('subscribe')) return '--format <raw|json> --pane-id';
     throw new Error('Found argument events');
   };
-  const result = probe('zellij', { env: {}, execSync: fake, session: 'disposable' });
+  const result = probe(process.execPath, { env: {}, execSync: fake, session: 'disposable' });
   assert.deepEqual(result.version, { major: 0, minor: 44, patch: 1, text: 'zellij 0.44.1' });
   assert.equal(result.available, true);
   assert.deepEqual(result.capabilities, {
