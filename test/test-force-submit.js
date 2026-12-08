@@ -132,6 +132,21 @@ test('force submit stops early after a positive post-Enter observation', async (
   assert.equal(result.delivery_state, 'submitted');
 });
 
+test('force submit does not treat an unchanged working screen as submitted', async () => {
+  const requestId = 'force-unchanged-working-screen';
+  seed(requestId);
+  const writes = [];
+  const screen = '• Working (2m • esc to interrupt)\n› Ask Codex to do anything';
+  const result = await controller({ writes, screen }).forceSubmit(AGENT_ID, [AGENT_ID], requestId, {
+    confirmation: true,
+    project_root: PROJECT,
+    authorization: () => ({ enabled: true, read_only: false, project_root: PROJECT })
+  });
+  assert.equal(writes.length, 3);
+  assert.equal(result.force_submit_status, 'unconfirmed');
+  assert.ok(result.force_submit_attempts.every(attempt => attempt.observation_state === 'inconclusive'));
+});
+
 test('Windows-shaped pane with no PID or lifetime sends Enter without composer proof', async () => {
   const requestId = 'force-no-process-proof';
   seed(requestId, { ...target, continuity: { ...target.continuity, process_pid: null, process_lifetime: null } });
