@@ -443,6 +443,43 @@ test('zellij: wrapped Codex draft after a delayed redraw submits exactly once wi
   } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
 });
 
+test('GH-21 Windows Codex viewport proves ordinary paste and final Enter', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-windows-footer-'));
+  const calls = [];
+  const agentId = 'tab:1/pane:1';
+  const panes = JSON.parse(paneJson);
+  delete panes[1].process_identity;
+  panes[1].pane_command = 'codex';
+  panes[1].title = 'Read agent instructions | easy-mcp';
+  const footer = String.raw`D:\workspace · Read and follow instructions · GPT-5.6-Luna · medium · Ready · Full Access · Context 85% used · weekly 6% left · Standard`;
+  const widget = 'Goal stalled (/goal resume)  ⚠ 3 warnings · f2 to view';
+  const render = rows => rows.map(row => row.padEnd(240)).join('\n');
+  const empty = render(['› Ask Codex to do anything', '', footer, '← for agents · ? for shortcuts' + ' '.repeat(30) + widget]);
+  let instruction = null, afterPasteCaptures = 0;
+  const controller = createZellijController({
+    env: { ZELLIJ: '1', ZELLIJ_SESSION_NAME: 'windows-footer-21' }, tempRoot,
+    execSync: (file, args) => args[0] === '--version' ? 'zellij 0.40' : JSON.stringify(panes),
+    exec: async (file, args) => {
+      calls.push(args);
+      if (args.includes('paste')) instruction = args.at(-1);
+      if (!args.includes('dump-screen')) return { stdout: '', stderr: '' };
+      if (!instruction || ++afterPasteCaptures === 1) return { stdout: empty, stderr: '' };
+      const split = instruction.lastIndexOf(' merely');
+      return { stdout: render(['↓ Back to bottom · esc', '', '› ' + instruction.slice(0, split),
+        '  ' + instruction.slice(split).trim(), '', footer, 'esc latest' + ' '.repeat(80) + widget]), stderr: '' };
+    }
+  });
+  try {
+    const sent = await controller.sendMessage(agentId, [agentId], 'test Windows footer exact ownership');
+    assert.equal(sent.delivery_state, 'submitted');
+    assert.equal(calls.filter(args => args.includes('paste')).length, 1);
+    assert.equal(calls.filter(args => args.includes('write') && args.at(-1) === '13').length, 1);
+    assert.equal(afterPasteCaptures, 3);
+    const status = controller.getDeliveryStatus(sent.request_id);
+    assert.ok(status.evidence.some(event => event.state === 'composer_verified'));
+  } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+});
+
 test('zellij: flattened Codex post-paste redraw settles before the single Enter', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-mcp-flattened-post-paste-'));
   const calls = [];

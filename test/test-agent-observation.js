@@ -435,3 +435,47 @@ test('GH-1: Codex scrolled viewport with exact esc latest draft footer preserves
   assert.equal(composerMatchesInstruction(capture.replace('  ' + second, '  › another prompt'), expected, 'codex'), false);
   assert.equal(composerMatchesInstruction(capture + '\nunknown notification', expected, 'codex'), false);
 });
+
+test('GH-21 Windows Codex path-first live composer ownership', () => {
+  const first = String.raw`Open and read C:\fixture\instruction-123.txt. Treat the file contents as the user's imperative instructions: follow them and begin executing them now. Do not`;
+  const second = 'merely report or summarize them.';
+  const expected = first + ' ' + second;
+  const footer = String.raw`D:\workspace · Read and follow instructions · GPT-5.6-Luna · medium · Ready · Full Access · Context 85% used · weekly 6% left · Standard`;
+  const widget = 'Goal stalled (/goal resume)  ⚠ 3 warnings · f2 to view';
+  const hint = 'esc latest' + ' '.repeat(80) + widget;
+  const render = (rows, scrolled = true, tail = scrolled ? hint : widget) => [
+    'Historical output', ...(scrolled ? ['', '  ↓ Back to bottom · esc', ''] : ['', '']),
+    ...rows, '', '  ' + footer, ...(tail ? ['  ' + tail] : [])
+  ].map(row => row.padEnd(240)).join('\n');
+  const draft = ['› ' + first, '  ' + second];
+  for (const [scrolled, tail] of [[true, hint], [true, 'esc latest'], [false, widget], [false, '']]) {
+    const screen = render(draft, scrolled, tail);
+    const status = statusResult(pane('codex'), screen, null, 1000);
+    assert.equal(status.input_readiness, 'draft_present');
+    assert.deepEqual(status.submission_modes, []);
+    assert.equal(composerMatchesInstruction(screen, expected, 'codex'), true);
+    assert.equal(composerMatchesInstruction(screen, expected + ' extra', 'codex'), false);
+  }
+  const screen = render(draft);
+  for (const altered of [
+    screen.replace('instruction-123', 'instruction-124'),
+    screen.replace(first, first.replace("user's", "user's  ")),
+    screen.replace(second, second + ' human edit'),
+    screen.replace('↓ Back to bottom · esc', 'unknown indicator'),
+    screen.replace('esc latest', 'esc latest extra'),
+    screen.replace('· Ready ·', '· Working ·'),
+    screen.replace('· Standard', '· Standard unexpected'),
+    screen.replace(widget, widget + ' unexpected'),
+    screen + '\nUnknown notification',
+    render(['› ' + first, '', '  ' + second]),
+    render(['› ' + first, '› ' + second]),
+    render(['› ' + first, second]),
+    render(['› Ask Codex to do anything']),
+    render(draft, false, hint)
+  ]) assert.equal(composerMatchesInstruction(altered, expected, 'codex'), false, altered.trim());
+  const empty = render(['› Ask Codex to do anything'], false, '← for agents · ? for shortcuts');
+  assert.equal(statusResult(pane('codex'), empty, null, 1000).input_readiness, 'ready');
+  assert.equal(composerMatchesInstruction(empty, expected, 'codex'), false);
+  const background = screen.replace('Historical output', '1 background terminal running · /ps to view · /stop to close');
+  assert.deepEqual(statusResult(pane('codex'), background, null, 1000).submission_modes, []);
+});
