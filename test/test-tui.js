@@ -285,7 +285,10 @@ test('tui: TuiClient integrates with server API', async () => {
       ZELLIJ: '',
       ZELLIJ_SESSION_NAME: '',
       ZELLIJ_PANE_ID: '',
-      HOME: testHome
+      // os.homedir() uses USERPROFILE on Windows and HOME on POSIX.
+      // Both must point at the disposable home before the server starts.
+      HOME: testHome,
+      USERPROFILE: testHome
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
