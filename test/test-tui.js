@@ -281,6 +281,7 @@ test('tui: TuiClient integrates with server API', async () => {
       EASY_MCP_ADMIN_SECRET: TEST_ADMIN_SECRET,
       EASY_MCP_PROJECT: path.resolve(__dirname, '..'),
       EASY_MCP_TUNNEL: 'none',
+      EASY_MCP_ALLOW_UNKNOWN_READINESS: '0',
       ZELLIJ: '',
       ZELLIJ_SESSION_NAME: '',
       ZELLIJ_PANE_ID: '',
@@ -305,6 +306,13 @@ test('tui: TuiClient integrates with server API', async () => {
     const data = await client.getDashboard();
     assert.strictEqual(data.status, 'online');
     assert.strictEqual(typeof data.toolsCount, 'number');
+    // The operator-only setting must be persisted and visible on fresh reads.
+    assert.strictEqual(data.allowUnknownReadiness, false);
+    for (const enabled of [true, false]) {
+      await client.setSettings({ allowUnknownReadiness: enabled });
+      assert.strictEqual((await client.getDashboard()).allowUnknownReadiness, enabled);
+      assert.strictEqual(JSON.parse(fs.readFileSync(path.join(testHome, '.easy-mcp', 'config.json'), 'utf8')).allowUnknownReadiness, enabled);
+    }
 
     // 2. Test setSettings()
     const updateRes = await client.setSettings({ readOnly: true, disableShell: false });
@@ -331,13 +339,15 @@ test('tui: TuiClient integrates with server API', async () => {
     assert.strictEqual(updatedData.readOnly, true);
     assert.strictEqual(updatedData.disableShell, false);
 
-    // 5. Test setProject() to /root/repos/ai/bos
-    const projectRes = await client.setProject('/root/repos/ai/bos');
+    // 5. Switch to a disposable project rather than a host-specific checkout.
+    const otherProject = path.join(testHome, 'other-project');
+    fs.mkdirSync(otherProject);
+    const projectRes = await client.setProject(otherProject);
     assert.strictEqual(projectRes.success, true);
-    assert.strictEqual(projectRes.project, '/root/repos/ai/bos');
+    assert.strictEqual(projectRes.project, otherProject);
 
     const projectData = await client.getDashboard();
-    assert.strictEqual(projectData.project, '/root/repos/ai/bos');
+    assert.strictEqual(projectData.project, otherProject);
 
   } finally {
     srv.kill('SIGKILL');
@@ -759,4 +769,84 @@ test('tui: mutation invalidates and waits for an older in-flight poll before rec
   assert.deepStrictEqual(settings, [{ readOnly: true }]);
   assert.strictEqual(tui.getData().project, '/new');
   tui.stop();
+});
+
+test('tui: unknown-readiness fallback displays verified state and toggles only on operator input', async t => {
+  const stdin = new EventEmitter();
+  stdin.isTTY = false;
+  const stdout = new EventEmitter();
+  stdout.columns = 120;
+  stdout.rows = 40;
+  stdout.write = () => true;
+  const base = {
+    status: 'online', project: '/verified/project', serverGeneration: 'fixture-1',
+    mcpUrl: 'https://stable.example/mcp', dashboardUrl: 'http://127.0.0.1:9494/',
+    readOnly: false, disableShell: true, skipJail: false, gitCommitEnabled: false,
+    toolsCount: 0, tools: [], recentCalls: [], jobs: [], totalCalls: 0, totalErrors: 0
+  };
+  let policy = false;
+  let unavailable = false;
+  let offline = false;
+  let applyUpdate = true;
+  const settings = [];
+  const client = {
+    request: async () => {
+      if (offline) throw Object.assign(new Error('offline fixture'), { code: 'ETIMEDOUT' });
+      return { status: 200, data: { ...base, ...(unavailable ? {} : { allowUnknownReadiness: policy }) } };
+    },
+    setSettings: async body => {
+      settings.push(body);
+      if (applyUpdate) policy = body.allowUnknownReadiness;
+      return { success: true };
+    }
+  };
+  const tui = startTui({ client, stdin, stdout, pollIntervalMs: 10000, onExit: () => {} });
+  t.after(() => tui.stop());
+  const waitFor = async (predicate, label) => {
+    const deadline = Date.now() + 3000;
+    while (!predicate()) {
+      if (Date.now() >= deadline) assert.fail(`timed out: ${label}`);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  const key = async char => {
+    stdin.emit('data', char);
+    await waitFor(() => !tui.isInputProcessing(), 'input settled');
+  };
+  await waitFor(() => tui.getData()?.allowUnknownReadiness === false, 'initial verified policy');
+  assert.match(stripAnsi(renderTuiView(tui.getData(), 120, 40)), /\[ \] Unknown-readiness fallback \(u\)/);
+  assert.deepStrictEqual(settings, []);
+  await key('u');
+  assert.strictEqual(tui.getData().allowUnknownReadiness, true);
+  assert.match(stripAnsi(renderTuiView(tui.getData(), 120, 40)), /\[x\] Unknown-readiness fallback \(u\)/);
+  assert.match(tui.getStatusMsg(), /enabled.*per-call opt-in/);
+  await key('U');
+  assert.strictEqual(tui.getData().allowUnknownReadiness, false);
+  assert.deepStrictEqual(settings, [{ allowUnknownReadiness: true }, { allowUnknownReadiness: false }]);
+  // Help owns the key as page-up, not a settings mutation.
+  await key('?');
+  assert.strictEqual(tui.isHelpMode(), true);
+  await key('u');
+  assert.strictEqual(settings.length, 2);
+  await key('?');
+  // Acknowledgment without a matching fresh read is not success.
+  applyUpdate = false;
+  await key('u');
+  assert.match(tui.getStatusMsg(), /not verified/);
+  assert.strictEqual(tui.getData().allowUnknownReadiness, false);
+  // Older servers omit the policy: no optimistic enablement.
+  unavailable = true;
+  await tui.poll();
+  assert.match(stripAnsi(renderTuiView(tui.getData(), 120, 40)), /\[\?\] Unknown-readiness fallback/);
+  await key('u');
+  assert.strictEqual(settings.length, 3);
+  assert.match(tui.getStatusMsg(), /policy unavailable/);
+  // Retained snapshots cannot authorize the operation when the server is offline.
+  unavailable = false;
+  await tui.poll();
+  offline = true;
+  await tui.poll();
+  await key('u');
+  assert.strictEqual(settings.length, 3);
+  assert.match(tui.getStatusMsg(), /fresh verified server snapshot/);
 });

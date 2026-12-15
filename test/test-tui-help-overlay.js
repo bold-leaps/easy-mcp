@@ -38,7 +38,7 @@ test('help overlay pure rendering: bounded geometry preserves title, page line a
   const bodyRows = tall.filter(line => !line.startsWith('╭') && !line.startsWith('╰') && !/Help lines \d+-\d+\//.test(line));
   assert.equal(bodyRows.length, helpViewport(60).contentRows, 'body window occupies exactly the non-chrome rows');
   const tallContent = tall.filter(line => line.trim() && !line.startsWith('╭') && !line.startsWith('╰') && !/Help lines \d+-\d+\//.test(line));
-  for (const marker of ['Navigation & Workspace:', 'Security & Controls:', 'Network & Tasks:', 'Issue reporting:', 'General:', 'Set project folder path', 'Toggle Folder Jail', 'Open Zellij agent panel', 'Browser notifications and copied', 'Quit Easy MCP TUI']) {
+  for (const marker of ['Navigation & Workspace:', 'Security & Controls:', 'Network & Tasks:', 'Issue reporting:', 'General:', 'Set project folder path', 'Toggle Folder Jail', 'Toggle Unknown-readiness fallback', 'Open Zellij agent panel', 'Browser notifications and copied', 'Quit Easy MCP TUI']) {
     assert.ok(tallContent.some(line => line.includes(marker)), `generous height shows every section: ${marker}`);
   }
   assert.equal(tallContent.filter(line => /^ {2}\S/.test(line) || line.includes('·') || line.includes('Use submit') || line.includes('Otherwise') || line.includes('Browser notifications')).length > 0, true);
@@ -162,7 +162,7 @@ test('help overlay headless navigation: title at 24 rows, scroll reachability, m
     for (let i = 0; i < 15; i += 1) stdin.write('j');
     await waitFor('last entry reachable by scrolling', () => bufferText(term).includes('Quit Easy MCP TUI'));
     assert.ok(bufferText(term).includes('Keyboard Shortcuts & Help'), 'title stays while scrolled');
-    assert.match(bufferText(term), /Help lines \d+-29\/29/, 'page indicator reaches the true end');
+    assert.match(bufferText(term), new RegExp(`Help lines \\d+-${HELP_ENTRY_COUNT}/${HELP_ENTRY_COUNT}`), 'page indicator reaches the true end');
 
     // Mutation silence: every dashboard mutation key must be inert in help
     // mode (these all mutate through /api/settings on the dashboard).

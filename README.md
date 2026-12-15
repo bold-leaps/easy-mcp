@@ -74,7 +74,7 @@ The dashboard is the control panel:
 
 - **MCP link** — the public link to paste into your web AI client's MCP / custom tool settings, with a Copy button.
 - **Project folder** — switch the folder the AI can access, with recent folders one click away.
-- **Security toggles** — Read-Only mode, Shell on/off (off by default), folder jail.
+- **Security toggles** — Read-Only mode, Shell on/off (off by default), folder jail. Unknown-readiness fallback is off by default; press `u` in the terminal dashboard to toggle the same human-owned setting. Every fallback send still needs explicit per-call opt-in and safe evidence.
 - **Status** — tool count, calls, errors, sessions, background jobs, uptime.
 - **Recent tool calls** — what the AI did, live.
 - **Background jobs** — stop dev servers the AI started.
