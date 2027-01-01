@@ -30,6 +30,15 @@ test('rejects altered drafts and unexpected current rows', () => {
   ]) assert.equal(composerMatchesInstruction(screen, instruction, 'codex'), false);
 });
 
+test('accepts the current shortcut and warning row without accepting menu text', () => {
+  const shortcuts = '  ← for agents · ? for shortcuts                       ⚠ 2 warnings · f2 to view';
+  const current = draft.replace('  ⚠ 2 warnings · f2 to view', shortcuts);
+  assert.equal(composerMatchesInstruction(current, instruction, 'codex'), true);
+  assert.equal(composerMatchesInstruction(current.replace('? for shortcuts', 'select a model'), instruction, 'codex'), false);
+  const empty = ['› Ask Codex to do anything', '', '  ' + footer, shortcuts].join('\n');
+  assert.equal(statusResult(pane, empty).input_readiness, 'ready');
+});
+
 test('retains the empty composer readiness on the same footer', () => {
   const empty = ['› Ask Codex to do anything', '', '  ' + footer, '  ⚠ 2 warnings · f2 to view'].join('\n');
   assert.equal(statusResult(pane, empty).input_readiness, 'ready');
