@@ -91,7 +91,7 @@ test('R16-A1: nonempty multiagent server + TUI keyboard x/b guarded atomic setti
         if (typeof parsed.rememberEnabledAgents === 'boolean') rememberEnabledAgents = parsed.rememberEnabledAgents;
         revision += 1;
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, revision }));
+        res.end(JSON.stringify({ success: true, revision, enabledAgents }));
       });
       return;
     }

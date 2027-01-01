@@ -29,6 +29,12 @@ function argValue(name, fallback) {
 
 const projectArg = args.find(a => !a.startsWith('--') && ![argValue('--port', ''), argValue('--token', ''), argValue('--admin-secret', ''), argValue('--public-url', ''), argValue('--log-dir', ''), argValue('--log-verbosity', ''), argValue('--project', '')].includes(a));
 const configuredProject = argValue('--project', projectArg || process.env.EASY_MCP_PROJECT || '');
+const { configure: configureLogger, write: logEvent } = require('./lib/logger');
+configureLogger({
+  directory: argValue('--log-dir', process.env.EASY_MCP_LOG_DIR || path.join(process.cwd(), 'playground', 'logs')),
+  verbosity: argValue('--log-verbosity', process.env.EASY_MCP_LOG_VERBOSITY || 'info')
+});
+logEvent('info', 'tui_started', { platform: process.platform });
 
 function checkServer(port) {
   return new Promise((resolve) => {

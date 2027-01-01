@@ -1069,7 +1069,18 @@ async function handleHttpRequest(req, res) {
         try { selectionObservation = await freshScopedInventory(); }
         catch { return sendJson(res, 409, { success: false, error: 'AGENT_AUTHORIZATION_CHANGED' }); }
         if (beforeRecord !== JSON.stringify(durableWorkspaceRecord(currentWorkspace()))) return sendJson(res, 409, { success: false, error: 'REMEMBERED_AGENT_REVISION_CONFLICT' });
-        if (!selectionObservation.complete) return sendJson(res, 503, { success: false, error: 'AGENT_INVENTORY_UNAVAILABLE' });
+        if (!selectionObservation.complete) {
+          logEvent('warn', 'agent_selection_rejected', { reason: 'AGENT_INVENTORY_UNAVAILABLE' });
+          return sendJson(res, 503, { success: false, error: 'AGENT_INVENTORY_UNAVAILABLE' });
+        }
+        if (Array.isArray(body.enabledAgents)) {
+          const observed = new Set(selectionObservation.panes.map(pane => pane.agentId));
+          const missing = body.enabledAgents.filter(id => typeof id !== 'string' || !observed.has(id));
+          if (missing.length) {
+            logEvent('warn', 'agent_selection_rejected', { reason: 'AGENT_NOT_OBSERVED', missing_count: missing.length });
+            return sendJson(res, 409, { success: false, error: 'AGENT_NOT_OBSERVED' });
+          }
+        }
       }
       state.terminalAuthorizationRevision++;
 
@@ -1189,7 +1200,12 @@ async function handleHttpRequest(req, res) {
           .map(item => ({ ...item, pending_reason: item.pending_reason || 'revocation_tombstone', revoked_at: item.revoked_at || observedAt }));
         const nextRecord = { version: 2, policy: nextPolicy ? 'on' : 'off', grants: nextPolicy ? nextGrants : [], pending: nextPolicy ? nextPending : revocationEvidence, revoked: optOut, revision: record.revision + 1 };
         const persisted = saveWorkspaceRecord(workspace, record.revision, nextRecord);
-        if (!persisted.ok) return sendJson(res, persisted.error === 'REMEMBERED_AGENT_REVISION_CONFLICT' ? 409 : 500, { success: false, error: persisted.error, revision: persisted.revision });
+        if (!persisted.ok) {
+          logEvent('warn', 'agent_selection_persistence_failed', {
+            reason: /^[A-Z0-9_]{1,80}$/.test(String(persisted.error || '')) ? persisted.error : 'PERSISTENCE_ERROR'
+          });
+          return sendJson(res, persisted.error === 'REMEMBERED_AGENT_REVISION_CONFLICT' ? 409 : 500, { success: false, error: persisted.error, revision: persisted.revision });
+        }
         state.rememberedAgentWorkspaces = persisted.config.rememberedAgentWorkspaces;
         state.rememberedAgents = nextRecord.grants;
         state.rememberEnabledAgents = nextPolicy;
