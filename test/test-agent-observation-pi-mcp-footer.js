@@ -23,6 +23,15 @@ test('recognizes the current Pi editor behind a WSL pane with an MCP footer', ()
   assert.deepEqual(result.submission_modes, ['auto']);
 });
 
+test('recognizes the current Pi max reasoning effort footer', () => {
+  const current = screen().replace('↑780k ↓211k R67M CH100.0% 56.9%/262k (auto) provider/model • xhigh',
+    '0.0%/262k (auto) provider/model • max');
+  const result = statusResult(pane, current);
+  assert.equal(result.client_family, 'pi');
+  assert.equal(result.input_readiness, 'ready');
+  assert.deepEqual(result.submission_modes, ['auto']);
+});
+
 test('preserves draft detection and exact own-paste matching with the MCP footer', () => {
   const result = statusResult(pane, screen('Read this instruction'));
   assert.equal(result.input_readiness, 'draft_present');
